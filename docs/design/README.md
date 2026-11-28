@@ -11,8 +11,8 @@ In the order they would be taken, unless you say otherwise.
 | Phase | Plan | What | Where it stands |
 | --- | --- | --- | --- |
 | C1 | [inkling-models.md](inkling-models.md) | The arrangement a model that writes code is asked in: a wrong shape asked for again, the shape held, the upstream named, the quick check knows `node --test`, room for reasoning | Done. Its trial ended for a reason of the code: no answer of the wrong shape in 118 questions; the reviewer asked for changes 8 times and the step limit was reached ($1.40) |
-| C2 | [inkling-models.md](inkling-models.md) | Inkling as an agent with tools, through OpenRouter | Built and deployed; its trial is running in the lab |
-| C3 | [inkling-models.md](inkling-models.md) | A trial of Inkling on more than one delivered item | Waits; needs more delivered items first |
+| C2 | [inkling-models.md](inkling-models.md) | Inkling as an agent with tools, through OpenRouter | Done. In its trial the reviewer passed Inkling's change in the first round ($0.09); the run was stopped by the scan for secrets, and nothing was published |
+| C3 | [inkling-models.md](inkling-models.md) | A trial of Inkling on more than one delivered item | Waits for delivered items: Deliver issue has past runs of one item only. Nothing more has to be built for it |
 | S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Done; on live |
 | S1 | [replaced-services.md](replaced-services.md) | The guard: work on a service that is being replaced is marked and held | Done; on live |
 | S2 | [replaced-services.md](replaced-services.md) | Sorting every touched record into what it is to the old service; tagging what belongs to the new one | Done; on live. A run waits for your word |
@@ -33,5 +33,5 @@ S0 and S1 ask no model and stop the waste. They hold nothing until you say, on t
 | [judged-reviews.md](judged-reviews.md) | A second model checks every answer (J0 to J6) | All of it |
 | [organize-and-coverage.md](organize-and-coverage.md) | Reviews in two pages (O0 to O6, OC) | All of it |
 | [bugs-section.md](bugs-section.md) | Bugs, apart from the plan (B1 to B5) | All of it |
-| [inkling-models.md](inkling-models.md) | Inkling for writing code; a cheaper model first in reviews (M0 to M2) | M0 to M2; C1 to C3 wait |
+| [inkling-models.md](inkling-models.md) | Inkling for writing code; a cheaper model first in reviews (M0 to M2) | M0 to M2, C1 and C2; C3 waits for delivered items |
 | [replaced-services.md](replaced-services.md) | A connected project that replaces a service (S0 to S6) | S0 to S3; S4 to S6 wait |

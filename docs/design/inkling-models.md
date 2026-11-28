@@ -34,7 +34,7 @@ This replaces points 3 and 4 of the decisions of 25 November below, and the plan
 
 **Conclusion.** Not ready to resolve issues by itself in this arrangement, on the evidence of one item. No flow that writes code was changed, and none is proposed to change yet.
 
-**What would make the next trial fair** (C1 is built and its trial was run, see below; C2 is built and waits for its trial; C3 is not):
+**What would make the next trial fair** (C1 and C2 are built and their trials were run, see below; C3 waits for more delivered items):
 
 | Phase | What | Done when |
 | --- | --- | --- |
@@ -96,7 +96,26 @@ Nothing changes for a flow that does not choose it. No flow of the platform choo
 
 Covered by three tests of the gateway and of the flow rules (`tests/test_gateway.py`), with the choices of "Paid by" checked where a task's settings are listed.
 
-**The trial.** The flow `deliver-by-inkling-agent` is Deliver issue with one change: its implementing task is paid by an OpenRouter key and asks Inkling 2 Small. It is tried in the lab on the past run the subscription agents delivered; it publishes nothing; it stops at $3 or 90 minutes. Its result is written here when it ends.
+**The trial (28 November 2026).** The flow `deliver-by-inkling-agent` is Deliver issue with one change: its implementing task is paid by an OpenRouter key and asks Inkling 2 Small. Tried in the lab on the past run the subscription agents delivered; it publishes nothing.
+
+| Step | What happened |
+| --- | --- |
+| Implement (Codex, asking Inkling 2 Small at OpenRouter) | One round. 90,000 tokens read, 48,000 written, **$0.09**. The agent ended without its closing answer; what it had changed was committed and reviewed as it stood |
+| Review (a subscription agent, Claude) | **Passed in the first round**: the lockfile in sync, typecheck clean, all tests passing, each acceptance criterion covered |
+| Tests after the change | Both commands pass |
+| Scan for secrets | **Stopped the run**: two strings in the change look like credentials. The item is a guard that keeps credentials out of recorded fixtures, and the change carries examples of what it rejects |
+
+14 minutes; nothing published. The past run by the subscription agents took two rounds and 11 minutes and passed the scan.
+
+**C2's condition is met**: Deliver issue runs with Inkling as the implementer and a subscription agent as the reviewer.
+
+**What it shows.** With an agent's tools the same model did in one round, for nine cents, what it did not finish in eighty steps and $1.40 as a model asked step by step (C1's trial): it can run the tests and read what they print. It still did not deliver: the run ended at the scan, as it would have for anyone who wrote those examples that way, and it ended early without saying what it had done. One item is one item. Decision 3 stands; whether it holds over several items is C3.
+
+### C3: why it waits (28 November 2026)
+
+C3 compares Inkling with the subscription agents on the same items: the share finished, the rounds, the cost. The lab tries a flow on past runs of a flow, and on live Deliver issue has two past runs, both of the same item of falcone-workflow (one that published, one that failed). There is nothing to compare over.
+
+More delivered items come from Deliver issue running on real Issues, which opens pull requests: starting those is the administrator's. When some five items have been delivered, C3 is one press in the lab with the two flows that exist now (`deliver-by-inkling-small`, a model asked step by step, and `deliver-by-inkling-agent`, the same model as an agent), on up to eight past runs at once. Nothing more has to be built for it.
 
 
 ## Decided (25 November 2026), in part replaced
