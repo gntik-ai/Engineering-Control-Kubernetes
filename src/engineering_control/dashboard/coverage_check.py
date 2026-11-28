@@ -206,6 +206,7 @@ class _Scope:
         self._waiting: list[Piece] | None = None
         self._kept: Records | None = None
         self._bodies: dict[UUID, tuple[str, Any]] = {}
+        self._listed: dict[UUID, list[dict[str, Any]]] = {}
         self._asked = 0
         self._made: set[str] | None = None
 
@@ -307,8 +308,13 @@ class _Scope:
     def shortlist(self, child: Piece) -> list[dict[str, Any]]:
         """The records it is shown with, the nearest first: by the words they share
         with it and, where the ranking service read both, by meaning."""
+        # Found once for a part, however often it is asked for: whether an answer still
+        # stands asks for it again.
+        known = self._listed.get(child.id)
+        if known is not None:
+            return [dict(entry) for entry in known]
         text, vector = self._body(child)
-        return [
+        found = [
             {
                 "id": rec.id,
                 "kind": rec.kind,
@@ -324,6 +330,8 @@ class _Scope:
                 f"{child.path} {child.heading}", text, vector
             )
         ]
+        self._listed[child.id] = found
+        return [dict(entry) for entry in found]
 
     def revision(self, child: Piece, listed: list[dict[str, Any]]) -> str:
         return digest([child.digest, [[entry["id"], entry.get("digest")] for entry in listed]])

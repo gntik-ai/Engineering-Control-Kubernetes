@@ -304,6 +304,10 @@ class Records:
                 self.terms[term].append(key_)
         self.keys = sorted(vectors)
         self.table = numpy.stack([vectors[key_] for key_ in self.keys]) if self.keys else None
+        self._place: dict[str, int] | None = None
+        self._posting: dict[str, Any] | None = None
+        self._ids: list[str] = []
+        self._at: dict[str, int] = {}
 
     def _add(
         self,
@@ -325,26 +329,67 @@ class Records:
     ) -> list[tuple[Rec, float | None, int]]:
         """The records nearest to a text, by shared words and by meaning joined: each
         with how close it lies and what it shares."""
-        shared: Counter[str] = Counter()
+        # The words are counted for all records at once. Counted one record at a time,
+        # this was most of what reading the documentation took: three quarters of a
+        # minute for two thousand parts against eight thousand records.
+        posted = self._posted()
         rare = max(15, len(self.rows) // 4)
-        for term in sorted(terms({"title": title, "body": text})):
-            matches = self.terms.get(term, [])
-            if matches and len(matches) <= rare:
-                for key in matches:
-                    shared[key] += max(1, 100 // len(matches))
-        by_words = sorted(shared, key=lambda key: (-shared[key], key))
-        close: dict[str, float] = {}
-        if vector is not None and self.table is not None and self.table.shape[1] == vector.shape[0]:
-            close = dict(
-                zip(self.keys, (float(value) for value in self.table @ vector), strict=True)
+        found = [
+            entry
+            for term in terms({"title": title, "body": text})
+            if (entry := posted.get(term)) is not None and len(entry) <= rare
+        ]
+        counted: Any = None
+        by_words: list[str] = []
+        if found:
+            weights = numpy.repeat(
+                [max(1, 100 // len(entry)) for entry in found], [len(entry) for entry in found]
             )
-        by_meaning = sorted(close, key=lambda key: (-close[key], key))
+            counted = numpy.bincount(
+                numpy.concatenate(found), weights=weights, minlength=len(self._ids)
+            )
+            # The ids are in order, so ties stay in the order of the ids, as before.
+            some = numpy.flatnonzero(counted)
+            best_words = some[numpy.argsort(-counted[some], kind="stable")[:30]]
+            by_words = [self._ids[at] for at in best_words]
+        scores: Any = None
+        by_meaning: list[str] = []
+        if vector is not None and self.table is not None and self.table.shape[1] == vector.shape[0]:
+            # Only the thirty closest count. Sorting every record for every part, one
+            # by one, was most of what a reading of the documentation took: with eight
+            # thousand records and two thousand parts, three quarters of a minute. The
+            # keys are in order, so a sort that keeps ties as they were is the same
+            # order as before.
+            scores = self.table @ vector
+            by_meaning = [self.keys[at] for at in numpy.argsort(-scores, kind="stable")[:30]]
         joined: dict[str, float] = defaultdict(float)
         for ranking_ in (by_words, by_meaning):
             for place, key in enumerate(ranking_[:30]):
                 joined[key] += 1 / (60 + place)
         best = sorted(joined, key=lambda key: (-joined[key], key))[:most]
-        return [(self.rows[key], close.get(key), int(shared.get(key, 0))) for key in best]
+        if scores is not None and self._place is None:
+            self._place = {key: at for at, key in enumerate(self.keys)}
+        places = self._place or {}
+        return [
+            (
+                self.rows[key],
+                float(scores[places[key]]) if scores is not None and key in places else None,
+                int(counted[self._at[key]]) if counted is not None else 0,
+            )
+            for key in best
+        ]
+
+    def _posted(self) -> dict[str, Any]:
+        """For each word, the records that have it, as their places among the ids in
+        order. Made when first asked for."""
+        if self._posting is None:
+            self._ids = sorted(self.rows)
+            self._at = {key: at for at, key in enumerate(self._ids)}
+            self._posting = {
+                term: numpy.fromiter((self._at[key] for key in keys), dtype=numpy.int64)
+                for term, keys in self.terms.items()
+            }
+        return self._posting
 
 
 def _mark(db: Session, projects: list[UUID]) -> tuple[Any, ...]:
