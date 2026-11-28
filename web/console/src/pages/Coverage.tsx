@@ -16,6 +16,8 @@ interface Shown {
     doubt: number;
     none: number;
     unchecked: number;
+    /** About a service a connected project is replacing: counted apart. */
+    replaced?: number;
     open: number;
     other: number;
     documents: number;
@@ -631,6 +633,9 @@ export function Coverage({ project }: { project: string }) {
                     of {whole(stands.open)} nobody said yet what {stands.open === 1 ? 'it is' : 'they are'} about:{' '}
                     {stands.open === 1 ? 'it does' : 'they do'} not count until a run or you say so.{' '}
                     {some(stands.parts, 'part', 'parts')} in {some(stands.documents, 'document', 'documents')}.
+                    {stands.replaced
+                      ? ` ${some(stands.replaced, 'part is', 'parts are')} about a service that a connected project is replacing: counted apart, neither covered nor uncovered, and nothing is written for ${stands.replaced === 1 ? 'it' : 'them'}.`
+                      : ''}
                   </p>
                 ) : null}
                 {data.asks.parts ? (

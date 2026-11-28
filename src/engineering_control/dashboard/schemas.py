@@ -806,6 +806,17 @@ class ReplacementInput(PlainChangeInput):
     stage: Literal["planned", "migrating", "frozen", "cut_over", "retired"] = "planned"
     cutover_on: date | None = None
     note: str = Field(default="", max_length=4000)
+    # While it is frozen: the severities of the bugs that still go on.
+    bug_severities: list[Literal["critical", "high", "medium", "low"]] | None = None
+
+
+class ServiceMarkInput(PlainChangeInput):
+    """What one record is to a service that is being replaced. An empty mark takes the
+    word back."""
+
+    kind: Literal["issues", "stories", "epics", "parts"]
+    record: UUID
+    mark: Literal["", "old", "keep", "not", "through"]
 
 
 class BugSuggestionInput(PlainChangeInput):

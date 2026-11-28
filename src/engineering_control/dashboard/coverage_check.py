@@ -27,7 +27,7 @@ import numpy
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from engineering_control.dashboard import coverage_parts, organize, parent_choice
+from engineering_control.dashboard import coverage_parts, organize, parent_choice, services
 from engineering_control.dashboard.connection_plan import _names, _naming
 from engineering_control.dashboard.connection_records import digest
 from engineering_control.dashboard.coverage_parts import Records, effective, vector_of
@@ -250,8 +250,13 @@ class _Scope:
             )
             .order_by(DocPart.path, DocPart.first_line)
         )
+        replaced = services.replaced_parts(self.db, self.project.id)
         for key, owner, path, heading, under, mark, about, said, state, words, by in rows:
             mine = owner == self.project.id
+            if mine and key in replaced:
+                # About a service a connected project is replacing: nothing is asked
+                # about it and nothing is written for it.
+                continue
             if mine:
                 if effective(about, said, state) == "other":
                     continue

@@ -30,6 +30,7 @@ from engineering_control.dashboard.project_records import (
     ProjectNotFound,
     paused_refusal,
 )
+from engineering_control.dashboard.services import Held
 from engineering_control.db.models import (
     BacklogItem,
     Budget,
@@ -783,6 +784,9 @@ class Queues:
                         item = session.get(BacklogItem, item_id)
                         if (
                             not planned
+                            # Held as work on a service that is being replaced: the rest
+                            # of the queue is not to wait behind it.
+                            or isinstance(error, Held)
                             or not item
                             or item.issue_state == "closed"
                             or item.state == "done"

@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
+from engineering_control.dashboard import services
 from engineering_control.dashboard.project_records import (
     ProjectConflict,
     ProjectInvalid,
@@ -385,6 +386,9 @@ class Runs:
                     )
             if refusal := paused_refusal(project):
                 raise ProjectConflict(refusal)
+            # Work on a service that a connected project is replacing is not started.
+            if held := services.hold(session, item):
+                raise services.Held(held)
             if item.workspace_review not in (None, "approved"):
                 raise ProjectConflict(
                     "This workspace issue is awaiting approval or synchronization"

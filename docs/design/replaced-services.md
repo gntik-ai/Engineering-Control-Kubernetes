@@ -1,6 +1,6 @@
 # A connected project that replaces a service
 
-Plan, 28 November 2026. Asked by the administrator the same day. **S0 is built** (see "S0 as built"); S1 to S6 are not.
+Plan, 28 November 2026. Asked by the administrator the same day. **S0 and S1 are built** (see "S0 as built" and "S1 as built"); S2 to S6 are not.
 
 ## What is asked for
 
@@ -183,10 +183,46 @@ Each record says where the name stands (its title, its text, its folder, a link)
 
 **What is not in S0, and why.**
 
-- **A stage holds nothing yet.** The stages are kept and shown with what each will allow; marking and holding the work is S1. The page says so on every replacement.
+- **A stage holds nothing yet.** That was S1, built the same day: see below.
 - **The files are those the platform has summaries of.** It keeps no copy of a repository. A project whose code was never summarised has no files listed and no components proposed; its records and documentation are read all the same. The search of the whole repository that proves a retirement is S6.
 - **Counted by the word, not by the meaning.** A record about the old service that never names it is not found, and one that names it in passing is. Sorting those is S2, with two models.
 - **Nothing is said on live.** Putting Knative on falcone's list and saying that falcone-serverless replaces it is the administrator's statement (principle 1).
+
+## S1 as built (28 November 2026)
+
+No model is asked. Decision 1 is taken as recommended: "planned" holds nothing, the hold starts at "migrating".
+
+**What counts as work on the old service.** A record whose **title** names the service, or one you say is. A record that names it only in its **text** is nobody's until you say: it is not held, and it waits under "Needs you". An item that names a file in a folder the service lives in counts like a title: that is how a finding of Audit code, Code clean or Discover enhancements about the old service's files is caught.
+
+**What you can say of one record** (the replacement's lists, a button on every record; `POST …/replacements/{key}/marks`): work on the old service; needed until it is retired; not about it; let this one through. Pressing the mark again takes it off. Your word counts before what the title says.
+
+**What each stage holds.**
+
+| Stage | Work on the old service | Bugs of it | "Needed until it is retired" |
+| --- | --- | --- | --- |
+| Planned | Goes on | Go on | Goes on |
+| Migrating | Held | Go on | Goes on |
+| Frozen | Held | Only of the severities you name (critical and high unless you say otherwise) | Held |
+| Cut over, retired | Held | Held | Held |
+
+"Let this one through" starts a single record at any stage.
+
+**Where it is held.** In the one place an item is started (`SandboxRuns.start_item`), so that it holds for the page, a queue, a trigger and the supervisor alike. The refusal says which service, by which project, at which stage, and where to let it through.
+
+- **A queue** goes on past a held Issue: the entry is skipped with the reason, also in an Epic's execution plan, so that the rest does not wait behind it.
+- **A trigger** on arriving items does not count a held Issue against its day, and says "1 arrived and is held, as work on a service that is being replaced."
+- **Organize** writes no Issue for a User Story, and no User Story for an Epic, that is work on the old service.
+- **Coverage** asks nothing about, and writes nothing for, a part of the documentation that names the service. Those parts are counted apart, as "about a service that is being replaced", and leave the number of what is uncovered. "Not about it" on a part puts it back.
+- **Needs you** has one row per replacement: how many open Issues name the service only in their text and have no word of yours. It leads to the connection's page.
+
+**The lists say how each record stands**: held, goes on, or waits for your word, with the reason, next to the buttons.
+
+**What is not in S1, and why.**
+
+- **An arriving Issue is not asked "which of the six".** The six are S2's, with two models. In S1 an arrival that names the service in its title is held at once, and one that names it in its text is counted in the row under "Needs you".
+- **Findings are held when they become items, not marked as findings.** A finding that names no file of the service's folders and does not name the service in its title is not caught. S2 sorts by meaning.
+- **A queue's list still shows a held Issue as waiting until the queue reaches it.** It is skipped then, with the reason. Leaving held Issues out when a queue is drawn up belongs with the card of S5.
+- **Nothing is written to GitHub**: no label, no comment. That is S3, by approved batch.
 
 ## Decisions needed
 

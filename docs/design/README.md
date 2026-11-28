@@ -13,15 +13,15 @@ In the order they would be taken, unless you say otherwise.
 | C1 | [inkling-models.md](inkling-models.md) | The arrangement a model that writes code is asked in: a wrong shape asked for again, the shape held, the upstream named, the quick check knows `node --test`, room for reasoning | Built; its trial is running |
 | C2 | [inkling-models.md](inkling-models.md) | Inkling as an agent with tools, through OpenRouter | Built; its trial follows |
 | C3 | [inkling-models.md](inkling-models.md) | A trial of Inkling on more than one delivered item | Waits; needs more delivered items first |
-| S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Built |
-| S1 | [replaced-services.md](replaced-services.md) | The guard: work on a service that is being replaced is marked and held | Waits |
+| S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Built; waits for its deploy |
+| S1 | [replaced-services.md](replaced-services.md) | The guard: work on a service that is being replaced is marked and held | Built; waits for its deploy |
 | S2 | [replaced-services.md](replaced-services.md) | Sorting every touched record into what it is to the old service; tagging what belongs to the new one | Waits |
 | S3 | [replaced-services.md](replaced-services.md) | Carrying it out by approved batches: closing, rewriting, proposing in the new project, labels | Waits |
 | S4 | [replaced-services.md](replaced-services.md) | The migration plan as Epics, User Stories and Issues, with a readiness number | Waits |
 | S5 | [replaced-services.md](replaced-services.md) | Following a replacement: the card, the digest, arrivals, tests and documentation | Waits |
 | S6 | [replaced-services.md](replaced-services.md) | Cut-over and retirement, proven by a search of the repository; taking a replacement back | Waits |
 
-S0 and S1 ask no model and stop the waste; they are worth taking before C2 if work on Knative is being queued now.
+S0 and S1 ask no model and stop the waste. They hold nothing until you say, on the connection's page, that falcone-serverless replaces Knative and move the replacement to "migrating".
 
 ## The plans
 
@@ -34,4 +34,4 @@ S0 and S1 ask no model and stop the waste; they are worth taking before C2 if wo
 | [organize-and-coverage.md](organize-and-coverage.md) | Reviews in two pages (O0 to O6, OC) | All of it |
 | [bugs-section.md](bugs-section.md) | Bugs, apart from the plan (B1 to B5) | All of it |
 | [inkling-models.md](inkling-models.md) | Inkling for writing code; a cheaper model first in reviews (M0 to M2) | M0 to M2; C1 to C3 wait |
-| [replaced-services.md](replaced-services.md) | A connected project that replaces a service (S0 to S6) | Nothing yet |
+| [replaced-services.md](replaced-services.md) | A connected project that replaces a service (S0 to S6) | S0 and S1; S2 to S6 wait |

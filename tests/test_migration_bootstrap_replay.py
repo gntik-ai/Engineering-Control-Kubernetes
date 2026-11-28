@@ -79,7 +79,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0098 keeps the parts of the documentation, and what Coverage found of each.
     # 0099 keeps since when each stage of a project's reviews is as it is.
     # 0100 keeps the services a project has, and which a connected project replaces.
-    assert (head, parent) == ("0100", "0099")
+    # 0101 keeps what each record is to a service being replaced, and which bugs go on.
+    assert (head, parent) == ("0101", "0100")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -193,7 +194,13 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert "stages" in settings
     services = {"project_services", "service_replacements"}
     assert services <= set(inspect(engine).get_table_names())
+    assert "service_marks" in inspect(engine).get_table_names()
     command.downgrade(config, parent)
+    assert "service_marks" not in inspect(engine).get_table_names()
+    assert "bug_severities" not in {
+        column["name"] for column in inspect(engine).get_columns("service_replacements")
+    }
+    command.downgrade(config, "0099")
     assert not services & set(inspect(engine).get_table_names())
     command.downgrade(config, "0098")
     assert "stages" not in {

@@ -172,6 +172,7 @@ from engineering_control.dashboard.schemas import (
     SectionRunInput,
     SectionUpdateInput,
     ServiceInput,
+    ServiceMarkInput,
     ServiceNameInput,
     SkillInput,
     SplitInput,
@@ -1547,8 +1548,22 @@ def create_app(
                 capabilities=b.capabilities,
                 cutover_on=b.cutover_on,
                 note=b.note,
+                bug_severities=b.bug_severities,
             ),
             event="project.replacement_changed",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/marks")
+    async def replacement_mark_api(name: str, key: UUID, request: Request) -> Response:
+        """Say what one record is to the service that is being replaced."""
+        return await project_change(
+            request,
+            ServiceMarkInput,
+            lambda b: asyncio.to_thread(
+                repo(request).services.mark, name, key, b.kind, b.record, b.mark
+            ),
+            event="project.replacement_marked",
             subject=name,
         )
 

@@ -37,6 +37,7 @@ from engineering_control.dashboard.project_records import (
 )
 from engineering_control.db.models import (
     BacklogItem,
+    BugRecord,
     CodeSummary,
     ConnectionEvent,
     ConnectionFinding,
@@ -46,6 +47,7 @@ from engineering_control.db.models import (
     ProjectRecord,
     ProjectService,
     ProjectUserStory,
+    ServiceMark,
     ServiceReplacement,
 )
 
@@ -57,8 +59,7 @@ STAGES: Final = {
     "cut_over": "Cut over",
     "retired": "Retired",
 }
-# What each stage means for work on the old service. Until the guard is built (S1) this
-# is what the stage will mean, and nothing is held.
+# What each stage means for work on the old service.
 ALLOWS: Final = {
     "planned": "Everything is allowed. You see what the replacement would touch.",
     "migrating": "New work on it is held. Bugs, and what is needed until it is retired, go on.",
@@ -67,6 +68,24 @@ ALLOWS: Final = {
     "retired": "The service is gone from the list.",
 }
 EXTENTS: Final = ("all", "part")
+# What the administrator can say one record is to a service that is being replaced.
+MARKS: Final = {
+    "old": "Work on the old service",
+    "keep": "Needed until it is retired",
+    "not": "Not about it",
+    "through": "Let through this once",
+}
+MARKED: Final = ("issues", "stories", "epics", "parts")
+SEVERITIES: Final = ("critical", "high", "medium", "low")
+# The bugs that still go on while a replacement is frozen, unless it says otherwise.
+FROZEN_BUGS: Final = ("critical", "high")
+# How a record stands to a service that is being replaced.
+STANDS: Final = {
+    "held": "Held",
+    "goes_on": "Goes on",
+    "may": "Nobody said yet",
+    "none": "Not about it",
+}
 # Services many projects run on, each with the words that name it. A project is proposed
 # one of these when its documentation or its records name it often enough.
 KNOWN: Final[dict[str, tuple[str, ...]]] = {
@@ -119,8 +138,11 @@ PAGE: Final = 20
 EXCERPT: Final = 220
 ALIAS: Final = re.compile(r"^[^\x00-\x1f]{2,60}$")
 _PROPOSED: dict[str, tuple[float, Any, list[dict[str, Any]]]] = {}
+_REPLACED: dict[str, tuple[float, Any, set[UUID]]] = {}
 _TOUCHED: dict[str, tuple[float, Any, dict[str, list[dict[str, Any]]]]] = {}
 
+# The groups whose records the administrator can say something of.
+STOOD: Final = ("old_epics", "old_stories", "old_issues", "old_bugs", "old_parts")
 # The groups of what a replacement touches, in the order they are shown, with what each
 # is and what is expected to become of it once the records are sorted (S2).
 GROUPS: Final = {
@@ -334,6 +356,7 @@ def _replaced(
         "says": STAGES.get(row.stage, row.stage),
         "allows": ALLOWS.get(row.stage, ""),
         "cutover_on": row.cutover_on.isoformat() if row.cutover_on else None,
+        "bug_severities": list(row.bug_severities or FROZEN_BUGS),
         "note": row.note,
         "since": row.created_at.isoformat(),
     }
@@ -566,9 +589,239 @@ def touched(db: Session, row: ServiceReplacement, service: ProjectService) -> di
     }
 
 
+class Held(ProjectConflict):
+    """Work on a service that is being replaced, held by the replacement's stage."""
+
+
+def marks_of(db: Session, replacement: UUID) -> dict[tuple[str, str], str]:
+    return {
+        (kind, str(record)): mark
+        for kind, record, mark in db.execute(
+            select(ServiceMark.kind, ServiceMark.record_id, ServiceMark.mark).where(
+                ServiceMark.replacement_id == replacement
+            )
+        )
+    }
+
+
+def stands(
+    row: ServiceReplacement,
+    mark: str | None,
+    *,
+    in_title: bool,
+    in_text: bool,
+    bug: bool = False,
+    severity: str | None = None,
+) -> tuple[str, str]:
+    """How one record stands to a service that is being replaced, and why. It is work
+    on the old service when the administrator said so, or when its title names the
+    service; one that names it only in its text is nobody's until somebody says. What
+    follows from that is the stage's."""
+    if mark == "not":
+        return "none", "You said it is not about the service."
+    if mark == "through":
+        return "goes_on", "You let this one through."
+    if not (mark in ("old", "keep") or in_title):
+        if in_text:
+            return "may", "It names the service in its text, and nobody said what it is to it."
+        return "none", ""
+    if row.stage == "planned":
+        return "goes_on", "The replacement is planned: nothing is held yet."
+    if row.stage == "migrating":
+        if bug:
+            return "goes_on", "A bug of a service that still runs goes on."
+        if mark == "keep":
+            return "goes_on", "You said it is needed until the service is retired."
+        return "held", "New work on the service is held while it is being replaced."
+    if row.stage == "frozen":
+        allowed = tuple(row.bug_severities or FROZEN_BUGS)
+        if bug and severity in allowed:
+            return "goes_on", f"A bug of severity {severity} goes on while the service is frozen."
+        return "held", "The service is frozen: only bugs of the severities you named go on."
+    if row.stage == "retired":
+        return "held", "The service is retired: nothing goes on."
+    return "held", "The service is cut over: nothing goes on."
+
+
+def guards(
+    db: Session, project: UUID
+) -> list[tuple[ServiceReplacement, ProjectService, re.Pattern[str], str]]:
+    """The replacements of a project's own services, each with what finds the service in
+    a text and the name of the project that replaces it."""
+    found = []
+    standing = [
+        (row, service) for row, service in active(db, project) if service.project_id == project
+    ]
+    names = _names(db, {row.by_project_id for row, _service in standing})
+    for row, service in standing:
+        pattern = naming(service.aliases or [service.name])
+        if pattern is not None:
+            found.append((row, service, pattern, names.get(row.by_project_id, "")))
+    return found
+
+
+def hold(db: Session, item: BacklogItem) -> str | None:
+    """Why work on a backlog item is not started, when it is work on a service that is
+    being replaced and the stage holds it. None when nothing holds it."""
+    watching = guards(db, item.project_id)
+    if not watching:
+        return None
+    bug = bool(
+        db.scalar(
+            select(BacklogItem.id).where(
+                BacklogItem.id == item.id,
+                BacklogItem.id.in_(bugs_with_optional_stories(db, item.project_id)),
+            )
+        )
+    )
+    severity = (
+        db.scalar(
+            select(BugRecord.severity).where(
+                BugRecord.project_id == item.project_id, BugRecord.item_id == item.id
+            )
+        )
+        if bug
+        else None
+    )
+    text = item.description or ""
+    for row, service, pattern, by in watching:
+        # A finding names the files it is about: in a folder the service lives in, it is
+        # about the service.
+        under = [str(path).strip("/") + "/" for path in service.paths or [] if str(path).strip()]
+        in_title = bool(pattern.search(item.title or "")) or any(path in text for path in under)
+        state, why = stands(
+            row,
+            marks_of(db, row.id).get(("issues", str(item.id))),
+            in_title=in_title,
+            in_text=bool(pattern.search(text)),
+            bug=bug,
+            severity=severity,
+        )
+        if state == "held":
+            return (
+                f"{service.name} is being replaced by {by}, and the replacement is "
+                f"{STAGES.get(row.stage, row.stage).lower()}. {why} If this has to be done "
+                "all the same, let it through on the connection's page, under “Services "
+                "this connection replaces”."
+            )
+    return None
+
+
+def names_held(db: Session, project: UUID) -> list[tuple[ServiceReplacement, re.Pattern[str]]]:
+    """What finds the services of a project that are being replaced far enough for
+    nothing new to be written for them: every stage after planned."""
+    return [
+        (row, pattern)
+        for row, _service, pattern, _by in guards(db, project)
+        if row.stage != "planned"
+    ]
+
+
+def written_for(db: Session, project: UUID, kind: str, key: UUID, title: str) -> bool:
+    """Whether a run may write new records for this one: not for a record that is work
+    on a service being replaced, unless the administrator said it is not."""
+    for row, pattern in names_held(db, project):
+        mark = marks_of(db, row.id).get((kind, str(key)))
+        if mark in ("not", "through", "keep"):
+            continue
+        if mark == "old" or pattern.search(title or ""):
+            return False
+    return True
+
+
+def replaced_parts(db: Session, project: UUID) -> set[UUID]:
+    """The parts of a project's documentation that are about a service being replaced:
+    they are counted apart, and nothing is written for them."""
+    watching = names_held(db, project)
+    if not watching:
+        return set()
+
+    def work() -> set[UUID]:
+        found: set[UUID] = set()
+        for key, heading, text in db.execute(
+            select(DocPart.id, DocPart.heading, DocPart.text).where(
+                DocPart.project_id == project, DocPart.gone_at.is_(None)
+            )
+        ):
+            if any(
+                pattern.search(heading or "") or pattern.search(text or "")
+                for _row, pattern in watching
+            ):
+                found.add(key)
+        return found
+
+    mark = (
+        _stamps(db, [project]),
+        tuple((str(row.id), row.stage, pattern.pattern) for row, pattern in watching),
+    )
+    every = once(_REPLACED, f"{id(db.get_bind())}:{project}", mark, FRESH, work, behind=True)
+    said_not = {
+        record
+        for row, _pattern in watching
+        for (kind, record), mark_ in marks_of(db, row.id).items()
+        if kind == "parts" and mark_ == "not"
+    }
+    return {key for key in every if str(key) not in said_not}
+
+
+def unsaid(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
+    """For each replacement of a service of the project: how many open Issues name the
+    service only in their text, so that nobody said yet what they are to it."""
+    found = []
+    for row, service, _pattern, by in guards(db, project.id):
+        if row.stage == "planned":
+            # Nothing is held yet, so nothing waits for a word.
+            continue
+        marks = marks_of(db, row.id)
+        listed = touched(db, row, service)["listed"]
+        waiting = sum(
+            1
+            for group in ("old_issues", "old_bugs")
+            for entry in listed[group]
+            if entry["where"] == "text" and ("issues", entry["id"]) not in marks
+        )
+        if waiting:
+            found.append(
+                {
+                    "replacement": str(row.id),
+                    "connection": str(row.connection_id),
+                    "service": service.name,
+                    "by": by,
+                    "count": waiting,
+                }
+            )
+    return found
+
+
 class Services:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self.sessions = sessions
+
+    def mark(self, name: str, key: UUID, kind: str, record: UUID, mark: str) -> dict[str, Any]:
+        """Say what one record is to the service that is being replaced, or take the
+        word back with an empty mark."""
+        if kind not in MARKED:
+            raise ProjectInvalid("That kind of record is not marked.")
+        if mark and mark not in MARKS:
+            raise ProjectInvalid("That is nothing a record can be to a service.")
+        with self.sessions.begin() as db:
+            project = active_project(db, name, lock=True)
+            row, _service = self._standing(db, project, key)
+            known = db.scalar(
+                select(ServiceMark).where(
+                    ServiceMark.replacement_id == row.id,
+                    ServiceMark.kind == kind,
+                    ServiceMark.record_id == record,
+                )
+            )
+            if not mark:
+                if known is not None:
+                    db.delete(known)
+            elif known is None:
+                db.add(ServiceMark(replacement_id=row.id, kind=kind, record_id=record, mark=mark))
+            else:
+                known.mark, known.updated_at = mark, datetime.now(UTC)
+            return {"id": str(record), "mark": mark or None}
 
     # ------------------------------------------------------------------ the list
 
@@ -834,8 +1087,10 @@ class Services:
         capabilities: str = "",
         cutover_on: date | None = None,
         note: str = "",
+        bug_severities: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Change where a replacement stands, how much it replaces, and its date."""
+        """Change where a replacement stands, how much it replaces, its date, and which
+        bugs go on while it is frozen."""
         if stage not in STAGES:
             raise ProjectInvalid("That is no stage of a replacement.")
         if extent not in EXTENTS:
@@ -850,6 +1105,8 @@ class Services:
             row.by_service = " ".join(by_service.split())[:80] or None
             row.capabilities = capabilities.strip()[:4000]
             row.cutover_on, row.note = cutover_on, note.strip()[:4000]
+            if bug_severities is not None:
+                row.bug_severities = [key for key in SEVERITIES if key in bug_severities]
             row.updated_at = datetime.now(UTC)
             if before != stage:
                 db.add(
@@ -905,11 +1162,44 @@ class Services:
             pages = max(1, -(-len(entries) // PAGE))
             page = min(max(1, page), pages)
             theirs = group in ("new_records", "new_parts")
+            shown = [dict(entry) for entry in entries[(page - 1) * PAGE : page * PAGE]]
+            if group in STOOD:
+                marks = marks_of(db, row.id)
+                severities = dict(
+                    db.execute(
+                        select(BugRecord.item_id, BugRecord.severity).where(
+                            BugRecord.project_id == service.project_id
+                        )
+                    )
+                    .tuples()
+                    .all()
+                )
+                for entry in shown:
+                    kind = "issues" if entry["kind"] == "bugs" else entry["kind"]
+                    mark = marks.get((kind, entry["id"]))
+                    state, why = stands(
+                        row,
+                        mark,
+                        in_title=entry["where"] in ("title", "folder"),
+                        in_text=entry["where"] == "text",
+                        bug=entry["kind"] == "bugs",
+                        severity=severities.get(UUID(entry["id"]))
+                        if entry["kind"] == "bugs"
+                        else None,
+                    )
+                    entry |= {
+                        "marked_as": kind,
+                        "mark": mark,
+                        "stands": state,
+                        "stands_says": STANDS[state],
+                        "why": why,
+                    }
             return {
                 "group": group,
                 "label": GROUPS[group][0],
                 "project": names.get(row.by_project_id if theirs else service.project_id, ""),
-                "items": entries[(page - 1) * PAGE : page * PAGE],
+                "marks": [{"mark": key, "says": says} for key, says in MARKS.items()],
+                "items": shown,
                 "total": len(entries),
                 "page": page,
                 "pages": pages,

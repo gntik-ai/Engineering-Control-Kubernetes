@@ -726,6 +726,28 @@ class ServiceReplacement(UUIDPrimaryKey, Timestamps, Base):
     cutover_on: Mapped[date | None] = mapped_column(Date)
     note: Mapped[str] = mapped_column(Text, default="")
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # While it is frozen: the severities of the bugs that still go on (migration 0101).
+    bug_severities: Mapped[list[str] | None] = mapped_column(JSON)
+
+
+class ServiceMark(UUIDPrimaryKey, Timestamps, Base):
+    """What the administrator said one record is to a service that is being replaced
+    (migration 0101): work on the old service (``old``), needed until it is retired
+    (``keep``), not about it (``not``), or let through this once (``through``). Where
+    nothing is said, a record that names the service in its title counts as work on
+    it."""
+
+    __tablename__ = "service_marks"
+    replacement_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("service_replacements.id", ondelete="CASCADE"), index=True
+    )
+    # issues, stories, epics or parts.
+    kind: Mapped[str] = mapped_column(String(8))
+    record_id: Mapped[UUID] = mapped_column(Uuid)
+    mark: Mapped[str] = mapped_column(String(8))
+    __table_args__ = (
+        UniqueConstraint("replacement_id", "kind", "record_id", name="uq_service_marks_record"),
+    )
 
 
 class ConnectionEvent(UUIDPrimaryKey, Base):

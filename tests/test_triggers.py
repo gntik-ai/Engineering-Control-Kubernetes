@@ -16,8 +16,17 @@ from engineering_control.dashboard.project_records import (
     ProjectNotFound,
     ProjectRecords,
 )
-from engineering_control.db.models import BacklogItem, FlowTrigger, ProjectRecord, ProjectSection
-from engineering_control.sandbox.queues import Budgets
+from engineering_control.db.models import (
+    BacklogItem,
+    FlowTrigger,
+    ProjectConnection,
+    ProjectRecord,
+    ProjectSection,
+    ProjectService,
+    ServiceReplacement,
+    WorkQueueEntry,
+)
+from engineering_control.sandbox.queues import Budgets, Queues
 from engineering_control.sandbox.triggers import Triggers, clean_spec, describe, next_due
 from tests.test_sandbox_delivery import REPOSITORY, world  # noqa: F401 - ``world`` is a fixture
 
@@ -252,6 +261,63 @@ def test_items_that_arrive_in_a_section_are_started_within_the_triggers_day(worl
         trigger.state = {**trigger.state, "day": "2026-01-01"}
     assert triggers.advance() == 1, "a new day"
     assert len(world.runs.listing()["items"]) == 4, "both that waited"
+
+
+def test_work_on_a_service_being_replaced_neither_uses_a_triggers_day_nor_blocks_a_queue(
+    world: Any,  # noqa: F811
+) -> None:
+    """S1 of docs/design/replaced-services.md: an arriving Issue that names the old
+    service in its title is held; the trigger starts the next one, and a queue goes on
+    past it."""
+    ProjectRecords(world.sessions).create(
+        name="falcone-serverless",
+        display_name="Falcone Serverless",
+        repository="gntik-ai/falcone-serverless",
+        default_branch="main",
+    )
+    with world.sessions.begin() as session:
+        project = session.query(ProjectRecord).filter_by(name=PROJECT).one()
+        by = session.query(ProjectRecord).filter_by(name="falcone-serverless").one()
+        first, second = sorted((project.id, by.id), key=lambda key: key.hex)
+        connection = ProjectConnection(first_id=first, second_id=second, owner_id=project.id)
+        service = ProjectService(
+            project_id=project.id, name="Knative", aliases=["knative"], paths=[]
+        )
+        session.add_all([connection, service])
+        session.flush()
+        session.add(
+            ServiceReplacement(
+                connection_id=connection.id,
+                service_id=service.id,
+                by_project_id=by.id,
+                stage="migrating",
+            )
+        )
+    triggers = _triggers(world)
+    triggers.create(PROJECT, "issues", kind="item", spec={"source": "github", "per_day": 1})
+    held = _item(world, "Upgrade Knative to 1.18", issue=31)
+    assert triggers.advance() == 0
+    assert triggers.of_project(PROJECT)["items"][0]["last_result"] == (
+        "Not started: 1 arrived and is held, as work on a service that is being replaced."
+    )
+    free = _item(world, "Export fails for long names", issue=32)
+    assert triggers.advance() == 1, "the held one did not use up the day"
+    (run,) = world.runs.listing()["items"]
+    assert run["item_id"] == str(free)
+
+    other = _item(world, "Rename the export", issue=33)
+    queues = Queues(world.sessions, world.runs, Budgets(world.sessions))
+    queue = queues.create(PROJECT, name="Both", item_ids=[held, other])
+    queues.start(UUID(queue["id"]))
+    queues.advance()
+    with world.sessions() as session:
+        entries = {
+            entry.item_id: entry
+            for entry in session.query(WorkQueueEntry).filter_by(queue_id=UUID(queue["id"]))
+        }
+        assert entries[held].state == "skipped"
+        assert "Knative is being replaced" in (entries[held].detail or "")
+        assert entries[other].state != "skipped"
 
 
 def test_triggers_are_kept_on_the_projects_page(world: Any) -> None:  # noqa: F811

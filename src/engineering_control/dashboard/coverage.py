@@ -40,6 +40,7 @@ from engineering_control.dashboard import (
     parent_choice,
     review_budget,
     review_settings,
+    services,
 )
 from engineering_control.dashboard.coverage_check import COVER, RECORD, SETTLED, named
 from engineering_control.dashboard.coverage_parts import effective
@@ -136,7 +137,18 @@ class CoverageRun:
         many were not checked yet. And the parts of which nobody said yet what they
         are about, and those that are not about the product."""
         found = dict.fromkeys(
-            ("parts", "product", "covered", "doubt", "none", "unchecked", "open", "other"), 0
+            (
+                "parts",
+                "product",
+                "covered",
+                "doubt",
+                "none",
+                "unchecked",
+                "open",
+                "other",
+                "replaced",
+            ),
+            0,
         )
         rows = db.execute(
             select(DocPart.about, DocPart.said, DocPart.state, func.count())
@@ -165,6 +177,19 @@ class CoverageRun:
                 found[state if state in ("covered", "doubt", "none") else "unchecked"] += count
             else:
                 found[what] += count
+        # Parts about a service a connected project is replacing are counted apart: they
+        # are neither covered nor uncovered.
+        replaced = services.replaced_parts(db, project.id)
+        if replaced:
+            for about, said, state in db.execute(
+                select(DocPart.about, DocPart.said, DocPart.state).where(
+                    DocPart.id.in_(list(replaced)), DocPart.gone_at.is_(None)
+                )
+            ):
+                if effective(about, said, state) == "product":
+                    found["product"] -= 1
+                    found[state if state in ("covered", "doubt", "none") else "unchecked"] -= 1
+                    found["replaced"] += 1
         documents = int(
             db.scalar(
                 select(func.count())

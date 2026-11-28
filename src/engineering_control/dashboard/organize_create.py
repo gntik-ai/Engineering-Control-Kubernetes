@@ -45,6 +45,7 @@ from engineering_control.dashboard import (
     parent_choice,
     ranking,
     review_settings,
+    services,
     structure,
 )
 from engineering_control.dashboard.coverage_check import RECORD as DOC_RECORD
@@ -141,6 +142,8 @@ GROUPS: Final = {
 }
 CHUNK: Final = 20
 FRESH: Final = 300.0
+# What a subject a run writes for is, as a record is marked.
+WRITTEN_AS: Final = {"story": "stories", "epic": "epics"}
 _PLANS: dict[str, tuple[float, Any, dict[str, Any]]] = {}
 
 Embed = Callable[[list[str]], tuple[str, list[bytes]]]
@@ -360,6 +363,12 @@ class Creator:
         known = parent_choice.reviews(db, project.id, check)
         found = []
         for child in scope.children():
+            # Nothing is written for a record that is work on a service a connected
+            # project is replacing.
+            if not services.written_for(
+                db, project.id, WRITTEN_AS.get(str(child.kind), "stories"), child.id, child.title
+            ):
+                continue
             listed = scope.shortlist(child)
             review = known.get(child.id)
             found.append(

@@ -2,7 +2,7 @@ import { Badge, Button, Card, CardAction, CardBody, CardHeader, CardTitle, Link,
 import { RefreshCw } from '@gntik-ai/icons';
 import { apiUrl, useResource } from '../api';
 import { LoadError } from '../parts';
-import { bugsUrl, placeUrl, workspaceTabUrl } from '../router';
+import { bugsUrl, connectionsUrl, placeUrl, workspaceTabUrl } from '../router';
 import { some, whole } from './ChoiceRun';
 
 type Group = 'decide' | 'held' | 'start' | 'doubt';
@@ -45,6 +45,7 @@ interface Listed {
 /** Where a row is decided: a panel of a view of Reviews, the Bugs section, or the planning tables. */
 export function stepUrl(project: string, step: Step) {
   if (step.view === 'bugs') return bugsUrl(project);
+  if (step.view === 'connections') return connectionsUrl(project, step.anchor) + '#replaces';
   if (step.view === 'tables')
     return workspaceTabUrl(project, step.tab || 'epics') + (step.anchor ? '#' + step.anchor : '');
   return placeUrl(project, step.view, step.anchor);
@@ -87,6 +88,7 @@ const GROUPS: { key: Group; title: string; about: string; tone: 'warning' | 'neu
 /** The page a row is decided on, as the menu calls it. */
 function whereSaid(step: Step): string {
   if (step.view === 'bugs') return 'Bugs';
+  if (step.view === 'connections') return 'Connections';
   if (step.view === 'tables' || step.view === 'epics') return 'Planning tables';
   const to = placeUrl('-', step.view, step.anchor);
   return to.includes('/reviews/coverage') ? 'Coverage' : to.includes('/reviews/settings') ? 'Settings' : 'Organize';

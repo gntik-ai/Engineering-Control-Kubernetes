@@ -36,6 +36,7 @@ from engineering_control.dashboard import (
     parent_choice,
     reorg,
     review_settings,
+    services,
     structure,
 )
 from engineering_control.dashboard.issue_types import bugs_with_optional_stories
@@ -608,6 +609,21 @@ def _rest(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
                     if part
                 )
                 + ".",
+            )
+        )
+    for waits in services.unsaid(db, project):
+        rows.append(
+            _row(
+                "replaced_service",
+                "decide",
+                int(waits["count"]),
+                _some(int(waits["count"]), "open Issue names", "open Issues name")
+                + f" {waits['service']}, which {waits['by']} is replacing, and nobody said "
+                "what they are to it.",
+                "connections",
+                str(waits["connection"]),
+                "Named only in their text, they are not held. Say of each whether it is work "
+                "on the old service, needed until it is retired, or not about it.",
             )
         )
     linked = int(

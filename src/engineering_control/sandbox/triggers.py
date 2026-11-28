@@ -30,6 +30,7 @@ from engineering_control.dashboard.project_records import (
     ProjectInvalid,
     ProjectNotFound,
 )
+from engineering_control.dashboard.services import hold
 from engineering_control.db.models import (
     BacklogItem,
     FlowTrigger,
@@ -373,16 +374,28 @@ class Triggers:
             elif spec.get("source") == "flow":
                 query = query.where(BacklogItem.source_run_id.is_not(None))
             waiting = []
+            held = 0
             for item in session.scalars(query.limit(50)):
                 ran = session.scalar(
                     select(func.count())
                     .select_from(SandboxRun)
                     .where(SandboxRun.item_id == item.id)
                 )
-                if not ran:
-                    waiting.append((item.id, item.title))
+                if ran:
+                    continue
+                # Work on a service that is being replaced does not use up the day.
+                if hold(session, item) is not None:
+                    held += 1
+                    continue
+                waiting.append((item.id, item.title))
             project = record.name
         if not waiting:
+            if held:
+                return False, (
+                    f"Not started: {held} arrived and "
+                    + ("is" if held == 1 else "are")
+                    + " held, as work on a service that is being replaced."
+                )
             return False, "Nothing has arrived."
         if left <= 0:
             return False, f"Not started: {len(waiting)} wait; the trigger's day is used up."

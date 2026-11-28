@@ -36,6 +36,8 @@ interface Replacement {
   /** What the stage means for work on the old service. */
   allows: string;
   cutover_on: string | null;
+  /** While it is frozen: the severities of the bugs that still go on. */
+  bug_severities: string[];
   note: string;
 }
 interface Service {
@@ -87,7 +89,14 @@ interface Touched {
     closed: boolean;
     where: 'title' | 'text' | 'folder' | 'link';
     excerpt: string;
+    /** What you said it is to the old service, how it stands by that and by the stage, and why. */
+    marked_as?: string;
+    mark?: string | null;
+    stands?: 'held' | 'goes_on' | 'may' | 'none';
+    stands_says?: string;
+    why?: string;
   }[];
+  marks?: { mark: string; says: string }[];
   total: number;
   page: number;
   pages: number;
@@ -96,6 +105,8 @@ interface Touched {
 const said = (error: unknown) =>
   error instanceof ApiError ? error.message : 'The change could not be made. Try again.';
 const KIND = { component: 'The project builds it', platform: 'The project runs on it' };
+const STANDS_TONE = { held: 'warning', goes_on: 'success', may: 'info', none: 'neutral' } as const;
+const SEVERITIES = ['critical', 'high', 'medium', 'low'];
 const WHERE = { title: 'in its title', text: 'in its text', folder: 'in its folder', link: 'by an approved link' };
 const split = (text: string) =>
   text
@@ -304,9 +315,19 @@ function TouchedList({ project, id, group }: { project: string; id: string; grou
   const path = `projects/${encodeURIComponent(project)}/replacements/${id}/touched/${group}`;
   const data = useResource<Touched>(apiUrl(path, { page }), null, { keepPreviousData: true });
   const found = data.data;
+  const [problem, setProblem] = useState<string | null>(null);
+  const say = (entry: Touched['items'][number], mark: string) =>
+    postJson(`projects/${encodeURIComponent(project)}/replacements/${id}/marks`, {
+      kind: entry.marked_as,
+      record: entry.id,
+      mark: entry.mark === mark ? '' : mark,
+    })
+      .then(() => data.reload())
+      .catch((error: unknown) => setProblem(said(error)));
   return (
     <div className="grid gap-2">
       <LoadError resource={data} />
+      {problem ? <Alert tone="destructive" title={problem} onDismiss={() => setProblem(null)} /> : null}
       <ul className="grid gap-1">
         {(found?.items ?? []).map((entry) => (
           <li key={entry.id} className="grid gap-0.5 rounded-md border border-border p-2">
@@ -324,6 +345,26 @@ function TouchedList({ project, id, group }: { project: string; id: string; grou
             </div>
             {entry.excerpt && entry.where !== 'title' ? (
               <p className="text-xs text-muted-foreground">{entry.excerpt}</p>
+            ) : null}
+            {entry.stands ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={STANDS_TONE[entry.stands]} size="sm">
+                  {entry.stands_says}
+                </Badge>
+                {entry.why ? <span className="text-xs text-muted-foreground">{entry.why}</span> : null}
+                <span className="flex-1" />
+                {(found?.marks ?? []).map((mark) => (
+                  <Button
+                    key={mark.mark}
+                    size="sm"
+                    variant={entry.mark === mark.mark ? 'primary' : 'ghost'}
+                    aria-pressed={entry.mark === mark.mark}
+                    onClick={() => void say(entry, mark.mark)}
+                  >
+                    {mark.says}
+                  </Button>
+                ))}
+              </div>
             ) : null}
           </li>
         ))}
@@ -344,7 +385,14 @@ function StageForm({
   onCancel,
 }: {
   stages: Stage[];
-  start: { stage: string; extent: 'all' | 'part'; capabilities: string; by_service: string; cutover_on: string };
+  start: {
+    stage: string;
+    extent: 'all' | 'part';
+    capabilities: string;
+    by_service: string;
+    cutover_on: string;
+    bug_severities?: string[];
+  };
   doing: string;
   onSave: (body: Record<string, unknown>) => Promise<unknown>;
   onCancel?: () => void;
@@ -354,12 +402,20 @@ function StageForm({
   const [capabilities, setCapabilities] = useState(start.capabilities);
   const [byService, setByService] = useState(start.by_service);
   const [cutover, setCutover] = useState(start.cutover_on);
+  const [severities, setSeverities] = useState<string[]>(start.bug_severities ?? ['critical', 'high']);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const save = () => {
     setBusy(true);
     setProblem(null);
-    onSave({ stage, extent, capabilities, by_service: byService, cutover_on: cutover || null })
+    onSave({
+      stage,
+      extent,
+      capabilities,
+      by_service: byService,
+      cutover_on: cutover || null,
+      bug_severities: severities,
+    })
       .catch((error: unknown) => setProblem(said(error)))
       .finally(() => setBusy(false));
   };
@@ -375,6 +431,27 @@ function StageForm({
         />
         <FieldDescription>{stages.find((entry) => entry.stage === stage)?.allows}</FieldDescription>
       </Field>
+      {stage === 'frozen' ? (
+        <div className="grid gap-1">
+          <span className="text-sm font-medium">Bugs that still go on while it is frozen</span>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Severities that still go on">
+            {SEVERITIES.map((key) => (
+              <Button
+                key={key}
+                type="button"
+                size="sm"
+                variant={severities.includes(key) ? 'primary' : 'secondary'}
+                aria-pressed={severities.includes(key)}
+                onClick={() =>
+                  setSeverities(severities.includes(key) ? severities.filter((k) => k !== key) : [...severities, key])
+                }
+              >
+                {key.charAt(0).toUpperCase() + key.slice(1)}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <Field>
         <FieldLabel>How much is replaced</FieldLabel>
         <SimpleSelect
@@ -467,8 +544,9 @@ export function Replacements({ project, connection }: { project: string; connect
             </div>
             <p className="text-foreground">{row.allows}</p>
             <p className="text-xs text-muted-foreground">
-              Nothing is held yet by a stage: marking and holding the work is the next phase of this plan. Today the
-              stage is what the pages say.
+              A record counts as work on the old service when its title names the service, or when you say so below. One
+              that names it only in its text is nobody&rsquo;s until you say. A held Issue is not started by a queue, a
+              trigger or a flow, and no run writes new records for what is held.
             </p>
             <ul className="grid gap-1">
               {row.touches
@@ -508,6 +586,7 @@ export function Replacements({ project, connection }: { project: string; connect
                   capabilities: row.capabilities,
                   by_service: row.by_service ?? '',
                   cutover_on: row.cutover_on ?? '',
+                  bug_severities: row.bug_severities,
                 }}
                 doing="Save"
                 onCancel={() => setChanging(null)}

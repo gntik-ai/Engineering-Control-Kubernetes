@@ -13,11 +13,13 @@ from sqlalchemy import select
 from engineering_control.dashboard import services
 from engineering_control.db.models import (
     BacklogItem,
+    BugRecord,
     CodeSummary,
     ConnectionEvent,
     ConnectionFinding,
     DocPart,
     ProjectEpic,
+    ProjectRecord,
     ProjectUserStory,
 )
 from tests.test_dashboard_web import _authenticated_client
@@ -315,5 +317,188 @@ def test_a_connected_project_is_said_to_replace_a_service_and_what_that_touches_
         assert client.get(base).json()["replacements"] == []
         assert client.get(f"{ROOT}falcone/replacements/{replacement['id']}").status_code == 404
         assert write(client, base, service=knative).status_code == 200
+    finally:
+        client.close()
+
+
+def _flat(found: Any) -> list[dict[str, Any]]:
+    """Every row of an answer, wherever it sits in it."""
+    if isinstance(found, dict):
+        rows = [found] if "key" in found else []
+        return rows + [row for value in found.values() for row in _flat(value)]
+    if isinstance(found, list):
+        return [row for value in found for row in _flat(value)]
+    return []
+
+
+def replacing(client: Any, repo: Any) -> tuple[dict[str, UUID], str]:
+    """Knative is on falcone's list, and falcone-serverless is said to replace it."""
+    made = planned(repo)
+    knative = write(
+        client,
+        SERVICES,
+        name="Knative",
+        kind="platform",
+        aliases=["knative", "ksvc", "serving.knative.dev"],
+        paths=["charts/knative-serving"],
+    ).json()["id"]
+    key = write(client, F, other="falcone-serverless", relation="depends_on").json()["id"]
+    said = write(client, f"{F}/{key}/replacements", service=knative)
+    assert said.status_code == 200, said.text
+    return made, said.json()["id"]
+
+
+def test_work_on_a_service_that_is_being_replaced_is_held_by_its_stage(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        made, replacement = replacing(client, repo)
+        own = f"{ROOT}falcone/replacements/{replacement}"
+
+        def held(key: str) -> str | None:
+            with repo.sessions() as db:
+                return services.hold(db, db.get(BacklogItem, made[key]))
+
+        def stage(name: str, **more: Any) -> None:
+            assert write(client, own + "/update", stage=name, **more).status_code == 200
+
+        def mark(key: str, word: str) -> None:
+            sent = write(client, own + "/marks", kind="issues", record=str(made[key]), mark=word)
+            assert sent.status_code == 200, sent.text
+
+        # Planned: everything is allowed.
+        assert all(held(key) is None for key in ("named", "in_text", "bug", "not_it", "tied"))
+
+        stage("migrating")
+        reason = held("named")
+        assert reason is not None and "Knative is being replaced by falcone-serverless" in reason
+        assert "the replacement is migrating" in reason and "let it through" in reason
+        # Named only in its text, it is nobody's until somebody says; a bug of a service
+        # that still runs goes on; and what is not about it is not touched.
+        assert held("in_text") is None and held("bug") is None
+        assert held("not_it") is None and held("tied") is None
+        # It cannot be started: by the page, by a queue, by a trigger, which all start
+        # an item in one place.
+        try:
+            repo.runs.start_item(made["named"], toolchain={})
+        except Exception as refused:  # noqa: BLE001 - the kind of refusal is checked below
+            assert isinstance(refused, services.Held), "its own kind, so a queue goes past it"
+            assert "Knative is being replaced" in str(refused)
+        else:
+            raise AssertionError("work on the old service was started")
+
+        # The one that names it only in its text waits for your word, on the one list.
+        def waits() -> list[dict[str, Any]]:
+            rows = client.get(ROOT + "falcone/needs-you").json()
+            return [row for row in _flat(rows) if row.get("key") == "replaced_service"]
+
+        [row] = waits()
+        assert (
+            row["count"] == 1
+            and "names Knative, which falcone-serverless is replacing" in (row["says"])
+        )
+        # What you say of a record counts before what its title says.
+        mark("in_text", "old")
+        assert waits() == []
+        assert held("in_text") is not None
+        mark("named", "through")
+        assert held("named") is None
+        mark("named", "keep")
+        assert held("named") is None
+        mark("named", "not")
+        assert held("named") is None
+        mark("named", "")
+        assert held("named") is not None
+        refused = write(client, own + "/marks", kind="issues", record=str(made["named"]), mark="x")
+        assert refused.status_code == 422
+
+        # The list says of each record how it stands, and why.
+        listed = client.get(own + "/touched/old_issues").json()
+        by_title = {entry["title"]: entry for entry in listed["items"]}
+        assert [entry["mark"] for entry in listed["marks"]] == ["old", "keep", "not", "through"]
+        assert by_title["Upgrade Knative to 1.18"]["stands"] == "held"
+        assert (
+            by_title["Cold starts are slow"]["mark"],
+            by_title["Cold starts are slow"]["stands"],
+        ) == (
+            "old",
+            "held",
+        )
+        [bug] = client.get(own + "/touched/old_bugs").json()["items"]
+        assert bug["stands"] == "goes_on" and "still runs" in bug["why"]
+
+        # Frozen: only bugs of the severities named go on, and what was needed is held too.
+        mark("named", "keep")
+        stage("frozen")
+        assert held("named") is not None and held("bug") is not None
+        with repo.sessions.begin() as db:
+            db.add(
+                BugRecord(
+                    project_id=db.get(BacklogItem, made["bug"]).project_id,
+                    item_id=made["bug"],
+                    severity="high",
+                )
+            )
+        assert held("bug") is None
+        stage("frozen", bug_severities=["critical"])
+        assert held("bug") is not None
+        # Cut over: nothing goes on, but what you let through.
+        stage("cut_over")
+        assert held("bug") is not None and held("in_text") is not None
+        mark("bug", "through")
+        assert held("bug") is None
+        # Withdrawn, nothing is held any more.
+        assert write(client, own + "/withdraw").status_code == 200
+        assert held("named") is None and held("in_text") is None
+    finally:
+        client.close()
+
+
+def test_nothing_is_written_for_a_service_that_is_being_replaced(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        made, replacement = replacing(client, repo)
+        own = f"{ROOT}falcone/replacements/{replacement}"
+        pid = repo.projects.identity_of("falcone")
+
+        def numbers() -> dict[str, Any]:
+            with repo.sessions() as db:
+                return dict(repo.coverage.numbers(db, db.get(ProjectRecord, pid)))
+
+        def may_write(kind: str, key: str, title: str) -> bool:
+            with repo.sessions() as db:
+                return services.written_for(db, pid, kind, made[key], title)
+
+        # Planned: the documentation counts as before, and records are written for.
+        before = numbers()
+        assert (before["product"], before["unchecked"], before["replaced"]) == (5, 5, 0)
+        assert may_write("epics", "epic", "Support Knative execution")
+        with repo.sessions() as db:
+            assert services.replaced_parts(db, pid) == set()
+
+        assert write(client, own + "/update", stage="migrating").status_code == 200
+        # The four parts about Knative are counted apart: neither covered nor uncovered.
+        after = numbers()
+        assert (after["product"], after["unchecked"], after["replaced"]) == (1, 1, 4)
+        with repo.sessions() as db:
+            assert len(services.replaced_parts(db, pid)) == 4
+        # No Issue is written for the Epic of the old service; one that only mentions it
+        # in its text is written for; and your word settles it either way.
+        assert not may_write("epics", "epic", "Support Knative execution")
+        assert may_write("stories", "story", "Scale functions to zero")
+        assert may_write("epics", "other_epic", "Tenant billing")
+        sent = write(client, own + "/marks", kind="epics", record=str(made["epic"]), mark="not")
+        assert sent.status_code == 200
+        assert may_write("epics", "epic", "Support Knative execution")
+        sent = write(client, own + "/marks", kind="stories", record=str(made["story"]), mark="old")
+        assert sent.status_code == 200
+        assert not may_write("stories", "story", "Scale functions to zero")
+        # One open Issue names it only in its text: it waits for a word.
+        with repo.sessions() as db:
+            [waits] = services.unsaid(db, db.get(ProjectRecord, pid))
+        assert (waits["service"], waits["by"], waits["count"]) == (
+            "Knative",
+            "falcone-serverless",
+            1,
+        )
     finally:
         client.close()
