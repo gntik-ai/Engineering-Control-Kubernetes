@@ -16,12 +16,12 @@ In the order they would be taken, unless you say otherwise.
 | S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Done; on live |
 | S1 | [replaced-services.md](replaced-services.md) | The guard: work on a service that is being replaced is marked and held | Done; on live |
 | S2 | [replaced-services.md](replaced-services.md) | Sorting every touched record into what it is to the old service; tagging what belongs to the new one | Done; on live. A run waits for your word |
-| S3 | [replaced-services.md](replaced-services.md) | Carrying it out by approved batches: closing, rewriting, proposing in the new project, labels | Built; waits for its deploy |
-| S4 | [replaced-services.md](replaced-services.md) | The migration plan: what the old service does, what covers each capability, a readiness number, and proposals for what is missing | Built; waits for its deploy |
-| S5 | [replaced-services.md](replaced-services.md) | Following a replacement: the card, the digest, arrivals, tests and documentation | Built; waits for its deploy |
-| S6 | [replaced-services.md](replaced-services.md) | Cut-over and retirement, proven by a search of the repository; taking a replacement back | Built; waits for its deploy. A service replaced inside one project is left out, with the reason |
+| S3 | [replaced-services.md](replaced-services.md) | Carrying it out by approved batches: closing, rewriting, proposing in the new project, labels | Done; on live. Waits for marked records |
+| S4 | [replaced-services.md](replaced-services.md) | The migration plan: what the old service does, what covers each capability, a readiness number, and proposals for what is missing | Done; on live. Its two runs wait for your word |
+| S5 | [replaced-services.md](replaced-services.md) | Following a replacement: the card, the digest, arrivals, tests and documentation | Done; on live |
+| S6 | [replaced-services.md](replaced-services.md) | Cut-over and retirement, proven by a search of the repository; taking a replacement back | Done; on live. A service replaced inside one project is left out, with the reason |
 
-S0 and S1 ask no model and stop the waste. They hold nothing until you say, on the connection's page, that falcone-serverless replaces Knative and move the replacement to "migrating".
+All of S0 to S6 is on live and nothing of it has started: it begins when you put Knative on falcone's list (Connections, "Services of this project") and say on the connection that falcone-serverless replaces it. Nothing is held before you move the replacement to "migrating".
 
 ## The plans
 

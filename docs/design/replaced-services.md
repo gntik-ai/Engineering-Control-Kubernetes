@@ -376,6 +376,10 @@ The lists answer in under half a second. The connection of falcone and falcone-s
 
 **What is yours to do**, in this order, on falcone's Connections page: add Knative to "Services of this project" (it is the fourth proposal); on the connection to falcone-serverless say that it replaces Knative, as "planned" first; look at what that touches; press "Sort"; and move the replacement to "migrating" when the work on Knative is to stop.
 
+**S3 to S6 on live, the same day.** Deployed with migrations 0103 to 0105. Read, and nothing pressed: every project answers "no replacement" in under a second; the page of all projects and falcone's Dashboard show no card, which is right while nothing is said to be replaced; "Replaced services: sorting what names them" is among the checks Reviews, Settings can start by itself, and is off; the Connections page still shows falcone's twenty proposals and no service on its list. No page answered with an error.
+
+Nothing of S2 to S6 can be read with real records before the first step is taken, and that step is yours: put Knative on falcone's list and say on the connection that falcone-serverless replaces it.
+
 ## Decisions needed
 
 None blocks S0. These are taken as recommended unless you say otherwise:
