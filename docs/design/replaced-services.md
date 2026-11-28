@@ -1,6 +1,6 @@
 # A connected project that replaces a service
 
-Plan, 28 November 2026. Asked by the administrator the same day. **S0 to S3 are built** (see the sections "as built"); S4 to S6 are not.
+Plan, 28 November 2026. Asked by the administrator the same day. **S0 to S4 are built** (see the sections "as built"); S5 and S6 are not.
 
 ## What is asked for
 
@@ -291,6 +291,34 @@ Decisions 2, 3, 4 and 6 are taken as recommended.
 - **An Epic is rewritten where it is.** A new Epic in the replacing project is yours to make, or S4's to propose.
 - **What both models agree on is not carried out by itself**: closing and rewriting always wait for you (26 November).
 - **Nothing was carried out on live.**
+
+## S4 as built (28 November 2026)
+
+A replacement's block "The migration plan" (`service_plan.py`; `…/replacements/{key}/plan`).
+
+**What the old service does** is a list of capabilities, and the list is yours.
+
+- You add a capability in your own words.
+- At your word **a model lists** what the texts show: it reads the parts of the documentation that name the service (up to 60,000 characters of them) and the titles of the open Epics and User Stories that name it, and gives each capability a name that does not name the service, a sentence, and a passage copied from those texts. **What no text shows is left out by the platform**, and what is on the list already is not listed twice. What a model lists waits for you to keep or drop.
+
+**What covers each capability.** At your word two models of different makers are asked, each without seeing the other, about each capability you keep. Each is shown the eight records of the replacing project that share the most words with it (its Epics, User Stories and Issues, open or finished), and answers covered, partly or none, with the record and a passage of it. An answer is about the capability and the records it was shown with: a new record over there, and the next run asks again.
+
+**The readiness number**: of the capabilities you keep, how many are covered by **finished** work of the replacing project, both models agreeing. Beside it: how many by work that is planned, how many by nothing, how many not known yet (not asked, or the models differ: both answers are shown).
+
+**What nothing covers is proposed, once.** For a capability both models found no record for, which is the search for a twin, a User Story is proposed in the replacing project: its name, its sentence, why it is needed, and the passage. It arrives there like every new record and waits for that project's own approval; nothing goes to GitHub. The capability then counts as planned and is not proposed again.
+
+**The work every migration has**, six steps you can each propose as a User Story in the project that has to do it, or set aside for this migration: moving the data and the configuration (in the replacing project); running both side by side; the cut-over and the way back; changing everything that calls the old service; rewriting the documentation; and the retirement (in the project that has the service).
+
+**Who else names the old service**: every other project whose documentation or open plan names it, with how many parts and records. Each needs its own change.
+
+**Read on a throwaway database**, in the console: two capabilities, one covered by finished work (50%), one by nothing and proposed; the six steps, one set aside.
+
+**What is not in S4, and why.**
+
+- **A step is proposed as one User Story, not as an Epic with its Issues.** A new Epic waits for you (27 November), and the Issues under a step depend on the service; they are written by Organize once the User Story is approved.
+- **The capabilities are not compared by meaning** with the records of the replacing project: the eight candidates are found by shared words, then read by two models. A record that covers a capability in quite other words can be missed, and shows as "covered by nothing": look before you propose.
+- **The tests that carry over** are S5.
+- **Nothing was run on live.**
 
 ## Read on live (28 November 2026)
 

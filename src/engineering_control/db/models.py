@@ -796,6 +796,34 @@ class ServiceLine(UUIDPrimaryKey, Timestamps, Base):
     detail: Mapped[str | None] = mapped_column(Text)
 
 
+class ServiceCapability(UUIDPrimaryKey, Timestamps, Base):
+    """Something a service that is being replaced does (migration 0104), or one of the
+    steps every migration has. What of the replacing project covers a capability is
+    asked of two models and kept as their answer; what nothing covers is proposed there
+    as a record, once."""
+
+    __tablename__ = "service_capabilities"
+    replacement_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("service_replacements.id", ondelete="CASCADE"), index=True
+    )
+    # capability, or step: one of the steps every migration has, by its key in ``name``.
+    kind: Mapped[str] = mapped_column(String(12), default="capability")
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    # you, model (listed by a model from the documentation), record (a record said to
+    # be a capability worded by the service) or plan (a step of every migration).
+    source: Mapped[str] = mapped_column(String(8), default="you")
+    # proposed (a model listed it, and it waits for the administrator), kept, dropped,
+    # or written (a record was proposed for it).
+    state: Mapped[str] = mapped_column(String(12), default="kept")
+    # The passage of the documentation that shows it, where a model listed it.
+    quote: Mapped[str | None] = mapped_column(Text)
+    # The record proposed for it, and in which project.
+    record_project: Mapped[UUID | None] = mapped_column(Uuid)
+    record_kind: Mapped[str | None] = mapped_column(String(8))
+    record_id: Mapped[UUID | None] = mapped_column(Uuid)
+
+
 class ConnectionEvent(UUIDPrimaryKey, Base):
     __tablename__ = "connection_events"
     connection_id: Mapped[UUID] = mapped_column(

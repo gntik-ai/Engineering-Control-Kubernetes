@@ -89,6 +89,7 @@ from engineering_control.dashboard.schemas import (
     BugTriageInput,
     BugUnlinkInput,
     CacheTrialInput,
+    CapabilityInput,
     CommandProfileInput,
     CommandSelectionInput,
     ConnectionAnalysisInput,
@@ -139,6 +140,9 @@ from engineering_control.dashboard.schemas import (
     PlainChangeInput,
     PlanningConfirmation,
     PlanningStateInput,
+    PlanProposeInput,
+    PlanRunInput,
+    PlanStepInput,
     PrimaryEpicInput,
     PrimaryEpicRunInput,
     PrimaryParentInput,
@@ -1688,6 +1692,87 @@ def create_app(
             PlainChangeInput,
             lambda _: asyncio.to_thread(repo(request).service_carry.set_aside, name, key, record),
             event="project.replacement_rewrite_set_aside",
+            subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/replacements/{key}/plan")
+    async def replacement_plan_api(name: str, key: UUID, request: Request) -> Response:
+        """The migration plan: what the old service does, what covers each capability,
+        the steps every migration has, and who else names the service."""
+        return await documents_read(request, lambda: repo(request).service_plan.shown(name, key))
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/plan/capabilities")
+    async def replacement_capability_add(name: str, key: UUID, request: Request) -> Response:
+        """Add a capability, or keep all a model listed (action keep)."""
+
+        def done(b: CapabilityInput) -> dict[str, Any]:
+            plan = repo(request).service_plan
+            if b.action == "keep":
+                return plan.keep_all(name, key)
+            return plan.add(name, key, b.name, b.description)
+
+        return await project_change(
+            request,
+            CapabilityInput,
+            lambda b: asyncio.to_thread(done, b),
+            event="project.replacement_capability_added",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/plan/capabilities/{cap}")
+    async def replacement_capability_change(
+        name: str, key: UUID, cap: UUID, request: Request
+    ) -> Response:
+        return await project_change(
+            request,
+            CapabilityInput,
+            lambda b: asyncio.to_thread(
+                repo(request).service_plan.change, name, key, cap, b.action, b.name, b.description
+            ),
+            event="project.replacement_capability_changed",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/plan/runs")
+    async def replacement_plan_run(name: str, key: UUID, request: Request) -> Response:
+        """Begin, stop, resume or end the run that lists what the service does, or the
+        one that asks what covers each capability."""
+
+        def done(b: PlanRunInput) -> dict[str, Any]:
+            plan = repo(request).service_plan
+            if b.action == "start":
+                return plan.start(name, key, b.which)
+            return plan.control(name, b.which, b.action)
+
+        return await project_change(
+            request,
+            PlanRunInput,
+            lambda b: asyncio.to_thread(done, b),
+            event="project.replacement_plan_run",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/plan/propose")
+    async def replacement_plan_propose(name: str, key: UUID, request: Request) -> Response:
+        """Propose, in the replacing project, a User Story for each capability that
+        nothing covers."""
+        return await project_change(
+            request,
+            PlanProposeInput,
+            lambda b: asyncio.to_thread(
+                repo(request).service_plan.propose, name, key, b.capabilities
+            ),
+            event="project.replacement_plan_proposed",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/plan/steps/{step}")
+    async def replacement_plan_step(name: str, key: UUID, step: str, request: Request) -> Response:
+        return await project_change(
+            request,
+            PlanStepInput,
+            lambda b: asyncio.to_thread(repo(request).service_plan.step, name, key, step, b.action),
+            event="project.replacement_plan_step",
             subject=name,
         )
 

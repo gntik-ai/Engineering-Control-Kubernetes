@@ -830,6 +830,28 @@ class ServiceCarryInput(PlainChangeInput):
     there: list[UUID] = Field(default_factory=list, max_length=2000)
 
 
+class CapabilityInput(PlainChangeInput):
+    """A capability of a service that is being replaced, as the administrator words it;
+    or what they do with one: keep it, drop it, word it otherwise."""
+
+    action: Literal["add", "keep", "drop", "edit"] = "add"
+    name: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=2000)
+
+
+class PlanRunInput(PlainChangeInput):
+    which: Literal["listing", "covering"]
+    action: Literal["start", "stop", "resume", "end"] = "start"
+
+
+class PlanProposeInput(PlainChangeInput):
+    capabilities: list[UUID] = Field(min_length=1, max_length=100)
+
+
+class PlanStepInput(PlainChangeInput):
+    action: Literal["write", "drop", "reopen"]
+
+
 class ServiceSortInput(PlainChangeInput):
     """What the administrator does with an answer of the sorting: takes the place, as
     it was answered or another, or sets the answer aside."""

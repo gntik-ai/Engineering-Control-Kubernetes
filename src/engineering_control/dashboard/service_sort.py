@@ -457,6 +457,72 @@ def waiting(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
     ]
 
 
+def estimate(
+    db: Session,
+    project: ProjectRecord,
+    kind: str,
+    scope: Any,
+    to_ask: list[Any],
+    *,
+    written_each: int = 400,
+    two: bool = True,
+) -> dict[str, Any]:
+    """What a run started now would ask, of whom, and what that is likely to cost.
+    No model is asked for it."""
+    roles = parent_choice.planned(db, project.id, kind)
+    mine = review_settings.of(db, project.id)
+    spent, _since = review_settings.spent(db, project.id)
+    answer, judge = roles["answer"], roles["judge"]
+    read = written = 0
+    for child in to_ask:
+        asked = scope.question(ChoiceRun(provider="", model=""), child, scope.shortlist(child))
+        read += (len(asked.system) + len(asked.prompt)) * 2 // 5
+        written += written_each
+    models = 2 if judge else 1
+    dollars: float | None = 0.0
+    if to_ask and answer is None:
+        dollars = None
+    elif to_ask and answer is not None:
+        prices = AccountPrices(db)
+        first = _price(prices, (answer["provider"], answer["model"]), read, written)
+        second = (
+            _price(prices, (judge["provider"], judge["model"]), read, written) if judge else 0.0
+        )
+        dollars = first + second if first is not None and second is not None else None
+    blocked = None
+    if to_ask and answer is None:
+        blocked = parent_choice.NO_ANSWERING_MODEL
+    elif to_ask and two and judge is None:
+        blocked = (
+            "The sorting asks two models of different makers, and this project's "
+            "reviews have no second one. Choose it under Reviews, Settings."
+        )
+    elif to_ask:
+        try:
+            review_budget.require_available(db, project.id)
+        except review_budget.ReviewBudgetHeld as held:
+            blocked = str(held)
+    would_pass = bool(dollars and spent + dollars > mine.dollars)
+    if to_ask and blocked is None and would_pass:
+        blocked = (
+            f"A run would cost about ${dollars:,.2f}, and ${spent:,.2f} of this month's "
+            f"${mine.dollars:,.2f} for reviews are spent. Raise the limit under Reviews, "
+            "Settings, to start it."
+        )
+    return {
+        "to_ask": len(to_ask),
+        "answer": answer,
+        "judge": judge,
+        "third": roles["third"],
+        "tokens": (read + written) * models,
+        "dollars": round(dollars, 2) if dollars is not None else None,
+        "limit": mine.dollars,
+        "spent": round(spent, 2),
+        "would_pass": would_pass,
+        "blocked": blocked,
+    }
+
+
 class ServiceSort:
     """The sorting of what a replacement touches: what a run would ask and cost, the
     run, the answers that wait, and what the administrator does with each."""
@@ -474,60 +540,7 @@ class ServiceSort:
     def _plan(
         self, db: Session, project: ProjectRecord, scope: _Scope, to_ask: list[Touched]
     ) -> dict[str, Any]:
-        """What a run started now would ask, of whom, and what that is likely to cost.
-        No model is asked for it."""
-        roles = parent_choice.planned(db, project.id, NAME)
-        mine = review_settings.of(db, project.id)
-        spent, _since = review_settings.spent(db, project.id)
-        answer, judge = roles["answer"], roles["judge"]
-        read = written = 0
-        for child in to_ask:
-            asked = scope.question(ChoiceRun(provider="", model=""), child, [])
-            read += (len(asked.system) + len(asked.prompt)) * 2 // 5
-            written += 400
-        models = 2 if judge else 1
-        dollars: float | None = 0.0
-        if to_ask and answer is None:
-            dollars = None
-        elif to_ask and answer is not None:
-            prices = AccountPrices(db)
-            first = _price(prices, (answer["provider"], answer["model"]), read, written)
-            second = (
-                _price(prices, (judge["provider"], judge["model"]), read, written) if judge else 0.0
-            )
-            dollars = first + second if first is not None and second is not None else None
-        blocked = None
-        if to_ask and answer is None:
-            blocked = parent_choice.NO_ANSWERING_MODEL
-        elif to_ask and judge is None:
-            blocked = (
-                "The sorting asks two models of different makers, and this project's "
-                "reviews have no second one. Choose it under Reviews, Settings."
-            )
-        elif to_ask:
-            try:
-                review_budget.require_available(db, project.id)
-            except review_budget.ReviewBudgetHeld as held:
-                blocked = str(held)
-        would_pass = bool(dollars and spent + dollars > mine.dollars)
-        if to_ask and blocked is None and would_pass:
-            blocked = (
-                f"A run would cost about ${dollars:,.2f}, and ${spent:,.2f} of this month's "
-                f"${mine.dollars:,.2f} for reviews are spent. Raise the limit under Reviews, "
-                "Settings, to start it."
-            )
-        return {
-            "to_ask": len(to_ask),
-            "answer": answer,
-            "judge": judge,
-            "third": roles["third"],
-            "tokens": (read + written) * models,
-            "dollars": round(dollars, 2) if dollars is not None else None,
-            "limit": mine.dollars,
-            "spent": round(spent, 2),
-            "would_pass": would_pass,
-            "blocked": blocked,
-        }
+        return estimate(db, project, NAME, scope, to_ask)
 
     def shown(self, name: str, key: UUID) -> dict[str, Any]:
         """Where the sorting of one replacement stands: how many records have a place

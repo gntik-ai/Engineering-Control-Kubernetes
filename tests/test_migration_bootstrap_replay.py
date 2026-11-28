@@ -82,7 +82,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0101 keeps what each record is to a service being replaced, and which bugs go on.
     # 0102 keeps who said it: the administrator, or two models that agreed.
     # 0103 keeps what was carried out for a replacement, batch by batch.
-    assert (head, parent) == ("0103", "0102")
+    # 0104 keeps what a service that is being replaced does, and its migration's steps.
+    assert (head, parent) == ("0104", "0103")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -201,7 +202,10 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert "said_by" in said
     batches = {"service_batches", "service_lines"}
     assert batches <= set(inspect(engine).get_table_names())
+    assert "service_capabilities" in inspect(engine).get_table_names()
     command.downgrade(config, parent)
+    assert "service_capabilities" not in inspect(engine).get_table_names()
+    command.downgrade(config, "0102")
     assert not batches & set(inspect(engine).get_table_names())
     command.downgrade(config, "0101")
     assert "said_by" not in {
