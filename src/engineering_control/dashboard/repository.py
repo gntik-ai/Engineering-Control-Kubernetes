@@ -48,6 +48,7 @@ from engineering_control.dashboard.review_settings import ReviewSettingsService
 from engineering_control.dashboard.rollout import Rollout
 from engineering_control.dashboard.schemas import ActivityEventInput
 from engineering_control.dashboard.scorer import Scorer
+from engineering_control.dashboard.services import Services
 from engineering_control.dashboard.session_store import (
     SessionAuthorization,
     lock_authentication,
@@ -150,6 +151,7 @@ class DashboardRepository:
         self.bugs = Bugs(self.sessions, self.planning, self.planning_links)
         self.bug_section = BugSection(self.sessions, self.planning, self.publishing)
         self.bug_triage = BugTriage(self.sessions, self.bug_section)
+        self.services = Services(self.sessions)
         self.primary_epics = PrimaryEpics(self.sessions, self.planning_links)
         self.documents = DocInventory(self.sessions)
         self.signals = Signals(self.sessions, self.planning_links)

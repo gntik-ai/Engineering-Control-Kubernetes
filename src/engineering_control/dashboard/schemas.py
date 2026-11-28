@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -779,6 +779,33 @@ class BugTriageInput(PlainChangeInput):
     seen_in: str | None = Field(default=None, max_length=200)
     # The pull request or commit that introduced the bug: what makes it a regression.
     caused_by: str | None = Field(default=None, max_length=200)
+
+
+class ServiceInput(PlainChangeInput):
+    """A service of a project: its name, whether the project builds it or runs on it,
+    the words that name it, and where it lives in the repository."""
+
+    name: str = Field(min_length=2, max_length=80)
+    kind: Literal["component", "platform"] = "platform"
+    aliases: list[str] = Field(default_factory=list, max_length=20)
+    paths: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ServiceNameInput(PlainChangeInput):
+    name: str = Field(min_length=2, max_length=80)
+
+
+class ReplacementInput(PlainChangeInput):
+    """The statement that a connected project replaces a service, or a change to it.
+    ``service`` is given when it is first said."""
+
+    service: UUID | None = None
+    by_service: str = Field(default="", max_length=80)
+    extent: Literal["all", "part"] = "all"
+    capabilities: str = Field(default="", max_length=4000)
+    stage: Literal["planned", "migrating", "frozen", "cut_over", "retired"] = "planned"
+    cutover_on: date | None = None
+    note: str = Field(default="", max_length=4000)
 
 
 class BugSuggestionInput(PlainChangeInput):

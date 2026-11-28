@@ -158,6 +158,7 @@ from engineering_control.dashboard.schemas import (
     RecordPauseInput,
     RecordsApplyInput,
     RecordsInput,
+    ReplacementInput,
     ReviewBudgetInput,
     ReviewPauseInput,
     ReviewSettingsInput,
@@ -170,6 +171,8 @@ from engineering_control.dashboard.schemas import (
     SectionRemoveInput,
     SectionRunInput,
     SectionUpdateInput,
+    ServiceInput,
+    ServiceNameInput,
     SkillInput,
     SplitInput,
     StoryInput,
@@ -1425,6 +1428,138 @@ def create_app(
 
         return await project_change(
             request, ConnectionAnalysisInput, start, event="connection.queued", subject=name
+        )
+
+    @app.get("/api/dashboard/projects/{name}/services")
+    async def services_api(name: str, request: Request) -> Response:
+        """The services of a project, what the platform would add to the list, and the
+        replacements that touch the project."""
+        return await documents_read(request, lambda: repo(request).services.listing(name))
+
+    @app.post("/api/dashboard/projects/{name}/services")
+    async def service_add_api(name: str, request: Request) -> Response:
+        """Put a service on the project's list."""
+        return await project_change(
+            request,
+            ServiceInput,
+            lambda b: asyncio.to_thread(
+                repo(request).services.add, name, b.name, b.kind, b.aliases, b.paths
+            ),
+            event="project.service_added",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/services/dismiss")
+    async def service_dismiss_api(name: str, request: Request) -> Response:
+        """Say no to a service the platform proposed."""
+        return await project_change(
+            request,
+            ServiceNameInput,
+            lambda b: asyncio.to_thread(repo(request).services.dismiss, name, b.name),
+            event="project.service_dismissed",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/services/{key}/update")
+    async def service_change_api(name: str, key: UUID, request: Request) -> Response:
+        return await project_change(
+            request,
+            ServiceInput,
+            lambda b: asyncio.to_thread(
+                repo(request).services.change, name, key, b.kind, b.aliases, b.paths
+            ),
+            event="project.service_changed",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/services/{key}/remove")
+    async def service_remove_api(name: str, key: UUID, request: Request) -> Response:
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: asyncio.to_thread(repo(request).services.remove, name, key),
+            event="project.service_removed",
+            subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/connections/{key}/replacements")
+    async def replacements_api(name: str, key: UUID, request: Request) -> Response:
+        """What a connection replaces, and which services it could."""
+        return await documents_read(
+            request, lambda: repo(request).services.of_connection(name, key)
+        )
+
+    @app.post("/api/dashboard/projects/{name}/connections/{key}/replacements")
+    async def replacement_say_api(name: str, key: UUID, request: Request) -> Response:
+        """Say that the connected project replaces a service."""
+
+        def say(b: ReplacementInput) -> dict[str, Any]:
+            if b.service is None:
+                raise ProjectInvalid("Choose the service that is replaced.")
+            return repo(request).services.replace(
+                name,
+                key,
+                b.service,
+                by_service=b.by_service,
+                extent=b.extent,
+                capabilities=b.capabilities,
+                stage=b.stage,
+                cutover_on=b.cutover_on,
+                note=b.note,
+            )
+
+        return await project_change(
+            request,
+            ReplacementInput,
+            lambda b: asyncio.to_thread(say, b),
+            event="project.replacement_said",
+            subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/replacements/{key}")
+    async def replacement_api(name: str, key: UUID, request: Request) -> Response:
+        """A replacement with what it touches, counted. No model is asked."""
+        return await documents_read(request, lambda: repo(request).services.shown(name, key))
+
+    @app.get("/api/dashboard/projects/{name}/replacements/{key}/touched/{group}")
+    async def replacement_touched_api(
+        name: str, key: UUID, group: str, request: Request, page: int = Query(1, ge=1)
+    ) -> Response:
+        try:
+            return await documents_read(
+                request, lambda: repo(request).services.listed(name, key, group, page)
+            )
+        except ProjectInvalid as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/update")
+    async def replacement_change_api(name: str, key: UUID, request: Request) -> Response:
+        return await project_change(
+            request,
+            ReplacementInput,
+            lambda b: asyncio.to_thread(
+                repo(request).services.restage,
+                name,
+                key,
+                stage=b.stage,
+                by_service=b.by_service,
+                extent=b.extent,
+                capabilities=b.capabilities,
+                cutover_on=b.cutover_on,
+                note=b.note,
+            ),
+            event="project.replacement_changed",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/withdraw")
+    async def replacement_withdraw_api(name: str, key: UUID, request: Request) -> Response:
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: asyncio.to_thread(repo(request).services.withdraw, name, key),
+            event="project.replacement_withdrawn",
+            subject=name,
         )
 
     @app.get("/api/dashboard/projects/{name}/connections/{key}/plan")

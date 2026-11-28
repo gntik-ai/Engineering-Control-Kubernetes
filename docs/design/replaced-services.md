@@ -1,6 +1,6 @@
 # A connected project that replaces a service
 
-Plan, 28 November 2026. Asked by the administrator the same day. Nothing of it is built.
+Plan, 28 November 2026. Asked by the administrator the same day. **S0 is built** (see "S0 as built"); S1 to S6 are not.
 
 ## What is asked for
 
@@ -146,6 +146,47 @@ Each starts at your word. Each is useful by itself, and nothing in S0 or S1 asks
 | S6 | **Cut-over and retirement.** What still waits on the old service is proposed for closing. The search that proves nothing names it any more, with the removals as Issues. Taking a replacement back. A service replaced inside one project | Knative leaves falcone's list with the search at zero or every remaining place accepted by you |
 
 **What it costs.** S0, S1 and S6's search ask no model. S2 asks two models about the touched records only: for falcone a few hundred records, in the order of what the connection's own plan was estimated at ($0.61 for its judge on 1,227 records). S4 writes records, which is the dearest kind of run here; its plan says its estimate before it starts. All of it counts toward the project's monthly limit for reviews.
+
+## S0 as built (28 November 2026)
+
+Built the day it was planned, at the administrator's word to go through the queue.
+
+**The services of a project** (Connections page of the project, "Services of this project"; `services.py`; `GET` and `POST /api/dashboard/projects/{name}/services`).
+
+- A service has a name, whether the project builds it or runs on it, the words that name it, and the folders it lives in. All of it is the administrator's to add, change and take off.
+- **What is proposed**, without a model, from what the platform has read of the project:
+  - one of 38 services many projects run on (Knative, Keycloak, PostgreSQL, Kafka and so on), when three or more parts of the documentation, or three or more records, name it;
+  - a component for each folder directly under `apps`, `services`, `packages`, `charts` or `cmd`, from the files whose code was summarised.
+- A proposal is not on the list until it is added. One that is refused is not proposed again.
+- **A name is found as a word of its own, in any case.** "knative" is found in "on KNATIVE." and not in "knativex"; "kn service" is found as "kn-service" too.
+
+**Saying that a connected project replaces a service** (a connection's page, "Services this connection replaces"; `POST …/connections/{key}/replacements`).
+
+- Which service of either project, replaced by the other; all of it or the capabilities named; optionally by which service of the connected project; the stage; optionally the day of the cut-over.
+- A service is replaced once at a time. The statement is written into the connection's record, shown on the service on both projects' lists, and can be changed and withdrawn. Withdrawn, it is kept as the record that it was said.
+- **Saying it changes no record.** The tests check that the Epic, the User Story and the Issue that name the service are as they were.
+
+**What it touches**, counted at once and without a model, each number opening the records it counts:
+
+| Group | What is in it |
+| --- | --- |
+| Epics, User Stories that name it | Of the project that has the service |
+| Open Issues that name it | Without the bugs |
+| Open bugs that name it | Apart, as a bug stands apart from the plan |
+| Closed Issues that name it | |
+| Open Issues already tied to the replacing project | By an approved link of the connection, whether or not they name the service |
+| Records of the replacing project that name it | Its open Epics, User Stories and Issues: the migration as planned there so far |
+| Parts of the documentation that name it | Of each project |
+| Files of the code that name it | By their path, by what their summary says, or because they lie in a folder the service lives in |
+
+Each record says where the name stands (its title, its text, its folder, a link) with the words around it.
+
+**What is not in S0, and why.**
+
+- **A stage holds nothing yet.** The stages are kept and shown with what each will allow; marking and holding the work is S1. The page says so on every replacement.
+- **The files are those the platform has summaries of.** It keeps no copy of a repository. A project whose code was never summarised has no files listed and no components proposed; its records and documentation are read all the same. The search of the whole repository that proves a retirement is S6.
+- **Counted by the word, not by the meaning.** A record about the old service that never names it is not found, and one that names it in passing is. Sorting those is S2, with two models.
+- **Nothing is said on live.** Putting Knative on falcone's list and saying that falcone-serverless replaces it is the administrator's statement (principle 1).
 
 ## Decisions needed
 

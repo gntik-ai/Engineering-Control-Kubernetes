@@ -680,6 +680,54 @@ class ConnectionFinding(UUIDPrimaryKey, Timestamps, Base):
     )
 
 
+class ProjectService(UUIDPrimaryKey, Timestamps, Base):
+    """A service a project has (migration 0100): a component it builds and deploys, or
+    something it runs on. It is known by the words that name it and by where it lives in
+    the repository. One the platform proposed is kept unconfirmed until the administrator
+    says yes, and kept dismissed, so that it is not proposed again, when they say no."""
+
+    __tablename__ = "project_services"
+    project_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(80))
+    # component: the project builds it. platform: the project runs on it.
+    kind: Mapped[str] = mapped_column(String(12), default="platform")
+    # The words and marks that mean it, as they are looked for in a text.
+    aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Folders, charts and packages of the repository it lives in.
+    paths: Mapped[list[str]] = mapped_column(JSON, default=list)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_project_services_name"),)
+
+
+class ServiceReplacement(UUIDPrimaryKey, Timestamps, Base):
+    """The administrator's statement that a connected project replaces a service
+    (migration 0100): which service, by which project and, where one is named, which
+    service of it; all of it or the capabilities named; and where the replacement
+    stands. Withdrawn, it is kept as the record that it was said."""
+
+    __tablename__ = "service_replacements"
+    connection_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("project_connections.id", ondelete="CASCADE"), index=True
+    )
+    service_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("project_services.id", ondelete="CASCADE"), index=True
+    )
+    by_project_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("projects.id"))
+    by_service: Mapped[str | None] = mapped_column(String(80))
+    # all, or part: then ``capabilities`` says which.
+    extent: Mapped[str] = mapped_column(String(8), default="all")
+    capabilities: Mapped[str] = mapped_column(Text, default="")
+    # planned, migrating, frozen, cut_over or retired.
+    stage: Mapped[str] = mapped_column(String(12), default="planned")
+    cutover_on: Mapped[date | None] = mapped_column(Date)
+    note: Mapped[str] = mapped_column(Text, default="")
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ConnectionEvent(UUIDPrimaryKey, Base):
     __tablename__ = "connection_events"
     connection_id: Mapped[UUID] = mapped_column(

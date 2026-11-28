@@ -25,6 +25,7 @@ import { connectionsUrl, navigate, recordUrl, setQuery, useLocation, workspaceUr
 import { some } from './ChoiceRun';
 import { ConnectionPlan } from './ConnectionPlan';
 import { useSubmit } from './ProjectDialogs';
+import { Replacements, ServicesCard } from './Services';
 
 type Peer = { name: string; label: string; repository: string };
 type Model = { provider: string; model: string };
@@ -532,6 +533,7 @@ function ConnectionDetail({
             {c.checked ? ` · read ${new Date(c.checked).toLocaleString()}` : ''}. What the models are asked is charged to{' '}
             {projects.find((p) => p.project === c.owner)?.display_name ?? c.owner}.
           </p>
+          {!c.archived && <Replacements project={project} connection={id} />}
           <ConnectionPlan path={path} connection={c} models={models} reload={reload} />
           <details>
             <summary className="cursor-pointer font-medium">
@@ -728,6 +730,7 @@ export function ConnectionsPage({
                 </CardBody>
               </Card>
             ))}
+          <ServicesCard project={name} />
           {items.some((c) => c.archived) && (
             <details>
               <summary className="cursor-pointer">Disconnected projects</summary>

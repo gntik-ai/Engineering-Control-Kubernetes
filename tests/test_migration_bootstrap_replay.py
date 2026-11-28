@@ -78,7 +78,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0097 lets a project name the model that writes a record that is missing.
     # 0098 keeps the parts of the documentation, and what Coverage found of each.
     # 0099 keeps since when each stage of a project's reviews is as it is.
-    assert (head, parent) == ("0099", "0098")
+    # 0100 keeps the services a project has, and which a connected project replaces.
+    assert (head, parent) == ("0100", "0099")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -190,7 +191,11 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert "doc_parts" in inspect(engine).get_table_names()
     settings = {column["name"] for column in inspect(engine).get_columns("review_settings")}
     assert "stages" in settings
+    services = {"project_services", "service_replacements"}
+    assert services <= set(inspect(engine).get_table_names())
     command.downgrade(config, parent)
+    assert not services & set(inspect(engine).get_table_names())
+    command.downgrade(config, "0098")
     assert "stages" not in {
         column["name"] for column in inspect(engine).get_columns("review_settings")
     }
