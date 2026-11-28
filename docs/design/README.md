@@ -1,0 +1,37 @@
+# Plans, and what waits
+
+The plans of the platform, each in its own document with its phases, and the queue of phases that are not built. A phase starts at the administrator's word ("go next S0").
+
+Last brought up to date: 28 November 2026.
+
+## The queue
+
+In the order they would be taken, unless you say otherwise.
+
+| Phase | Plan | What | Where it stands |
+| --- | --- | --- | --- |
+| C1 | [inkling-models.md](inkling-models.md) | The arrangement a model that writes code is asked in: a wrong shape asked for again, the shape held, the upstream named, the quick check knows `node --test`, room for reasoning | Being built |
+| C2 | [inkling-models.md](inkling-models.md) | Inkling as an agent with tools, through OpenRouter | Waits |
+| C3 | [inkling-models.md](inkling-models.md) | A trial of Inkling on more than one delivered item | Waits; needs more delivered items first |
+| S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Waits |
+| S1 | [replaced-services.md](replaced-services.md) | The guard: work on a service that is being replaced is marked and held | Waits |
+| S2 | [replaced-services.md](replaced-services.md) | Sorting every touched record into what it is to the old service; tagging what belongs to the new one | Waits |
+| S3 | [replaced-services.md](replaced-services.md) | Carrying it out by approved batches: closing, rewriting, proposing in the new project, labels | Waits |
+| S4 | [replaced-services.md](replaced-services.md) | The migration plan as Epics, User Stories and Issues, with a readiness number | Waits |
+| S5 | [replaced-services.md](replaced-services.md) | Following a replacement: the card, the digest, arrivals, tests and documentation | Waits |
+| S6 | [replaced-services.md](replaced-services.md) | Cut-over and retirement, proven by a search of the repository; taking a replacement back | Waits |
+
+S0 and S1 ask no model and stop the waste; they are worth taking before C2 if work on Knative is being queued now.
+
+## The plans
+
+| Plan | About | Built |
+| --- | --- | --- |
+| [kubernetes-architecture-study.md](kubernetes-architecture-study.md) | The platform on Kubernetes: sandboxes, flows, supervisor, queues | All of it |
+| [project-workspaces.md](project-workspaces.md) | A project's pages | All of it |
+| [planning-reorganization.md](planning-reorganization.md) | Reorganizing a project's plan (R1 to R13) | All of it; its views are now Organize and Coverage |
+| [judged-reviews.md](judged-reviews.md) | A second model checks every answer (J0 to J6) | All of it |
+| [organize-and-coverage.md](organize-and-coverage.md) | Reviews in two pages (O0 to O6, OC) | All of it |
+| [bugs-section.md](bugs-section.md) | Bugs, apart from the plan (B1 to B5) | All of it |
+| [inkling-models.md](inkling-models.md) | Inkling for writing code; a cheaper model first in reviews (M0 to M2) | M0 to M2; C1 to C3 wait |
+| [replaced-services.md](replaced-services.md) | A connected project that replaces a service (S0 to S6) | Nothing yet |

@@ -1,0 +1,167 @@
+# A connected project that replaces a service
+
+Plan, 28 November 2026. Asked by the administrator the same day. Nothing of it is built.
+
+## What is asked for
+
+falcone-serverless is meant to replace the Knative service of falcone entirely. That changes what the Epics, User Stories and Issues of falcone should be, and it may need new ones. So:
+
+1. When a project is connected on the Connections page, it can be said that it **replaces** existing services. For that the platform keeps a **list of the services** a project has.
+2. Saying so starts a process that:
+   - finds the issues about the old service, and rewrites or removes them;
+   - finds the issues already tied to the new project, and tags them as belonging to the new service;
+   - prepares Epics, User Stories and Issues for the migration from the old service to the new one.
+3. The aim: **no development work is done on a service that will no longer be used.**
+4. Say what else would help manage such a migration. That is the section "What else helps" below, and it is built into the phases.
+
+## What exists today
+
+| | Today |
+| --- | --- |
+| A connection | Two projects, which depends on which, and what it is for. Nothing says that one replaces something of the other |
+| Services | The platform keeps no list. falcone's repository has one of its own (`service-catalog.json`: ten components it deploys) and names what it runs on in its texts: Keycloak, PostgreSQL, Kafka, OpenBao, SeaweedFS, Knative |
+| A connection's plan and run (OC) | Finds what ties the two projects together and proposes links, changed texts and missing records. It closes and deletes nothing |
+| Work on the old service | Ordinary work. An Issue about Knative can be queued and delivered. Organize can write Issues for a User Story about it. Coverage writes records for parts of the documentation about it that nothing covers |
+
+**Read on live, 28 November 2026** (records whose title or text names Knative; nothing was changed):
+
+| | falcone | falcone-serverless |
+| --- | ---: | ---: |
+| Epics | 2 | 1 |
+| User Stories | 14 | 11 |
+| Issues, open | 35 | 6 |
+| Issues, closed | 35 | 4 |
+
+- falcone has an Epic "Support Knative and Fission execution across Functions and hosted MCP". Work under it is work on the service that is to go.
+- falcone-serverless already has an Epic "Compatibility and Knative retirement". A migration plan does not start from nothing: what is there has to be found first, so that nothing is written twice.
+- In falcone's repository 191 files name Knative: OpenSpec changes, the reference and architecture documents, the executor, both consoles, the deployment for kind.
+- These counts are by one word. The real ones are larger: a record can be about the old service without naming it, and smaller: a record can name it in passing.
+
+## Principles
+
+1. **A replacement is your statement.** The platform proposes none and infers none.
+2. **Stop the waste first, sort afterwards.** The moment a replacement is said, work on the old service is held. Sorting every record takes a run and your answers; holding takes neither.
+3. **What is stated is read without a model.** A record that names the old service, carries its label, or changes its files is found by rule. Models are asked only about what a rule cannot tell, two of different makers, each with the passage that shows it, as in every review. Inkling is never asked.
+4. **Nothing is closed, rewritten or labelled on GitHub without you.** These go in batches you approve, as closing does today. An issue is closed by the platform, as not planned, with a comment that names the replacement.
+5. **Everything can be taken back**, for 30 days, and a replacement itself can be withdrawn.
+6. **The old service is still running until it is cut over.** A bug in it is still a bug. It is kept, marked, and fixed by its severity; it is not closed because the service will go.
+7. **A bug stands apart from the plan**, as decided on 24 November. Bugs of the old service are sorted on the Bugs page, not put under a migration Epic.
+
+## The proposal
+
+### The services of a project
+
+Each project gets a list of services, on its own page. A service has:
+
+| | |
+| --- | --- |
+| Name | "Knative" |
+| What it is | A component the project builds and deploys, or something it runs on |
+| How it is named | The words and marks that mean it: `knative`, `Knative Serving`, `ksvc`, `serving.knative.dev`, a label, a chart name, a package. You can add and remove them |
+| Where it lives | Folders, charts and packages of the repository |
+| Where it stands | In use, being replaced, frozen, cut over, retired |
+
+The list is **proposed from the repository, without a model**: a catalog file where there is one, the charts and their dependencies, compose files, package manifests, and the names the documentation uses most. You confirm it, change it and add to it. When the documentation is read again, new names are proposed; nothing is added by itself.
+
+### Saying that a project replaces a service
+
+On a connection: "falcone-serverless **replaces** Knative in falcone". With it:
+
+| | |
+| --- | --- |
+| The service | One or more from the list of the project that has it |
+| By what | The connected project, or one named service of it |
+| How much | All of it, or the capabilities you name |
+| Where it stands | Planned, migrating, frozen, cut over, retired. Each stage says what is still allowed on the old service (see "Stages") |
+| A date | Optional, for the cut-over |
+
+Saying it prepares a plan at once and asks no model, as adding a connection does today.
+
+### What each record is to the old service
+
+Every Epic, User Story, Issue and part of the documentation the old service touches is one of six things. What follows from each:
+
+| It is | Example | What is proposed |
+| --- | --- | --- |
+| **Work on the old service** | "Support Knative and Fission execution" | Close it as superseded. An Issue: on GitHub, as not planned, with the comment that names the replacement |
+| **Needed until it is retired** | A bug in the Knative runtime; a security fix | Keep it, marked. It is held or allowed by the stage |
+| **About a capability, worded by the old service** | "Autoscale functions with Knative" | Rewrite it for the capability, shown before and after. Where the work belongs to the new project, propose it there and close it here |
+| **Already the migration** | An Issue linked to a Story of falcone-serverless | Tag it as belonging to the new service. Nothing else changes |
+| **Names it in passing** | A changelog line | Nothing |
+| **Cannot be told** | | You decide |
+
+### The migration plan
+
+Prepared as records, after what exists was sorted, so that nothing is written twice:
+
+1. **What the old service does**, capability by capability, read from its documentation and from the records about it.
+2. **For each capability, what in the new project covers it.** This is what Coverage does for documentation, pointed at the old service's parts and the new project's records. It gives one number: how much of the old service the new one covers.
+3. **What is missing**, written as Epics, User Stories and Issues in the project that has to do the work, by the careful review that writes records today: one model writes, another checks each sentence, a twin is searched first. A new Epic waits for you.
+4. **The work every migration has**, as a skeleton you can change: moving data and configuration, running both side by side, the cut-over and the way back, the consumers that have to change, the documentation, and the retirement.
+
+### The guard
+
+From the moment a replacement is said:
+
+- An Issue marked as work on the old service **is not started** by a queue, a trigger or a flow. It is held and says why. One word of yours lets a single one through.
+- Organize writes no Issue for a User Story of the old service, and Coverage writes no record for a part of the documentation about it. Those parts are counted apart, as "being replaced", and not as uncovered.
+- An Issue that **arrives** from GitHub and names the old service is flagged under "Needs you" with the question which of the six it is.
+- Findings of Audit code, Code clean and Discover enhancements that concern the old service's files are marked, and not turned into work.
+
+### Stages
+
+| Stage | On the old service |
+| --- | --- |
+| Planned | Everything is allowed and everything is marked. You see what the replacement would touch |
+| Migrating | New work is held. Bugs and what is "needed until it is retired" go on |
+| Frozen | Only bugs of the severities you name go on |
+| Cut over | Nothing goes on. What still waits is proposed for closing |
+| Retired | The service leaves the list. The check below has to pass |
+
+### What else helps
+
+Beyond what was asked, in order of what it saves:
+
+1. **A readiness number.** Capabilities of the old service covered by finished work of the new one, over all of them. It answers "can we cut over?" with a list of what still stands in the way.
+2. **Who else uses the old service.** Other projects, and the consumers inside the project, that name it: falcone-workflow names Knative in its documents too. Each needs its own change, and a migration that forgets them breaks them.
+3. **A retirement that can be proven.** At the end the repository is searched for every name of the old service: code, charts, documents, CI, dashboards, alerts. The count is shown and has to reach zero, or each remaining place has to be accepted by you. The removals are written as Issues.
+4. **The tests that carry over.** The tests that hold the old service to its contract are listed, and running them against the new one is written as work. A capability counts as covered only when its tests pass there.
+5. **The documentation follows.** Parts about the old service are marked as being replaced, counted apart in Coverage, and proposed for rewriting or removal at cut-over.
+6. **One place to see it.** A card for each replacement on the project's Dashboard and on the table of all projects: the stage, the readiness number, what is held, what of the migration is open and done, what waits for you. A line in the daily digest when something changes.
+7. **Taking it back.** If the decision is reversed, what was closed for it is opened again, what was rewritten is put back, and the marks come off, in one batch.
+8. **Not only connected projects.** A service can also be replaced by another service of the same project. The same list and the same process serve that; it is the last phase.
+
+## Phases
+
+Each starts at your word. Each is useful by itself, and nothing in S0 or S1 asks a model.
+
+| Phase | What | Done when |
+| --- | --- | --- |
+| S0 | **The list, and saying it.** The services of a project, proposed from its repository and confirmed by you. On a connection: which services the connected project replaces, how much, and the stage. At once and without a model: what the replacement touches, counted and listed by what is stated (records, parts of the documentation, files) | falcone has its list; "falcone-serverless replaces Knative" can be said on the connection; its page shows what that touches, with numbers that lead to the records |
+| S1 | **The guard.** What states that it is about the old service is marked. Marked work is held in queues, triggers and flows; Organize and Coverage write nothing for it; an arriving Issue that names it is flagged. The stages, and what each allows. No model | A marked Issue cannot be started without your word, and no run creates work for the old service |
+| S2 | **Sorting.** A run, at your word, puts each touched record into one of the six, by two models with the passage that shows it. What both agree on is listed as done where it changes nothing (a tag, "in passing"); everything else waits under "Needs you". Records already tied to the new project are tagged | Every touched record of falcone has its place or waits for you; the records of the migration carry the tag |
+| S3 | **Carrying it out.** Batches you approve: closing what is superseded (Issues on GitHub as not planned, with the comment; Epics and User Stories here), rewriting with the text before and after, proposing in the new project what belongs there, and the labels on GitHub. All of it can be taken back | The Epic for Knative and Fission and the work under it are closed or rewritten by your approval, and falcone's open work no longer builds the old service |
+| S4 | **The migration plan.** What the old service does; what of the new project covers each capability, with the readiness number; what is missing, written as Epics, User Stories and Issues by the careful review; the skeleton of every migration. Who else uses the old service | The replacement's page shows the capabilities with what covers each, and the missing work exists as records, none of them twice |
+| S5 | **Following it.** The card and the table, the digest, the chat. Arrivals sorted within Settings without asking where both models agree and nothing is closed. The tests that carry over. The documentation marked and counted apart | The Dashboard says where each replacement stands and what stands in the way of the cut-over |
+| S6 | **Cut-over and retirement.** What still waits on the old service is proposed for closing. The search that proves nothing names it any more, with the removals as Issues. Taking a replacement back. A service replaced inside one project | Knative leaves falcone's list with the search at zero or every remaining place accepted by you |
+
+**What it costs.** S0, S1 and S6's search ask no model. S2 asks two models about the touched records only: for falcone a few hundred records, in the order of what the connection's own plan was estimated at ($0.61 for its judge on 1,227 records). S4 writes records, which is the dearest kind of run here; its plan says its estimate before it starts. All of it counts toward the project's monthly limit for reviews.
+
+## Decisions needed
+
+None blocks S0. These are taken as recommended unless you say otherwise:
+
+| # | Question | Recommended |
+| --- | --- | --- |
+| 1 | Is work on the old service held as soon as a replacement is said, or only from the stage "migrating"? | From "migrating". "Planned" shows what it would touch and holds nothing, so that you can look before anything stops |
+| 2 | Is a superseded Issue closed, or kept open with a label? | Closed as not planned, with the comment. An open issue invites work |
+| 3 | Where is a rewritten record kept: in falcone, or moved to the new project? | Where the work is done. If falcone-serverless has to build it, it is proposed there and closed in falcone with a pointer |
+| 4 | Are the labels written to GitHub? | Yes, in the approved batch: `replaced: knative` on what is held, `service: falcone-serverless` on the migration. They are what someone sees who works from GitHub |
+| 5 | May the sorting be applied without asking where both models agree? | Only what changes nothing in substance: the tag and "in passing". Closing and rewriting always wait for you (26 November) |
+| 6 | Bugs of the old service | Kept until cut-over, fixed by severity, closed at retirement as not going to be fixed, with the reason |
+
+## Not proposed
+
+- **The platform deciding that something is replaced.** It can show that two projects do the same thing; saying which goes is yours.
+- **Deleting records.** Superseded work is closed, with its reason. It stays readable.
+- **Changing code.** Removing the old service from the repository is written as Issues and done by the flows that deliver issues, not by this process.

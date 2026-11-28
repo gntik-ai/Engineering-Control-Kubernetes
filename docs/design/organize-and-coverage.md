@@ -976,3 +976,24 @@ What this showed:
 - **Nothing was set to start by itself on live.** Every run is off until the administrator chooses otherwise, and choosing is theirs. The path is covered by four tests: a new Issue organized without a button and told; records not reviewed one by one where a run organizes them; the record of a stage starting anew and being put back; a connection's plan carried out by itself.
 - **A changed model is not tried on old questions by itself.** Such a trial exists ("How well it works", try a model on questions already answered) and costs money, so it stays at the administrator's word. What O6 does without spending is start the record anew, hold back what would be applied, and offer the way back.
 - **A run by itself does not publish.** Issues it makes are kept here until the administrator publishes them, and an Epic it writes waits for their word, exactly as with the button.
+
+## The console out of database connections (28 November 2026)
+
+Reported by the administrator: after some operations on the Coverage page, "The dashboard API answered 503".
+
+**What happened.** At 15:28 UTC all ten database connections of the console were in use for more than half a minute. Its readiness check, which needs one, failed, the cluster stopped sending it requests, and every page was answered with 503 until it recovered by itself. Nothing was lost.
+
+**Why.** The Coverage page shows what a run would ask about and cost. Working that out reads every part of the documentation against every record: for falcone, two thousand parts against some eight thousand records of the project and the one connected to it. That took about 50 seconds. The result was kept until a part, an answer or a record changed, and for five minutes at most. After each change every request that arrived worked it out again for itself, each holding a connection for those 50 seconds, and the page reads again after every answer. A few answers in a row were enough.
+
+**What was changed**, in two deploys the same afternoon:
+
+| | Before | Now |
+| --- | --- | --- |
+| Who works it out | Every request that arrives | One at a time. The others take what was known before the change, at once; for what a run asks by, they wait for the one (`kept.py`) |
+| How long it takes | About 50 seconds for falcone | About 10 seconds the first time after a restart, measured on live; the words two texts share are counted for all records at once, and only the thirty closest records are sorted |
+| What is found | | The same. A test keeps the old way and compares the two on random records, ties included |
+| Connections of the console | 10 | 25, of the hundred the database takes |
+
+Read on live afterwards: the Coverage page of falcone in 0.4 seconds once known; 18 reads at once, three times over, in 2 to 3 seconds each time, none failing.
+
+**What stays.** The first reading after a restart or a change still takes seconds, and the estimate on the page can be one change behind for that long. The list "Needs you" of the project's Dashboard takes 3 seconds for falcone; it is read alone and was no part of this, and is the next thing to make cheaper if it is felt.
