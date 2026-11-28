@@ -19,7 +19,7 @@ In the order they would be taken, unless you say otherwise.
 | S3 | [replaced-services.md](replaced-services.md) | Carrying it out by approved batches: closing, rewriting, proposing in the new project, labels | Built; waits for its deploy |
 | S4 | [replaced-services.md](replaced-services.md) | The migration plan: what the old service does, what covers each capability, a readiness number, and proposals for what is missing | Built; waits for its deploy |
 | S5 | [replaced-services.md](replaced-services.md) | Following a replacement: the card, the digest, arrivals, tests and documentation | Built; waits for its deploy |
-| S6 | [replaced-services.md](replaced-services.md) | Cut-over and retirement, proven by a search of the repository; taking a replacement back | Waits |
+| S6 | [replaced-services.md](replaced-services.md) | Cut-over and retirement, proven by a search of the repository; taking a replacement back | Built; waits for its deploy. A service replaced inside one project is left out, with the reason |
 
 S0 and S1 ask no model and stop the waste. They hold nothing until you say, on the connection's page, that falcone-serverless replaces Knative and move the replacement to "migrating".
 
@@ -34,4 +34,4 @@ S0 and S1 ask no model and stop the waste. They hold nothing until you say, on t
 | [organize-and-coverage.md](organize-and-coverage.md) | Reviews in two pages (O0 to O6, OC) | All of it |
 | [bugs-section.md](bugs-section.md) | Bugs, apart from the plan (B1 to B5) | All of it |
 | [inkling-models.md](inkling-models.md) | Inkling for writing code; a cheaper model first in reviews (M0 to M2) | M0 to M2, C1 and C2; C3 waits for delivered items |
-| [replaced-services.md](replaced-services.md) | A connected project that replaces a service (S0 to S6) | S0 to S5; S6 waits |
+| [replaced-services.md](replaced-services.md) | A connected project that replaces a service (S0 to S6) | S0 to S6, but a service replaced inside one project |

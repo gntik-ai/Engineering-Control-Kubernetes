@@ -728,6 +728,11 @@ class ServiceReplacement(UUIDPrimaryKey, Timestamps, Base):
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # While it is frozen: the severities of the bugs that still go on (migration 0101).
     bug_severities: Mapped[list[str] | None] = mapped_column(JSON)
+    # The last search of the repository for the words that name the service (migration
+    # 0105): when, the places found, and whether there were more than could be read; and
+    # the places the administrator accepted as they are.
+    retirement_search: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    retirement_accepted: Mapped[list[str] | None] = mapped_column(JSON)
 
 
 class ServiceMark(UUIDPrimaryKey, Timestamps, Base):

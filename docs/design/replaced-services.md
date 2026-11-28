@@ -1,6 +1,6 @@
 # A connected project that replaces a service
 
-Plan, 28 November 2026. Asked by the administrator the same day. **S0 to S5 are built** (see the sections "as built"); S6 is not.
+Plan, 28 November 2026. Asked by the administrator the same day. **S0 to S6 are built** (see the sections "as built"). One part of S6 is left out and says why: a service replaced by another service of the same project.
 
 ## What is asked for
 
@@ -335,6 +335,31 @@ No model is asked for any of it, but the sorting of arrivals where you turn that
 - **"A capability counts as covered only when its tests pass there" is not checked by the platform.** It does not know which test holds which capability, and it does not run another project's tests against a service. The tests are listed and the step is written; whether they pass is read where the work is done.
 - **The documentation about the service is not proposed for rewriting part by part.** The step "Rewrite the documentation" of the plan covers it as work; S6 searches the repository for what is left.
 - **No message of its own in the chat**: what changed is in the daily digest. A replacement moves in days, not minutes.
+
+## S6 as built (28 November 2026)
+
+A replacement's block "Cut-over and retirement" (`service_retire.py`; `…/replacements/{key}/retirement` and `…/take-back`).
+
+**Past the cut-over, what still waited on the old service is proposed for closing**, in the batch of S3 and by the same approval: besides what is marked work on the old service, what was "needed until it is retired", and what names the service in its title without a word of yours. Each line says which of these it is, and the comment on GitHub says it too.
+
+**The proof of a retirement is a search of the repository.**
+
+- At your press the default branch is searched for every word that names the service, by GitHub's code search, once for each word. No model is asked, and no copy of the repository is kept.
+- The page shows every file found, with the words it holds; how many are accepted as they are; how many are left.
+- **A place can be accepted as it is**: a changelog, a migration note, a test of the redaction of the old name. Accepting is taken back by the same button.
+- **The removals are proposed as Issues**, one for each folder that still names the service, in the project that has it, each listing its files and done when a search of the folder finds nothing. Each folder is proposed once.
+- **The service is retired** only when the last search is not older than a day, read all there was to read, and found nothing that is not accepted. Changing the stage to "retired" by hand is refused and says where to go. Retired, the service leaves the project's list, work on it stays held, and **its open bugs are proposed for closing** as not going to be fixed, with that reason (decision 6).
+
+**Taking a replacement back**, in one step: every batch that was carried out for it is taken back, the newest first (what was closed is opened again, on GitHub too; labels come off; texts are put back); what was said of each record comes off; nothing is held any more; and the statement is withdrawn, kept as the record that it was said. What could not be put back is listed. What was proposed in the other project stays there. A retired service is not taken back from here: what was removed from a repository is not put back by the platform.
+
+**On the card** of S5, a replacement that is cut over says what its retirement still waits for.
+
+**What is left out of S6, and why.**
+
+- **A service replaced by another service of the same project.** The plan put it last, as an extension nobody asked for. A statement of replacement belongs to a connection between two projects, and the lists, the guard, the labels, the proposals in "the other project" and the card all read it from there; letting it stand without a connection touches every phase built here. It is not built, and nothing pretends it is. Until a case comes up: a replacement inside one project can be followed by putting the new service in a project of its own and connecting it, which is what falcone-serverless is.
+- **GitHub's code search reads the default branch and files under 384 KB**, and at most three hundred files for a word. Where there are more, the page says so and the service cannot be retired until fewer are left. It finds a word inside a longer one too ("knativex"): such a place is accepted as it is.
+- **Dashboards and alerts that are not in the repository** are not searched.
+- **Nothing was searched or retired on live.**
 
 ## Read on live (28 November 2026)
 

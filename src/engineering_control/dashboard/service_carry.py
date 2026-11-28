@@ -113,12 +113,13 @@ def new_label(row: Any, by: str) -> str:
     return f"service: {str(row.by_service or by).lower()}"[:50]
 
 
-def closing_comment(service: str, by: str, moved: str | None = None) -> str:
-    """The comment left on an Issue this closes: what replaces the service, and how to
-    take the closing back."""
+def closing_comment(service: str, by: str, moved: str | None = None, why: str | None = None) -> str:
+    """The comment left on an Issue this closes: what replaces the service, why this
+    one is closed, and how to take the closing back."""
     return (
-        f"Closed as not planned: {service} is being replaced by {by}, and this was work on "
-        f"{service}. The project's administrator approved it in Engineering Control."
+        f"Closed as not planned: {service} is being replaced by {by}. "
+        + (why or f"This was work on {service}.")
+        + " The project's administrator approved it in Engineering Control."
         + (f"\n\nWhat it asks for is now proposed in {by} as “{moved}”." if moved else "")
         + "\n\nIf this issue is still needed, reopen it."
     )
@@ -263,6 +264,7 @@ def lines_of(
     close: list[dict[str, Any]] = []
     labels: list[dict[str, Any]] = []
     old, new = old_label(service), new_label(row, by)
+    past, gone = row.stage in ("cut_over", "retired"), row.stage == "retired"
     for key, entry in entries.items():
         if entry["closed"]:
             continue
@@ -281,13 +283,23 @@ def lines_of(
         item = items.get(key)
         # An Issue that is closed here is on its way to being closed on GitHub.
         closing = item is not None and item.state == "done"
-        # A bug of the old service is kept until the cut-over, whatever it is marked.
-        if mark == "old" and entry["kind"] != "bugs" and not closing:
+        # Past the cut-over, what still waited on the old service is closed as well:
+        # what was needed until then, and what names it in its title without a word of
+        # yours. A bug of it is kept until the service is retired (decision 6).
+        bug = entry["kind"] == "bugs"
+        named = entry["where"] in ("title", "folder") and mark is None and key not in tied
+        waited = past and (mark == "keep" or named or (bug and mark == "old"))
+        if (mark == "old" and not bug or waited) and not closing and (not bug or gone):
             close.append(
                 {
                     **brief,
                     "action": "close",
-                    "reason": f"Work on {service.name}, which {by} is replacing.",
+                    "reason": f"A bug of {service.name}, which is retired: it is not going "
+                    "to be fixed."
+                    if bug
+                    else f"It waited on {service.name}, which is cut over."
+                    if waited
+                    else f"Work on {service.name}, which {by} is replacing.",
                 }
             )
         if item is None or not item.issue_number or item.workspace_review != "approved":
@@ -697,7 +709,7 @@ class ServiceCarry:
                 name,
                 line["kind"],
                 record,
-                closing_comment(context["service"], context["by"]),
+                closing_comment(context["service"], context["by"], why=line.get("reason")),
             )
         if action == "label":
             colour = OLD_COLOUR if line["label"] == context["old"] else NEW_COLOUR

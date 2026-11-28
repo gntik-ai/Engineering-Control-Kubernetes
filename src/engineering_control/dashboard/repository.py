@@ -52,6 +52,7 @@ from engineering_control.dashboard.scorer import Scorer
 from engineering_control.dashboard.service_carry import ServiceCarry
 from engineering_control.dashboard.service_follow import Following
 from engineering_control.dashboard.service_plan import ServicePlan
+from engineering_control.dashboard.service_retire import ServiceRetire
 from engineering_control.dashboard.service_sort import ServiceSort
 from engineering_control.dashboard.services import Services
 from engineering_control.dashboard.session_store import (
@@ -160,8 +161,13 @@ class DashboardRepository:
         self.service_sort = ServiceSort(self.sessions)
         self.service_carry = ServiceCarry(self.sessions, self.planning)
         self.service_plan = ServicePlan(self.sessions, self.planning)
+        self.service_retire = ServiceRetire(self.sessions, self.planning, self.service_carry)
         self.service_follow = Following(
-            self.sessions, self.service_sort, self.service_carry, self.service_plan
+            self.sessions,
+            self.service_sort,
+            self.service_carry,
+            self.service_plan,
+            self.service_retire,
         )
         self.primary_epics = PrimaryEpics(self.sessions, self.planning_links)
         self.documents = DocInventory(self.sessions)

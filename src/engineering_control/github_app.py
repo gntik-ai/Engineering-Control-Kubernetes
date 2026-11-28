@@ -719,6 +719,33 @@ class GitHubApp:
             raise GitHubAppError("GitHub did not confirm that the issue is open again")
         return data
 
+    async def search_code(
+        self, repository: str, words: str, *, token: str, pages: int = 3
+    ) -> tuple[list[str], int]:
+        """The files of the repository's default branch that hold these words, as
+        GitHub's code search finds them, and how many it says there are in all. It reads
+        at most ``pages`` pages of a hundred."""
+        if not REPOSITORY_NAME.fullmatch(repository) or not words.strip() or '"' in words:
+            raise GitHubAppError("Invalid search")
+        found: list[str] = []
+        total = 0
+        for page in range(1, pages + 1):
+            data = await self._request(
+                "GET",
+                "/search/code",
+                token=token,
+                explain=True,
+                params={"q": f'"{words}" repo:{repository}', "per_page": 100, "page": page},
+            )
+            items = data.get("items") if isinstance(data, dict) else None
+            if not isinstance(items, list):
+                raise GitHubAppError("GitHub returned an incomplete search")
+            total = int(data.get("total_count") or 0)
+            found += [str(item["path"]) for item in items if isinstance(item, dict)]
+            if len(items) < 100:
+                break
+        return found, total
+
     async def workspace_published(self, repository: str, marker: str) -> int | None:
         """Find this app's marker in open and closed issues of this repository."""
         if self._key is None:

@@ -57,7 +57,11 @@ function One({ row, withProject }: { row: Followed; withProject: boolean }) {
         <p className="text-foreground">Nothing known stands in the way of the cut-over.</p>
       ) : (
         <>
-          <p className="text-xs text-muted-foreground">In the way of the cut-over:</p>
+          <p className="text-xs text-muted-foreground">
+            {row.stage === 'cut_over' || row.stage === 'retired'
+              ? 'Still open after the cut-over:'
+              : 'In the way of the cut-over:'}
+          </p>
           <ul className="grid gap-0.5 text-sm">
             {row.in_the_way.map((line) => (
               <li key={line} className="text-foreground">

@@ -163,6 +163,7 @@ from engineering_control.dashboard.schemas import (
     RecordsApplyInput,
     RecordsInput,
     ReplacementInput,
+    RetirementInput,
     ReviewBudgetInput,
     ReviewPauseInput,
     ReviewSettingsInput,
@@ -1692,6 +1693,48 @@ def create_app(
             PlainChangeInput,
             lambda _: asyncio.to_thread(repo(request).service_carry.set_aside, name, key, record),
             event="project.replacement_rewrite_set_aside",
+            subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/replacements/{key}/retirement")
+    async def replacement_retirement_api(name: str, key: UUID, request: Request) -> Response:
+        """What the last search of the repository found, and whether the service can be
+        retired."""
+        return await documents_read(request, lambda: repo(request).service_retire.shown(name, key))
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/retirement")
+    async def replacement_retirement_act(name: str, key: UUID, request: Request) -> Response:
+        """Search the repository, accept places, propose the removals, or retire."""
+
+        async def done(b: RetirementInput) -> dict[str, Any]:
+            retire = repo(request).service_retire
+            if b.action == "search":
+                return await retire.search(name, key, github(request))
+            if b.action in ("accept", "unaccept"):
+                return await asyncio.to_thread(
+                    retire.accept, name, key, b.paths, b.action == "accept"
+                )
+            if b.action == "propose":
+                return await asyncio.to_thread(retire.propose, name, key)
+            return await asyncio.to_thread(retire.retire, name, key)
+
+        return await project_change(
+            request,
+            RetirementInput,
+            done,
+            event="project.replacement_retirement",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/take-back")
+    async def replacement_take_back(name: str, key: UUID, request: Request) -> Response:
+        """Reverse a replacement: undo what was carried out, take the marks off, and
+        withdraw the statement."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: repo(request).service_retire.take_back(name, key, github(request)),
+            event="project.replacement_taken_back",
             subject=name,
         )
 

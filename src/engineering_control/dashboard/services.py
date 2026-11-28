@@ -1098,6 +1098,11 @@ class Services:
             raise ProjectInvalid("It replaces all of the service, or a part of it.")
         if stage not in STAGES:
             raise ProjectInvalid("That is no stage of a replacement.")
+        if stage == "retired":
+            raise ProjectConflict(
+                "A service is retired from “Cut-over and retirement”, once the search of "
+                "the repository shows that nothing names it, or you accepted what still does."
+            )
         if extent == "part" and not capabilities.strip():
             raise ProjectInvalid("Say which capabilities of the service are replaced.")
         with self.sessions.begin() as db:
@@ -1161,6 +1166,11 @@ class Services:
         bugs go on while it is frozen."""
         if stage not in STAGES:
             raise ProjectInvalid("That is no stage of a replacement.")
+        if stage == "retired":
+            raise ProjectConflict(
+                "A service is retired from “Cut-over and retirement”, once the search of "
+                "the repository shows that nothing names it, or you accepted what still does."
+            )
         if extent not in EXTENTS:
             raise ProjectInvalid("It replaces all of the service, or a part of it.")
         if extent == "part" and not capabilities.strip():

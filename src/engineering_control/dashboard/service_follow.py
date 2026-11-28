@@ -21,6 +21,7 @@ from engineering_control.dashboard import services
 from engineering_control.dashboard.project_records import active_project
 from engineering_control.dashboard.service_carry import KINDS, ServiceCarry
 from engineering_control.dashboard.service_plan import ServicePlan
+from engineering_control.dashboard.service_retire import ServiceRetire
 from engineering_control.dashboard.service_sort import ServiceSort
 from engineering_control.db.models import (
     ConnectionEvent,
@@ -90,9 +91,10 @@ class Following:
         sort: ServiceSort,
         carry: ServiceCarry,
         plan: ServicePlan,
+        retire: ServiceRetire,
     ) -> None:
         self.sessions = sessions
-        self.sort, self.carry, self.plan = sort, carry, plan
+        self.sort, self.carry, self.plan, self.retire = sort, carry, plan, retire
 
     def _one(self, name: str, key: UUID, brief: dict[str, Any]) -> dict[str, Any]:
         sort = self.sort.shown(name, key)["counts"]
@@ -148,6 +150,10 @@ class Following:
                 + ("is" if open_steps == 1 else "are")
                 + " neither proposed nor set aside."
             )
+        if brief["stage"] == "cut_over":
+            retirement = self.retire.shown(name, key)
+            if retirement["why_not"]:
+                way.append("Before it is retired: " + retirement["why_not"])
         if plan["others"]:
             way.append(
                 _some(len(plan["others"]), "other project names", "other projects name")

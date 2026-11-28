@@ -286,3 +286,157 @@ def test_a_replacement_is_carried_out_by_approved_batches(tmp_path: Path, monkey
         assert ("close", "undone") in kinds and ("labels", "applied") in kinds
     finally:
         client.close()
+
+
+class Hub(GitHub):
+    """GitHub with a code search: the files that hold a word, by the word."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: dict[str, list[str]] = {}
+        self.searched: list[str] = []
+
+    async def repository_token(self, repository: str, permissions: dict[str, str]) -> str:
+        assert permissions in ({"issues": "write"}, {"contents": "read"})
+        return "fixture"
+
+    async def search_code(
+        self, repository: str, words: str, *, token: str, pages: int = 3
+    ) -> tuple[list[str], int]:
+        self.searched.append(words)
+        paths = self.found.get(words.lower(), [])
+        return list(paths), len(paths)
+
+
+def test_a_service_is_retired_when_a_search_shows_nothing_names_it(tmp_path: Path) -> None:
+    """S6: past the cut-over what still waited on the old service is proposed for
+    closing; the service is retired only when a search of the repository finds nothing,
+    or every place it finds was accepted; and a bug of it is closed at retirement."""
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        made, replacement = replacing(client, repo)
+        pid = repo.projects.identity_of("falcone")
+        hub = Hub()
+        cast(Any, client.app).state.github_app = hub
+        own = f"{ROOT}falcone/replacements/{replacement}"
+
+        def closing() -> dict[str, str]:
+            found = client.get(own + "/carrying").json()["close"]["lines"]
+            return {line["title"]: line["reason"] for line in found}
+
+        def retirement(**body: Any) -> Any:
+            return (
+                write(client, own + "/retirement", **body)
+                if body
+                else client.get(own + "/retirement")
+            )
+
+        for key, word in (("named", "old"), ("bug", "old"), ("in_text", "keep")):
+            sent = write(client, own + "/marks", kind="issues", record=str(made[key]), mark=word)
+            assert sent.status_code == 200
+        assert write(client, own + "/update", stage="migrating").status_code == 200
+        assert list(closing()) == ["Upgrade Knative to 1.18"]
+        # A service is not retired by changing the stage.
+        assert write(client, own + "/update", stage="retired").status_code == 409
+        assert "after its cut-over" in retirement().json()["why_not"]
+
+        # Cut over: what was needed until then, and what names it in its title without
+        # a word of yours, is proposed for closing too. The bug is kept.
+        assert write(client, own + "/update", stage="cut_over").status_code == 200
+        lines = closing()
+        assert set(lines) == {
+            "Upgrade Knative to 1.18",
+            "Cold starts are slow",
+            "Support Knative execution",
+        }
+        assert lines["Cold starts are slow"] == "It waited on Knative, which is cut over."
+        assert retirement().json()["why_not"] == "Search the repository first."
+        assert retirement(action="retire").status_code == 409
+
+        # The search of the repository, for every word that names the service.
+        hub.found = {
+            "knative": ["charts/knative-serving/values.yaml", "docs/functions.md"],
+            "ksvc": ["docs/functions.md"],
+        }
+        searched = retirement(action="search")
+        assert searched.status_code == 200, searched.text
+        assert hub.searched == ["Knative", "ksvc", "serving.knative.dev"]
+        found = retirement().json()
+        assert (found["found"], found["left"], found["can_retire"]) == (2, 2, False)
+        assert "2 places of the repository still name it" in found["why_not"]
+        assert {place["path"]: place["words"] for place in found["places"]} == {
+            "charts/knative-serving/values.yaml": ["Knative"],
+            "docs/functions.md": ["Knative", "ksvc"],
+        }
+        # The removals are proposed as Issues, one for each folder, once.
+        proposed = retirement(action="propose")
+        assert proposed.status_code == 200 and proposed.json()["written"] == 2
+        with repo.sessions() as db:
+            titles = db.scalars(
+                select(WorkspaceCandidate.title).where(WorkspaceCandidate.project_id == pid)
+            ).all()
+            assert sorted(titles) == [
+                "Remove Knative from charts/knative-serving",
+                "Remove Knative from docs",
+            ]
+        assert retirement(action="propose").status_code == 409
+        # One place is accepted as it is; the other is removed, and the search says so.
+        assert retirement(action="accept", paths=["docs/other.md"]).status_code == 422
+        assert retirement(action="accept", paths=["docs/functions.md"]).status_code == 200
+        assert retirement().json()["left"] == 1
+        hub.found = {"knative": ["docs/functions.md"]}
+        assert retirement(action="search").status_code == 200
+        after = retirement().json()
+        assert (after["found"], after["accepted"], after["left"]) == (1, 1, 0)
+        assert after["can_retire"] and after["why_not"] is None
+
+        retired = retirement(action="retire")
+        assert retired.status_code == 200, retired.text
+        shown = retirement().json()
+        assert shown["retired"] and not shown["can_retire"]
+        listing = client.get(ROOT + "falcone/services").json()
+        knative = next(row for row in listing["services"] if row["name"] == "Knative")
+        assert knative["retired"] is True
+        # Retired: the bug of the old service is proposed for closing, with its reason.
+        assert closing()["bug: knative pods leak memory"] == (
+            "A bug of Knative, which is retired: it is not going to be fixed."
+        )
+        assert write(client, own + "/take-back").status_code == 409
+    finally:
+        client.close()
+
+
+def test_a_replacement_is_taken_back_as_a_whole(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        made, replacement = replacing(client, repo)
+        cast(Any, client.app).state.github_app = Hub()
+        own = f"{ROOT}falcone/replacements/{replacement}"
+        sent = write(client, own + "/marks", kind="issues", record=str(made["named"]), mark="old")
+        assert sent.status_code == 200
+        assert write(client, own + "/update", stage="migrating").status_code == 200
+        digest = client.get(own + "/carrying").json()["close"]["digest"]
+        closed = write(client, own + "/carrying/batches", kind="close", digest=digest)
+        assert closed.status_code == 200, closed.text
+        with repo.sessions() as db:
+            assert db.get(BacklogItem, made["named"]).state == "done"
+            assert services.hold(db, db.get(BacklogItem, made["named"])) is not None
+
+        back = write(client, own + "/take-back")
+        assert back.status_code == 200, back.text
+        assert back.json() == {
+            "id": replacement,
+            "undone": 1,
+            "kept": [],
+            "withdrawn": True,
+        }
+        with repo.sessions() as db:
+            item = db.get(BacklogItem, made["named"])
+            # Open again, nothing said of it any more, and nothing holds it.
+            assert item.state != "done"
+            assert services.marks_of(db, UUID(replacement)) == {}
+            assert services.hold(db, item) is None
+            assert services.active(db) == []
+        assert client.get(own + "/carrying").status_code == 404
+    finally:
+        client.close()

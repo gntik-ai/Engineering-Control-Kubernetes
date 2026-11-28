@@ -23,6 +23,7 @@ import { recordUrl } from '../router';
 import { some, whole } from './ChoiceRun';
 import { Carrying } from './ServiceCarry';
 import { MigrationPlan } from './ServicePlan';
+import { Retiring } from './ServiceRetire';
 import { Sorting } from './ServiceSort';
 
 interface Replacement {
@@ -591,6 +592,9 @@ export function Replacements({ project, connection }: { project: string; connect
             {row.in_project === project ? <Sorting project={project} id={row.id} /> : null}
             {row.in_project === project ? <Carrying project={project} id={row.id} /> : null}
             {row.in_project === project ? <MigrationPlan project={project} id={row.id} /> : null}
+            {row.in_project === project ? (
+              <Retiring project={project} id={row.id} onChanged={() => data.reload()} />
+            ) : null}
             {changing === row.id ? (
               <StageForm
                 stages={found.stages}

@@ -852,6 +852,14 @@ class PlanStepInput(PlainChangeInput):
     action: Literal["write", "drop", "reopen"]
 
 
+class RetirementInput(PlainChangeInput):
+    """What the administrator does at a retirement: search the repository, accept
+    places as they are or take that back, propose the removals, or retire the service."""
+
+    action: Literal["search", "accept", "unaccept", "propose", "retire"]
+    paths: list[str] = Field(default_factory=list, max_length=2000)
+
+
 class ServiceSortInput(PlainChangeInput):
     """What the administrator does with an answer of the sorting: takes the place, as
     it was answered or another, or sets the answer aside."""
