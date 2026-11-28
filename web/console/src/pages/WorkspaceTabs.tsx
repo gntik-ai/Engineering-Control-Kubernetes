@@ -42,6 +42,7 @@ import { Arrivals } from './Arrivals';
 import { EpicPages } from './EpicPages';
 import { NeedsYou } from './NeedsYou';
 import { BugLinks } from './BugLinks';
+import { Following } from './ServiceFollow';
 import { WorkspaceMetrics } from './WorkspaceMetrics';
 import { RecordReview, type ReviewResult } from './PlanningReviews';
 import { useSubmit } from './ProjectDialogs';
@@ -804,6 +805,7 @@ export function WorkspaceTabs({ project }: { project: ProjectSummary }) {
           </dl>
           {tab === 'home' && <Anchor id="waits"><NeedsYou project={project.project} /></Anchor>}
           {tab === 'home' && <BugsInShort project={project.project} />}
+          {tab === 'home' && <Following project={project.project} />}
           {tab === 'home' && <PlanningHealth project={project.project} />}
           {tab === 'home' && <Arrivals project={project.project} />}
           {tab === 'home' && <WorkspaceMetrics project={project.project} />}

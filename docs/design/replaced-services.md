@@ -1,6 +1,6 @@
 # A connected project that replaces a service
 
-Plan, 28 November 2026. Asked by the administrator the same day. **S0 to S4 are built** (see the sections "as built"); S5 and S6 are not.
+Plan, 28 November 2026. Asked by the administrator the same day. **S0 to S5 are built** (see the sections "as built"); S6 is not.
 
 ## What is asked for
 
@@ -319,6 +319,22 @@ A replacement's block "The migration plan" (`service_plan.py`; `…/replacements
 - **The capabilities are not compared by meaning** with the records of the replacing project: the eight candidates are found by shared words, then read by two models. A record that covers a capability in quite other words can be missed, and shows as "covered by nothing": look before you propose.
 - **The tests that carry over** are S5.
 - **Nothing was run on live.**
+
+## S5 as built (28 November 2026)
+
+No model is asked for any of it, but the sorting of arrivals where you turn that on.
+
+- **One place to see it.** A card "Services being replaced" on the project's Dashboard, and the same on the page of all projects for every replacement that stands: who replaces what, the stage, the day of the cut-over, how many capabilities are covered by finished work, how many things wait for you, and **what is in the way of the cut-over**, line by line: records nobody said anything of, answers of the sorting that wait, work on the old service that is still open, records still worded by it, capabilities covered by nothing or only by work that is not finished, steps of the migration neither proposed nor set aside, and the other projects that name the service. It leads to the connection's page. The project that replaces sees a line that it does, and where it is followed (`service_follow.py`; `GET /api/dashboard/projects/{name}/replacements` and `GET /api/dashboard/replacements`).
+- **The daily digest**, and so the chat, says what changed of a replacement in the last day: a new stage, a withdrawal, and what was carried out by your approval. Nothing where nothing changed.
+- **Arrivals.** Sorting what names a service that is being replaced is one of the checks Reviews, Settings can start by itself, as records arrive or once a night ("Replaced services: sorting what names them"; off unless you turn it on). It is the run of S2 and keeps its rule: only "part of the migration" and "names it in passing", where two models agree at once, are kept without asking; nothing is closed. An arriving Issue that names the service in its title is held from the first moment, by S1.
+- **The tests that carry over.** The files of the code that name the service and are tests, by where they lie or how they are named, are counted and listed on the card. Running them against the replacement is a seventh step of every migration, proposed in the replacing project like the others.
+- **The documentation** about the service is counted apart in Coverage since S1, and no record is written for it.
+
+**What is not in S5, and why.**
+
+- **"A capability counts as covered only when its tests pass there" is not checked by the platform.** It does not know which test holds which capability, and it does not run another project's tests against a service. The tests are listed and the step is written; whether they pass is read where the work is done.
+- **The documentation about the service is not proposed for rewriting part by part.** The step "Rewrite the documentation" of the plan covers it as work; S6 searches the repository for what is left.
+- **No message of its own in the chat**: what changed is in the daily digest. A replacement moves in days, not minutes.
 
 ## Read on live (28 November 2026)
 

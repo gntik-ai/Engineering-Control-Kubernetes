@@ -94,6 +94,13 @@ STEPS: Final[tuple[tuple[str, str, str, str], ...]] = (
         "sign that it went wrong, and how to go back within the hour.",
     ),
     (
+        "tests",
+        "Run the tests of {service} against {by}",
+        "new",
+        "The tests that hold {service} to what {old} needs from it are run against {by}. "
+        "A capability counts as covered once its tests pass there.",
+    ),
+    (
         "consumers",
         "Change everything that calls {service}",
         "old",

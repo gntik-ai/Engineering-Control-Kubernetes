@@ -739,6 +739,7 @@ CHECKS: Final = {
     "story_needed": "Clean-up: User Stories nothing supports",
     "epic_links": "Extra Epic links",
     "epic_overview": "Epic overviews",
+    "service_sort": "Replaced services: sorting what names them",
 }
 
 

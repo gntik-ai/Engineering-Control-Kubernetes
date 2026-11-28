@@ -111,13 +111,14 @@ def test_a_replacement_has_a_migration_plan(tmp_path: Path, monkeypatch: Any) ->
         def caps() -> dict[str, dict[str, Any]]:
             return {entry["name"]: entry for entry in plan()["capabilities"]}
 
-        # Nothing is on the list yet; the six steps every migration has are.
+        # Nothing is on the list yet; the steps every migration has are.
         before = plan()
         assert before["capabilities"] == [] and before["readiness"] is None
         assert [step["step"] for step in before["steps"]] == [
             "data",
             "side_by_side",
             "cutover",
+            "tests",
             "consumers",
             "documentation",
             "retirement",
@@ -218,5 +219,65 @@ def test_a_replacement_has_a_migration_plan(tmp_path: Path, monkeypatch: Any) ->
         assert write(client, own + "/plan/steps/data", action="reopen").status_code == 200
         assert write(client, own + "/plan/steps/nothing", action="write").status_code == 404
         assert plan()["others"] == [] and service_plan.MOST == 25
+    finally:
+        client.close()
+
+
+def test_a_replacement_is_followed_in_one_place(tmp_path: Path) -> None:
+    """S5: where a replacement stands and what is in the way of its cut-over, read
+    together from the sorting, the carrying out and the plan; no model is asked."""
+    from datetime import timedelta
+
+    from engineering_control.dashboard import service_follow
+    from engineering_control.db.models import CodeSummary
+
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        _made, replacement = replacing(client, repo)
+        pid = repo.projects.identity_of("falcone")
+        with repo.sessions.begin() as db:
+            db.add(
+                CodeSummary(
+                    project_id=pid,
+                    path="apps/control-plane/tests/knative.test.ts",
+                    blob="c" * 40,
+                    summary="Holds the Knative client to its contract.",
+                )
+            )
+        own = f"{ROOT}falcone/replacements/{replacement}"
+        assert write(client, own + "/update", stage="migrating").status_code == 200
+        followed = client.get(ROOT + "falcone/replacements")
+        assert followed.status_code == 200, followed.text
+        [mine] = followed.json()["replacements"]
+        assert (mine["service"], mine["by"], mine["stage"]) == (
+            "Knative",
+            "falcone-serverless",
+            "migrating",
+        )
+        assert not mine["ready"] and mine["readiness"] is None
+        way = " ".join(mine["in_the_way"])
+        assert "5 open records name it and nobody said what they are to it." in way
+        assert "What it does for the product is not listed." in way
+        assert "7 steps of the migration are neither proposed nor set aside." in way
+        assert mine["tests"] == {
+            "count": 1,
+            "files": ["apps/control-plane/tests/knative.test.ts"],
+        }
+        # The project that replaces sees it from its side, and the page of all projects
+        # sees every replacement.
+        theirs = client.get(ROOT + "falcone-serverless/replacements").json()
+        assert theirs["replacements"] == [] and theirs["replacing"][0]["of"] == "falcone"
+        everywhere = client.get("/api/dashboard/replacements").json()["replacements"]
+        assert [entry["service"] for entry in everywhere] == ["Knative"]
+        # The daily digest says what changed of it.
+        since = datetime.now(UTC) - timedelta(hours=1)
+        lines = service_follow.digest_lines(repo.sessions, since)
+        assert lines[0] == "Services being replaced:"
+        assert lines[1] == (
+            "- **falcone**: The replacement of Knative is migrating (it was planned)."
+        )
+        # Sorting what arrives can be left to the platform, check by check, in Settings.
+        assert "service_sort" in parent_choice.CHECKS
+        assert "service_sort" in repo.auto_checks.starters
     finally:
         client.close()

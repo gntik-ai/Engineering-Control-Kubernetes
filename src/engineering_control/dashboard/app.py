@@ -1695,6 +1695,16 @@ def create_app(
             subject=name,
         )
 
+    @app.get("/api/dashboard/replacements")
+    async def replacements_everywhere_api(request: Request) -> Response:
+        """Every replacement that stands, of every project, with where it stands."""
+        return await documents_read(request, lambda: repo(request).service_follow.everywhere())
+
+    @app.get("/api/dashboard/projects/{name}/replacements")
+    async def replacements_following_api(name: str, request: Request) -> Response:
+        """The replacements that touch a project, and what is in the way of each."""
+        return await documents_read(request, lambda: repo(request).service_follow.shown(name))
+
     @app.get("/api/dashboard/projects/{name}/replacements/{key}/plan")
     async def replacement_plan_api(name: str, key: UUID, request: Request) -> Response:
         """The migration plan: what the old service does, what covers each capability,

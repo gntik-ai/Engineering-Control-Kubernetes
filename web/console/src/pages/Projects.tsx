@@ -20,6 +20,7 @@ import { postJson, type ProjectSummary } from '../api';
 import { LoadError, RefreshButton, When, useProjects } from '../parts';
 import { BASE, navigate, reviewUrl } from '../router';
 import { NewProjectDialog, RemoveProjectDialog, RenameProjectDialog, useSubmit } from './ProjectDialogs';
+import { AllReplacements } from './ServiceFollow';
 
 const filtered = (view: string, project: string) => `${BASE}/${view}?project=${encodeURIComponent(project)}`;
 
@@ -139,6 +140,7 @@ export function ProjectsPage() {
     >
       <div className="grid gap-4">
         <LoadError resource={projects} />
+        <AllReplacements />
         {items?.length === 0 ? <EmptyState icon={FolderKanban} title="No projects yet" /> : null}
         <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
           {items

@@ -24,7 +24,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from engineering_control.dashboard import auto_checks, bug_numbers, organize_auto
+from engineering_control.dashboard import (
+    auto_checks,
+    bug_numbers,
+    organize_auto,
+    service_follow,
+)
 from engineering_control.dashboard.planning_drift import digest_lines
 from engineering_control.dashboard.project_records import (
     ProjectConflict,
@@ -424,6 +429,8 @@ class ChatChannel:
         # What the runs of Organize and Coverage did by themselves, and the cases that
         # wait under each.
         lines.extend(organize_auto.digest_lines(self.sessions, since))
+        # What changed of a service that is being replaced.
+        lines.extend(service_follow.digest_lines(self.sessions, since))
         # The bugs that arrived and were fixed, and what is open.
         lines.extend(bug_numbers.digest_lines(self.sessions, since))
         waiting = [

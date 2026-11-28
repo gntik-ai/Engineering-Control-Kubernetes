@@ -9,6 +9,7 @@ from typing import Any, cast
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+from engineering_control.dashboard import parent_choice
 from engineering_control.dashboard.accounts import Accounts
 from engineering_control.dashboard.auth import PasswordService
 from engineering_control.dashboard.auto_checks import AutoChecks
@@ -49,6 +50,7 @@ from engineering_control.dashboard.rollout import Rollout
 from engineering_control.dashboard.schemas import ActivityEventInput
 from engineering_control.dashboard.scorer import Scorer
 from engineering_control.dashboard.service_carry import ServiceCarry
+from engineering_control.dashboard.service_follow import Following
 from engineering_control.dashboard.service_plan import ServicePlan
 from engineering_control.dashboard.service_sort import ServiceSort
 from engineering_control.dashboard.services import Services
@@ -158,6 +160,9 @@ class DashboardRepository:
         self.service_sort = ServiceSort(self.sessions)
         self.service_carry = ServiceCarry(self.sessions, self.planning)
         self.service_plan = ServicePlan(self.sessions, self.planning)
+        self.service_follow = Following(
+            self.sessions, self.service_sort, self.service_carry, self.service_plan
+        )
         self.primary_epics = PrimaryEpics(self.sessions, self.planning_links)
         self.documents = DocInventory(self.sessions)
         self.signals = Signals(self.sessions, self.planning_links)
@@ -183,6 +188,11 @@ class DashboardRepository:
                 "story_needed": self.cleanup.start,
                 "epic_links": self.epic_links.start,
                 "epic_overview": self.epic_pages.start,
+                # What names a service that is being replaced is sorted as it arrives:
+                # two models, and only what holds and closes nothing is kept.
+                "service_sort": lambda name, _provider, _model, _cap: parent_choice.start(
+                    self.sessions, name, "service_sort"
+                ),
             },
         )
         self.structure = Structure(self.sessions, self.planning, self.planning_links)
