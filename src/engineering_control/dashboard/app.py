@@ -174,6 +174,7 @@ from engineering_control.dashboard.schemas import (
     ServiceInput,
     ServiceMarkInput,
     ServiceNameInput,
+    ServiceSortInput,
     SkillInput,
     SplitInput,
     StoryInput,
@@ -1564,6 +1565,59 @@ def create_app(
                 repo(request).services.mark, name, key, b.kind, b.record, b.mark
             ),
             event="project.replacement_marked",
+            subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/replacements/{key}/sorting")
+    async def replacement_sorting_api(name: str, key: UUID, request: Request) -> Response:
+        """Where the sorting of what a replacement touches stands: what a run would ask
+        and cost, the run, the answers that wait, and what was placed without asking."""
+        return await documents_read(request, lambda: repo(request).service_sort.shown(name, key))
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/sorting/runs")
+    async def replacement_sorting_start(name: str, key: UUID, request: Request) -> Response:
+        """Begin a run that asks two models about the records. The administrator's word."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: asyncio.to_thread(repo(request).service_sort.start, name, key),
+            event="project.replacement_sorting_started",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/sorting/control")
+    async def replacement_sorting_control(name: str, key: UUID, request: Request) -> Response:
+        return await project_change(
+            request,
+            OrganizeControlInput,
+            lambda b: asyncio.to_thread(repo(request).service_sort.control, name, b.action),
+            event="project.replacement_sorting_controlled",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/sorting/accept")
+    async def replacement_sorting_accept(name: str, key: UUID, request: Request) -> Response:
+        """Take every answer on which both models agreed at once, in one step."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: asyncio.to_thread(repo(request).service_sort.accept, name, key),
+            event="project.replacement_sorting_accepted",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/sorting/{record}")
+    async def replacement_sorting_decide(
+        name: str, key: UUID, record: UUID, request: Request
+    ) -> Response:
+        """Take the place an answer gives a record, or another, or set the answer aside."""
+        return await project_change(
+            request,
+            ServiceSortInput,
+            lambda b: asyncio.to_thread(
+                repo(request).service_sort.decide, name, key, record, b.choice, b.place
+            ),
+            event="project.replacement_sorting_decided",
             subject=name,
         )
 

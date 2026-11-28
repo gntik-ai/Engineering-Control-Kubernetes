@@ -36,6 +36,7 @@ from engineering_control.dashboard import (
     parent_choice,
     reorg,
     review_settings,
+    service_sort,
     services,
     structure,
 )
@@ -624,6 +625,23 @@ def _rest(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
                 str(waits["connection"]),
                 "Named only in their text, they are not held. Say of each whether it is work "
                 "on the old service, needed until it is retired, or not about it.",
+            )
+        )
+    for waits in service_sort.waiting(db, project):
+        rows.append(
+            _row(
+                "service_sort",
+                "decide",
+                int(waits["count"]),
+                _some(int(waits["count"]), "record that names", "records that name")
+                + f" {waits['service']} "
+                + ("was" if int(waits["count"]) == 1 else "were")
+                + f" sorted by the models and {'waits' if int(waits['count']) == 1 else 'wait'}"
+                " for your word.",
+                "connections",
+                str(waits["connection"]),
+                f"What each is to the service {waits['by']} is replacing: the two models "
+                "differ, or the place is one that holds or closes work.",
             )
         )
     linked = int(

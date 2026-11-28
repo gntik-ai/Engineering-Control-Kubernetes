@@ -414,7 +414,15 @@ def test_work_on_a_service_that_is_being_replaced_is_held_by_its_stage(tmp_path:
         # The list says of each record how it stands, and why.
         listed = client.get(own + "/touched/old_issues").json()
         by_title = {entry["title"]: entry for entry in listed["items"]}
-        assert [entry["mark"] for entry in listed["marks"]] == ["old", "keep", "not", "through"]
+        assert [entry["mark"] for entry in listed["marks"]] == [
+            "old",
+            "keep",
+            "reword",
+            "new",
+            "passing",
+            "not",
+            "through",
+        ]
         assert by_title["Upgrade Knative to 1.18"]["stands"] == "held"
         assert (
             by_title["Cold starts are slow"]["mark"],

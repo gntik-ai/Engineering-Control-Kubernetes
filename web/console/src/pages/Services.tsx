@@ -21,6 +21,7 @@ import { Confirm } from '../confirm';
 import { IssueRef, LoadError } from '../parts';
 import { recordUrl } from '../router';
 import { some, whole } from './ChoiceRun';
+import { Sorting } from './ServiceSort';
 
 interface Replacement {
   id: string;
@@ -92,6 +93,8 @@ interface Touched {
     /** What you said it is to the old service, how it stands by that and by the stage, and why. */
     marked_as?: string;
     mark?: string | null;
+    /** Who said it: you, or two models that agreed. */
+    said_by?: string | null;
     stands?: 'held' | 'goes_on' | 'may' | 'none';
     stands_says?: string;
     why?: string;
@@ -107,6 +110,8 @@ const said = (error: unknown) =>
 const KIND = { component: 'The project builds it', platform: 'The project runs on it' };
 const STANDS_TONE = { held: 'warning', goes_on: 'success', may: 'info', none: 'neutral' } as const;
 const SEVERITIES = ['critical', 'high', 'medium', 'low'];
+/** No word of the administrator's on a record. */
+const NOTHING = 'nothing';
 const WHERE = { title: 'in its title', text: 'in its text', folder: 'in its folder', link: 'by an approved link' };
 const split = (text: string) =>
   text
@@ -320,7 +325,7 @@ function TouchedList({ project, id, group }: { project: string; id: string; grou
     postJson(`projects/${encodeURIComponent(project)}/replacements/${id}/marks`, {
       kind: entry.marked_as,
       record: entry.id,
-      mark: entry.mark === mark ? '' : mark,
+      mark,
     })
       .then(() => data.reload())
       .catch((error: unknown) => setProblem(said(error)));
@@ -353,17 +358,20 @@ function TouchedList({ project, id, group }: { project: string; id: string; grou
                 </Badge>
                 {entry.why ? <span className="text-xs text-muted-foreground">{entry.why}</span> : null}
                 <span className="flex-1" />
-                {(found?.marks ?? []).map((mark) => (
-                  <Button
-                    key={mark.mark}
-                    size="sm"
-                    variant={entry.mark === mark.mark ? 'primary' : 'ghost'}
-                    aria-pressed={entry.mark === mark.mark}
-                    onClick={() => void say(entry, mark.mark)}
-                  >
-                    {mark.says}
-                  </Button>
-                ))}
+                {entry.mark && entry.said_by === 'models' ? (
+                  <span className="text-xs text-muted-foreground">Two models agreed</span>
+                ) : null}
+                <div className="w-72 max-w-full">
+                  <SimpleSelect
+                    aria-label={`What ${entry.title} is to the service`}
+                    value={entry.mark ?? NOTHING}
+                    items={[
+                      { value: NOTHING, label: 'Nothing said' },
+                      ...(found?.marks ?? []).map((mark) => ({ value: mark.mark, label: mark.says })),
+                    ]}
+                    onValueChange={(next) => void say(entry, !next || next === NOTHING ? '' : next)}
+                  />
+                </div>
               </div>
             ) : null}
           </li>
@@ -545,8 +553,9 @@ export function Replacements({ project, connection }: { project: string; connect
             <p className="text-foreground">{row.allows}</p>
             <p className="text-xs text-muted-foreground">
               A record counts as work on the old service when its title names the service, or when you say so below. One
-              that names it only in its text is nobody&rsquo;s until you say. A held Issue is not started by a queue, a
-              trigger or a flow, and no run writes new records for what is held.
+              that names it only in its text is nobody&rsquo;s until you say, and one an approved link ties to the
+              replacing project is the migration. A held Issue is not started by a queue, a trigger or a flow, and no
+              run writes new records for what is held.
             </p>
             <ul className="grid gap-1">
               {row.touches
@@ -577,6 +586,7 @@ export function Replacements({ project, connection }: { project: string; connect
             {!row.touches.some((group) => group.count) ? (
               <p className="text-foreground">No record, document or file names it.</p>
             ) : null}
+            {row.in_project === project ? <Sorting project={project} id={row.id} /> : null}
             {changing === row.id ? (
               <StageForm
                 stages={found.stages}

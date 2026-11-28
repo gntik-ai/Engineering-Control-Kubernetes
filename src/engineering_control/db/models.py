@@ -735,7 +735,9 @@ class ServiceMark(UUIDPrimaryKey, Timestamps, Base):
     (migration 0101): work on the old service (``old``), needed until it is retired
     (``keep``), not about it (``not``), or let through this once (``through``). Where
     nothing is said, a record that names the service in its title counts as work on
-    it."""
+    it. Sorting (S2) adds a capability worded by the service (``reword``), part of the
+    migration (``new``) and named in passing (``passing``), and ``said_by`` keeps whether
+    the administrator said it or two models that agreed (migration 0102)."""
 
     __tablename__ = "service_marks"
     replacement_id: Mapped[UUID] = mapped_column(
@@ -745,6 +747,8 @@ class ServiceMark(UUIDPrimaryKey, Timestamps, Base):
     kind: Mapped[str] = mapped_column(String(8))
     record_id: Mapped[UUID] = mapped_column(Uuid)
     mark: Mapped[str] = mapped_column(String(8))
+    # you, or models: two models that agreed, where that changes nothing in substance.
+    said_by: Mapped[str] = mapped_column(String(8), default="you", server_default="you")
     __table_args__ = (
         UniqueConstraint("replacement_id", "kind", "record_id", name="uq_service_marks_record"),
     )

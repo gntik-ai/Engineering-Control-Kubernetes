@@ -1,6 +1,6 @@
 # A connected project that replaces a service
 
-Plan, 28 November 2026. Asked by the administrator the same day. **S0 and S1 are built** (see "S0 as built" and "S1 as built"); S2 to S6 are not.
+Plan, 28 November 2026. Asked by the administrator the same day. **S0, S1 and S2 are built** (see "S0 as built", "S1 as built" and "S2 as built"); S3 to S6 are not.
 
 ## What is asked for
 
@@ -219,10 +219,46 @@ No model is asked. Decision 1 is taken as recommended: "planned" holds nothing, 
 
 **What is not in S1, and why.**
 
-- **An arriving Issue is not asked "which of the six".** The six are S2's, with two models. In S1 an arrival that names the service in its title is held at once, and one that names it in its text is counted in the row under "Needs you".
+- **An arriving Issue is not asked "which of the six".** The six are S2's, with two models, at your word. In S1 an arrival that names the service in its title is held at once, and one that names it in its text is counted in the row under "Needs you".
 - **Findings are held when they become items, not marked as findings.** A finding that names no file of the service's folders and does not name the service in its title is not caught. S2 sorts by meaning.
 - **A queue's list still shows a held Issue as waiting until the queue reaches it.** It is skipped then, with the reason. Leaving held Issues out when a queue is drawn up belongs with the card of S5.
 - **Nothing is written to GitHub**: no label, no comment. That is S3, by approved batch.
+
+## S2 as built (28 November 2026)
+
+Decision 5 is taken as recommended: two models that agree may place a record only where that changes nothing in substance.
+
+**The run** (a replacement's block on the connection's page, "What each record is to Knative"; `service_sort.py`; `GET` and `POST …/replacements/{key}/sorting…`). Started by you and by nothing else. It asks about each **open Epic, User Story, Issue and bug** of the project that has the service which names the service and has no word of yours. One model answers with a passage of the record, copied word for word; a second model of another maker answers the same question without seeing the first. They are the models of Reviews, Settings; a run needs both, counts toward the project's monthly limit, and says what it is likely to cost before it starts.
+
+**The six places, and what each is kept as.**
+
+| The models say | Kept on the record as | What follows now (S1) | What S3 will propose |
+| --- | --- | --- | --- |
+| Work on the old service | Work on the old service | Held from "migrating" on | Closing as superseded |
+| Needed until it is retired | Needed until it is retired | Goes on while migrating | Nothing |
+| A capability, worded by the service | A capability, worded by the service, with the capability in a few words | Held as it is worded | Rewriting for the capability |
+| Part of the migration | Part of the migration | Goes on, also when its title names the service | The label of the new service |
+| Names it in passing | Names it in passing | Nothing: not about it | Nothing |
+| The text does not say | Nothing | Waits for you | |
+
+**What is kept without asking.** Only "part of the migration" and "names it in passing", and only where both models said it at once (not after one was told what the other chose) and both passages are in the record. It holds nothing and closes nothing, it is listed under "placed by two models that agreed" with the passage and the reason, and you change it on the record like any other.
+
+**What waits for you.** Every other answer: where the two differ (both are shown, and nothing is chosen beforehand), and where they agree on a place that holds or will close work. Of each you take the place, choose another, or set the answer aside. "Take the N both models agree on" takes in one step those on which both agreed at once with a passage that is in the record; it is your approval of them together. One row under "Needs you" counts them and leads to the connection's page.
+
+**Tied by a link, without a model.** An open Issue that an approved link of the connection ties to a record of the replacing project is the migration: it is shown as such, it is not asked about, and it is not held although its title may name the service. Your word on the record counts first.
+
+**It stays right.** An answer is about the record's title and text and about the replacement as it is said: when either changes, the next run asks again. A place you take back leaves the answer waiting for your word again. Who said each place is kept (you, or two models), by migration 0102.
+
+**Read on a throwaway database** with two fixture models, in the console: six records asked about, five agreed, two placed without asking, four waiting, one of them differing; taking one, then three together, left none.
+
+**What is not in S2, and why.**
+
+- **The parts of the documentation are not sorted.** S1 counts them apart by the name. Whether a part is rewritten or removed is proposed at the cut-over (S5, S6).
+- **Closed records are not asked about**: there is nothing to do with them.
+- **The records of the replacing project are not sorted.** They are that project's plan of the migration; they are listed, and S4 reads them when it works out what covers each capability.
+- **Nothing is closed, rewritten, labelled or sent to GitHub.** A place is a statement about a record. Acting on it is S3, by batches you approve.
+- **No run starts by itself.** Sorting what arrives, within Settings, is S5.
+- **Nothing was run on live.** Saying that falcone-serverless replaces Knative, and pressing "Sort", are yours.
 
 ## Decisions needed
 

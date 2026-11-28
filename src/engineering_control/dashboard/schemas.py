@@ -816,7 +816,15 @@ class ServiceMarkInput(PlainChangeInput):
 
     kind: Literal["issues", "stories", "epics", "parts"]
     record: UUID
-    mark: Literal["", "old", "keep", "not", "through"]
+    mark: Literal["", "old", "keep", "reword", "new", "passing", "not", "through"]
+
+
+class ServiceSortInput(PlainChangeInput):
+    """What the administrator does with an answer of the sorting: takes the place, as
+    it was answered or another, or sets the answer aside."""
+
+    choice: Literal["accept", "aside"]
+    place: Literal["old", "keep", "capability", "migration", "passing"] | None = None
 
 
 class BugSuggestionInput(PlainChangeInput):

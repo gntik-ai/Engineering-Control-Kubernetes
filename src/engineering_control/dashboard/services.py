@@ -38,6 +38,7 @@ from engineering_control.dashboard.project_records import (
 from engineering_control.db.models import (
     BacklogItem,
     BugRecord,
+    ChoiceReview,
     CodeSummary,
     ConnectionEvent,
     ConnectionFinding,
@@ -72,9 +73,14 @@ EXTENTS: Final = ("all", "part")
 MARKS: Final = {
     "old": "Work on the old service",
     "keep": "Needed until it is retired",
+    "reword": "A capability, worded by the service",
+    "new": "Part of the migration",
+    "passing": "Names it in passing",
     "not": "Not about it",
     "through": "Let through this once",
 }
+# Who said it: the administrator, or two models that agreed where it changes nothing.
+SAID_BY: Final = {"you": "You said so", "models": "Two models agreed"}
 MARKED: Final = ("issues", "stories", "epics", "parts")
 SEVERITIES: Final = ("critical", "high", "medium", "low")
 # The bugs that still go on while a replacement is frozen, unless it says otherwise.
@@ -589,6 +595,51 @@ def touched(db: Session, row: ServiceReplacement, service: ProjectService) -> di
     }
 
 
+def tied_to(db: Session, row: ServiceReplacement, service: ProjectService) -> set[str]:
+    """The open Issues an approved link of the connection ties to the replacing project."""
+    return {entry["id"] for entry in touched(db, row, service)["listed"]["tied"]}
+
+
+def said_of(db: Session, replacement: UUID) -> dict[tuple[str, str], str]:
+    """Who said each mark of a replacement."""
+    return {
+        (kind, str(record)): said_by
+        for kind, record, said_by in db.execute(
+            select(ServiceMark.kind, ServiceMark.record_id, ServiceMark.said_by).where(
+                ServiceMark.replacement_id == replacement
+            )
+        )
+    }
+
+
+def set_mark(
+    db: Session, replacement: UUID, kind: str, record: UUID, mark: str, said_by: str = "you"
+) -> None:
+    """Keep what one record is to the service, or take the word back with no mark."""
+    known = db.scalar(
+        select(ServiceMark).where(
+            ServiceMark.replacement_id == replacement,
+            ServiceMark.kind == kind,
+            ServiceMark.record_id == record,
+        )
+    )
+    if not mark:
+        if known is not None:
+            db.delete(known)
+    elif known is None:
+        db.add(
+            ServiceMark(
+                replacement_id=replacement,
+                kind=kind,
+                record_id=record,
+                mark=mark,
+                said_by=said_by,
+            )
+        )
+    else:
+        known.mark, known.said_by, known.updated_at = mark, said_by, datetime.now(UTC)
+
+
 class Held(ProjectConflict):
     """Work on a service that is being replaced, held by the replacement's stage."""
 
@@ -612,6 +663,7 @@ def stands(
     in_text: bool,
     bug: bool = False,
     severity: str | None = None,
+    tied: bool = False,
 ) -> tuple[str, str]:
     """How one record stands to a service that is being replaced, and why. It is work
     on the old service when the administrator said so, or when its title names the
@@ -619,9 +671,17 @@ def stands(
     follows from that is the stage's."""
     if mark == "not":
         return "none", "You said it is not about the service."
+    if mark == "passing":
+        return "none", "It names the service in passing."
     if mark == "through":
         return "goes_on", "You let this one through."
-    if not (mark in ("old", "keep") or in_title):
+    if mark == "new":
+        return "goes_on", "It is part of the migration."
+    if mark is None and tied:
+        return "goes_on", (
+            "An approved link ties it to the replacing project: it is part of the migration."
+        )
+    if not (mark in ("old", "keep", "reword") or in_title):
         if in_text:
             return "may", "It names the service in its text, and nobody said what it is to it."
         return "none", ""
@@ -631,7 +691,11 @@ def stands(
         if bug:
             return "goes_on", "A bug of a service that still runs goes on."
         if mark == "keep":
-            return "goes_on", "You said it is needed until the service is retired."
+            return "goes_on", "It is needed until the service is retired."
+        if mark == "reword":
+            return "held", (
+                "It is worded by the service: it waits to be rewritten for the capability."
+            )
         return "held", "New work on the service is held while it is being replaced."
     if row.stage == "frozen":
         allowed = tuple(row.bug_severities or FROZEN_BUGS)
@@ -689,14 +753,18 @@ def hold(db: Session, item: BacklogItem) -> str | None:
         # about the service.
         under = [str(path).strip("/") + "/" for path in service.paths or [] if str(path).strip()]
         in_title = bool(pattern.search(item.title or "")) or any(path in text for path in under)
+        mark = marks_of(db, row.id).get(("issues", str(item.id)))
         state, why = stands(
             row,
-            marks_of(db, row.id).get(("issues", str(item.id))),
+            mark,
             in_title=in_title,
             in_text=bool(pattern.search(text)),
             bug=bug,
             severity=severity,
         )
+        if state == "held" and mark is None and str(item.id) in tied_to(db, row, service):
+            # Already the migration: an approved link ties it to the replacing project.
+            continue
         if state == "held":
             return (
                 f"{service.name} is being replaced by {by}, and the replacement is "
@@ -722,9 +790,9 @@ def written_for(db: Session, project: UUID, kind: str, key: UUID, title: str) ->
     on a service being replaced, unless the administrator said it is not."""
     for row, pattern in names_held(db, project):
         mark = marks_of(db, row.id).get((kind, str(key)))
-        if mark in ("not", "through", "keep"):
+        if mark in ("not", "through", "keep", "new", "passing"):
             continue
-        if mark == "old" or pattern.search(title or ""):
+        if mark in ("old", "reword") or pattern.search(title or ""):
             return False
     return True
 
@@ -807,20 +875,20 @@ class Services:
         with self.sessions.begin() as db:
             project = active_project(db, name, lock=True)
             row, _service = self._standing(db, project, key)
-            known = db.scalar(
-                select(ServiceMark).where(
-                    ServiceMark.replacement_id == row.id,
-                    ServiceMark.kind == kind,
-                    ServiceMark.record_id == record,
-                )
-            )
+            set_mark(db, row.id, kind, record, mark)
             if not mark:
-                if known is not None:
-                    db.delete(known)
-            elif known is None:
-                db.add(ServiceMark(replacement_id=row.id, kind=kind, record_id=record, mark=mark))
-            else:
-                known.mark, known.updated_at = mark, datetime.now(UTC)
+                # A place that is taken back leaves the record with what the models
+                # answered about it, waiting for a word again.
+                review = db.scalar(
+                    select(ChoiceReview).where(
+                        ChoiceReview.project_id == project.id,
+                        ChoiceReview.kind == "service_sort",
+                        ChoiceReview.child_id == record,
+                        ChoiceReview.state == "answered",
+                    )
+                )
+                if review is not None and review.decision != "pending":
+                    review.decision, review.decided_at = "pending", None
             return {"id": str(record), "mark": mark or None}
 
     # ------------------------------------------------------------------ the list
@@ -1163,8 +1231,10 @@ class Services:
             page = min(max(1, page), pages)
             theirs = group in ("new_records", "new_parts")
             shown = [dict(entry) for entry in entries[(page - 1) * PAGE : page * PAGE]]
-            if group in STOOD:
+            if group in STOOD or group == "tied":
                 marks = marks_of(db, row.id)
+                said = said_of(db, row.id)
+                tied = tied_to(db, row, service)
                 severities = dict(
                     db.execute(
                         select(BugRecord.item_id, BugRecord.severity).where(
@@ -1186,10 +1256,12 @@ class Services:
                         severity=severities.get(UUID(entry["id"]))
                         if entry["kind"] == "bugs"
                         else None,
+                        tied=entry["id"] in tied,
                     )
                     entry |= {
                         "marked_as": kind,
                         "mark": mark,
+                        "said_by": said.get((kind, entry["id"])),
                         "stands": state,
                         "stands_says": STANDS[state],
                         "why": why,
