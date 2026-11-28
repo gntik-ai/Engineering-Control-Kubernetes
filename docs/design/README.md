@@ -11,11 +11,11 @@ In the order they would be taken, unless you say otherwise.
 | Phase | Plan | What | Where it stands |
 | --- | --- | --- | --- |
 | C1 | [inkling-models.md](inkling-models.md) | The arrangement a model that writes code is asked in: a wrong shape asked for again, the shape held, the upstream named, the quick check knows `node --test`, room for reasoning | Done. Its trial ended for a reason of the code: no answer of the wrong shape in 118 questions; the reviewer asked for changes 8 times and the step limit was reached ($1.40) |
-| C2 | [inkling-models.md](inkling-models.md) | Inkling as an agent with tools, through OpenRouter | Built; its trial follows |
+| C2 | [inkling-models.md](inkling-models.md) | Inkling as an agent with tools, through OpenRouter | Built and deployed; its trial is running in the lab |
 | C3 | [inkling-models.md](inkling-models.md) | A trial of Inkling on more than one delivered item | Waits; needs more delivered items first |
-| S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Built; waits for its deploy |
-| S1 | [replaced-services.md](replaced-services.md) | The guard: work on a service that is being replaced is marked and held | Built; waits for its deploy |
-| S2 | [replaced-services.md](replaced-services.md) | Sorting every touched record into what it is to the old service; tagging what belongs to the new one | Built; waits for its deploy |
+| S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Done; on live |
+| S1 | [replaced-services.md](replaced-services.md) | The guard: work on a service that is being replaced is marked and held | Done; on live |
+| S2 | [replaced-services.md](replaced-services.md) | Sorting every touched record into what it is to the old service; tagging what belongs to the new one | Done; on live. A run waits for your word |
 | S3 | [replaced-services.md](replaced-services.md) | Carrying it out by approved batches: closing, rewriting, proposing in the new project, labels | Waits |
 | S4 | [replaced-services.md](replaced-services.md) | The migration plan as Epics, User Stories and Issues, with a readiness number | Waits |
 | S5 | [replaced-services.md](replaced-services.md) | Following a replacement: the card, the digest, arrivals, tests and documentation | Waits |

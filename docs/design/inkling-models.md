@@ -76,6 +76,28 @@ Covered by `tests/test_asking_arrangement.py` and by additions to the tests of t
 
 **What it shows of the model.** It writes a change that compiles and passes its tests, and it does not finish the item: eight times the reviewer found a case the redaction guard let through, and each fix left another. It is slower and, on this item, no cheaper in effort than the agents that delivered it. Decision 3 stands: Inkling is not a default for writing code. Whether the same model with an agent's tools does better is what C2 tries.
 
+### C2 as built (28 November 2026)
+
+Built under the administrator's word to go through the queue.
+
+**What was in the way.** A task that implements a change runs a command-line agent in a sandbox: Claude Code or Codex. Paid by a subscription it signs in as that account; paid by an API key, its calls go through the platform's gateway, which holds the key and lets the sandbox reach the vendor of that agent only. Neither path could ask a model at OpenRouter.
+
+**What is changed.**
+
+| Where | What |
+| --- | --- |
+| The gateway | Knows a third upstream beside Anthropic and OpenAI: OpenRouter. The key stays in the gateway; a sandbox gets a pass for its step and its account, as before |
+| A task that runs an agent | "Paid by" has a third choice, **an OpenRouter key**, and with it the setting **"The model asked at OpenRouter"**, chosen from the models the OpenRouter account lists. Only a task that writes a change can be paid so, and it has to name the model: a flow that says otherwise is refused with the reason |
+| The agent | **Codex**, pointed at the gateway's OpenRouter address and speaking OpenAI's Responses protocol, which OpenRouter serves for any model. Claude Code is not used for this: OpenRouter's own documentation promises it only with Anthropic's models |
+| The account | A step paid this way takes the OpenRouter account, not a subscription. The reviewer's "another agent than the implementer" still holds: a review is never paid at OpenRouter, so Inkling does not review (26 November) |
+| What a run records | The step says the model that was asked and that it was asked at OpenRouter; its tokens and dollars are counted like every other step's |
+
+Nothing changes for a flow that does not choose it. No flow of the platform chooses it: decision 3 stands.
+
+Covered by three tests of the gateway and of the flow rules (`tests/test_gateway.py`), with the choices of "Paid by" checked where a task's settings are listed.
+
+**The trial.** The flow `deliver-by-inkling-agent` is Deliver issue with one change: its implementing task is paid by an OpenRouter key and asks Inkling 2 Small. It is tried in the lab on the past run the subscription agents delivered; it publishes nothing; it stops at $3 or 90 minutes. Its result is written here when it ends.
+
 
 ## Decided (25 November 2026), in part replaced
 

@@ -260,6 +260,21 @@ Decision 5 is taken as recommended: two models that agree may place a record onl
 - **No run starts by itself.** Sorting what arrives, within Settings, is S5.
 - **Nothing was run on live.** Saying that falcone-serverless replaces Knative, and pressing "Sort", are yours.
 
+## Read on live (28 November 2026)
+
+S0 to S2 were deployed together, with migrations 0100 to 0102. Read, and nothing pressed:
+
+| Project | On its list | Proposed, the most named first |
+| --- | --- | --- |
+| falcone | Nothing yet | 20: PostgreSQL (389 parts of the documentation, 207 records), Temporal (226, 153), Keycloak (265, 110), **Knative (214, 84)**, MongoDB, Vault, Kafka, SeaweedFS, APISIX, Harbor, Prometheus, MinIO, Grafana, Argo CD, and six components from its folders |
+| falcone-serverless | Nothing yet | 13: Wasmtime (56, 58), Temporal, SeaweedFS, Vault, Knative (28, 16), Kafka, PostgreSQL, Keycloak, OpenTelemetry, APISIX, NATS, Fission, OpenFaaS |
+| falcone-workflow | Nothing yet | 2: Temporal and PostgreSQL, from its records |
+| musematic, llmwiki, gntik-ui | Nothing yet | None: the platform has read no documentation parts of them that name a known service three times |
+
+The lists answer in under half a second. The connection of falcone and falcone-serverless shows "Nothing is said to be replaced" and offers no service, because neither list has one yet. Coverage counts no part apart, and "Needs you" has no row of a replacement.
+
+**What is yours to do**, in this order, on falcone's Connections page: add Knative to "Services of this project" (it is the fourth proposal); on the connection to falcone-serverless say that it replaces Knative, as "planned" first; look at what that touches; press "Sort"; and move the replacement to "migrating" when the work on Knative is to stop.
+
 ## Decisions needed
 
 None blocks S0. These are taken as recommended unless you say otherwise:
