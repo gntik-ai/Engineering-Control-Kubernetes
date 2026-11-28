@@ -152,6 +152,44 @@ class Touched:
     capabilities: str
 
 
+def texts_of(db: Session, entries: list[dict[str, Any]]) -> dict[str, str]:
+    """The text of each record of what a replacement touches, by its id."""
+    texts: dict[str, str] = {}
+    for kinds, table in (
+        (("epics",), ProjectEpic),
+        (("stories",), ProjectUserStory),
+        (("issues", "bugs"), BacklogItem),
+    ):
+        keys = [UUID(entry["id"]) for entry in entries if entry["kind"] in kinds]
+        for start in range(0, len(keys), 500):
+            for key, text in db.execute(
+                select(table.id, table.description).where(table.id.in_(keys[start : start + 500]))
+            ):
+                texts[str(key)] = text or ""
+    return texts
+
+
+def touched_as(entry: dict[str, Any], text: str, row: Any, service: Any, by: str) -> Touched:
+    """One listed record as a question is asked about it."""
+    return Touched(
+        id=UUID(entry["id"]),
+        kind="issues" if entry["kind"] == "bugs" else entry["kind"],
+        called=CALLED[entry["kind"]],
+        title=entry["title"],
+        text=text,
+        number=entry["number"],
+        url=entry["url"],
+        where=entry["where"],
+        replacement=row.id,
+        service=service.name,
+        aliases=tuple(service.aliases or [service.name]),
+        by=by,
+        by_service=row.by_service or "",
+        extent=row.extent,
+        capabilities=row.capabilities or "",
+    )
+
+
 def _one(evidence: Any, side: str) -> dict[str, Any] | None:
     return next(
         (
@@ -190,47 +228,12 @@ class _Scope:
                 and (("issues" if entry["kind"] == "bugs" else entry["kind"]), entry["id"])
                 not in marks
             ]
-            texts = self._texts(wanted)
+            texts = texts_of(self.db, wanted)
             for entry in wanted:
                 seen.add(entry["id"])
-                found.append(
-                    Touched(
-                        id=UUID(entry["id"]),
-                        kind="issues" if entry["kind"] == "bugs" else entry["kind"],
-                        called=CALLED[entry["kind"]],
-                        title=entry["title"],
-                        text=texts.get(entry["id"], ""),
-                        number=entry["number"],
-                        url=entry["url"],
-                        where=entry["where"],
-                        replacement=row.id,
-                        service=service.name,
-                        aliases=tuple(service.aliases or [service.name]),
-                        by=by,
-                        by_service=row.by_service or "",
-                        extent=row.extent,
-                        capabilities=row.capabilities or "",
-                    )
-                )
+                found.append(touched_as(entry, texts.get(entry["id"], ""), row, service, by))
         self._found = found
         return found
-
-    def _texts(self, entries: list[dict[str, Any]]) -> dict[str, str]:
-        texts: dict[str, str] = {}
-        for kinds, table in (
-            (("epics",), ProjectEpic),
-            (("stories",), ProjectUserStory),
-            (("issues", "bugs"), BacklogItem),
-        ):
-            keys = [UUID(entry["id"]) for entry in entries if entry["kind"] in kinds]
-            for start in range(0, len(keys), 500):
-                for key, text in self.db.execute(
-                    select(table.id, table.description).where(
-                        table.id.in_(keys[start : start + 500])
-                    )
-                ):
-                    texts[str(key)] = text or ""
-        return texts
 
     def record(self, key: UUID) -> Touched | None:
         return next((child for child in self.children() if child.id == key), None)

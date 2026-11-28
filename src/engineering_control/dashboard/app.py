@@ -171,6 +171,7 @@ from engineering_control.dashboard.schemas import (
     SectionRemoveInput,
     SectionRunInput,
     SectionUpdateInput,
+    ServiceCarryInput,
     ServiceInput,
     ServiceMarkInput,
     ServiceNameInput,
@@ -1618,6 +1619,75 @@ def create_app(
                 repo(request).service_sort.decide, name, key, record, b.choice, b.place
             ),
             event="project.replacement_sorting_decided",
+            subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/replacements/{key}/carrying")
+    async def replacement_carrying_api(name: str, key: UUID, request: Request) -> Response:
+        """What would be closed, labelled and rewritten for a replacement now, and the
+        batches that were approved."""
+        return await documents_read(request, lambda: repo(request).service_carry.shown(name, key))
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/carrying/batches")
+    async def replacement_carrying_approve(name: str, key: UUID, request: Request) -> Response:
+        """Carry out the lines that were shown. The administrator's approval."""
+        return await project_change(
+            request,
+            ServiceCarryInput,
+            lambda b: repo(request).service_carry.approve(
+                name,
+                key,
+                b.kind,
+                b.digest,
+                github(request),
+                [str(entry) for entry in b.skip],
+                [str(entry) for entry in b.there],
+            ),
+            event="project.replacement_carried_out",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/batches/{batch}/undo")
+    async def replacement_carrying_undo(name: str, batch: UUID, request: Request) -> Response:
+        """Take a batch back as a whole."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: repo(request).service_carry.undo(name, batch, github(request)),
+            event="project.replacement_batch_undone",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/rewrites/runs")
+    async def replacement_rewrites_start(name: str, key: UUID, request: Request) -> Response:
+        """Begin a run that writes the proposals. The administrator's word."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: asyncio.to_thread(repo(request).service_carry.start, name, key),
+            event="project.replacement_rewrites_started",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/rewrites/control")
+    async def replacement_rewrites_control(name: str, key: UUID, request: Request) -> Response:
+        return await project_change(
+            request,
+            OrganizeControlInput,
+            lambda b: asyncio.to_thread(repo(request).service_carry.control, name, b.action),
+            event="project.replacement_rewrites_controlled",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/replacements/{key}/rewrites/{record}/aside")
+    async def replacement_rewrite_aside(
+        name: str, key: UUID, record: UUID, request: Request
+    ) -> Response:
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: asyncio.to_thread(repo(request).service_carry.set_aside, name, key, record),
+            event="project.replacement_rewrite_set_aside",
             subject=name,
         )
 

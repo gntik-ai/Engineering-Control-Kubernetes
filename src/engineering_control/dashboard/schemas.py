@@ -819,6 +819,17 @@ class ServiceMarkInput(PlainChangeInput):
     mark: Literal["", "old", "keep", "reword", "new", "passing", "not", "through"]
 
 
+class ServiceCarryInput(PlainChangeInput):
+    """The administrator's approval of what was shown for a replacement: the kind of
+    change, the mark of the lines as they were shown, the lines left out, and of the
+    rewritten records those that are proposed in the replacing project instead."""
+
+    kind: Literal["close", "labels", "reword"]
+    digest: str = Field(min_length=1, max_length=64)
+    skip: list[UUID] = Field(default_factory=list, max_length=2000)
+    there: list[UUID] = Field(default_factory=list, max_length=2000)
+
+
 class ServiceSortInput(PlainChangeInput):
     """What the administrator does with an answer of the sorting: takes the place, as
     it was answered or another, or sets the answer aside."""

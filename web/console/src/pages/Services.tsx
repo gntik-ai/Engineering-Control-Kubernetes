@@ -21,6 +21,7 @@ import { Confirm } from '../confirm';
 import { IssueRef, LoadError } from '../parts';
 import { recordUrl } from '../router';
 import { some, whole } from './ChoiceRun';
+import { Carrying } from './ServiceCarry';
 import { Sorting } from './ServiceSort';
 
 interface Replacement {
@@ -587,6 +588,7 @@ export function Replacements({ project, connection }: { project: string; connect
               <p className="text-foreground">No record, document or file names it.</p>
             ) : null}
             {row.in_project === project ? <Sorting project={project} id={row.id} /> : null}
+            {row.in_project === project ? <Carrying project={project} id={row.id} /> : null}
             {changing === row.id ? (
               <StageForm
                 stages={found.stages}

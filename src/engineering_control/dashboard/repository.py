@@ -48,6 +48,7 @@ from engineering_control.dashboard.review_settings import ReviewSettingsService
 from engineering_control.dashboard.rollout import Rollout
 from engineering_control.dashboard.schemas import ActivityEventInput
 from engineering_control.dashboard.scorer import Scorer
+from engineering_control.dashboard.service_carry import ServiceCarry
 from engineering_control.dashboard.service_sort import ServiceSort
 from engineering_control.dashboard.services import Services
 from engineering_control.dashboard.session_store import (
@@ -154,6 +155,7 @@ class DashboardRepository:
         self.bug_triage = BugTriage(self.sessions, self.bug_section)
         self.services = Services(self.sessions)
         self.service_sort = ServiceSort(self.sessions)
+        self.service_carry = ServiceCarry(self.sessions, self.planning)
         self.primary_epics = PrimaryEpics(self.sessions, self.planning_links)
         self.documents = DocInventory(self.sessions)
         self.signals = Signals(self.sessions, self.planning_links)

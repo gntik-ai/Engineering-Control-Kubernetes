@@ -16,7 +16,7 @@ In the order they would be taken, unless you say otherwise.
 | S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Done; on live |
 | S1 | [replaced-services.md](replaced-services.md) | The guard: work on a service that is being replaced is marked and held | Done; on live |
 | S2 | [replaced-services.md](replaced-services.md) | Sorting every touched record into what it is to the old service; tagging what belongs to the new one | Done; on live. A run waits for your word |
-| S3 | [replaced-services.md](replaced-services.md) | Carrying it out by approved batches: closing, rewriting, proposing in the new project, labels | Waits |
+| S3 | [replaced-services.md](replaced-services.md) | Carrying it out by approved batches: closing, rewriting, proposing in the new project, labels | Built; waits for its deploy |
 | S4 | [replaced-services.md](replaced-services.md) | The migration plan as Epics, User Stories and Issues, with a readiness number | Waits |
 | S5 | [replaced-services.md](replaced-services.md) | Following a replacement: the card, the digest, arrivals, tests and documentation | Waits |
 | S6 | [replaced-services.md](replaced-services.md) | Cut-over and retirement, proven by a search of the repository; taking a replacement back | Waits |
@@ -34,4 +34,4 @@ S0 and S1 ask no model and stop the waste. They hold nothing until you say, on t
 | [organize-and-coverage.md](organize-and-coverage.md) | Reviews in two pages (O0 to O6, OC) | All of it |
 | [bugs-section.md](bugs-section.md) | Bugs, apart from the plan (B1 to B5) | All of it |
 | [inkling-models.md](inkling-models.md) | Inkling for writing code; a cheaper model first in reviews (M0 to M2) | M0 to M2; C1 to C3 wait |
-| [replaced-services.md](replaced-services.md) | A connected project that replaces a service (S0 to S6) | S0 to S2; S3 to S6 wait |
+| [replaced-services.md](replaced-services.md) | A connected project that replaces a service (S0 to S6) | S0 to S3; S4 to S6 wait |

@@ -36,6 +36,7 @@ from engineering_control.dashboard import (
     parent_choice,
     reorg,
     review_settings,
+    service_carry,
     service_sort,
     services,
     structure,
@@ -625,6 +626,24 @@ def _rest(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
                 str(waits["connection"]),
                 "Named only in their text, they are not held. Say of each whether it is work "
                 "on the old service, needed until it is retired, or not about it.",
+            )
+        )
+    for waits in service_carry.waiting(db, project):
+        parts = []
+        if waits["close"]:
+            parts.append(_some(int(waits["close"]), "record", "records") + " to close")
+        if waits["rewrites"]:
+            parts.append(_some(int(waits["rewrites"]), "rewrite", "rewrites") + " to look at")
+        rows.append(
+            _row(
+                "service_carry",
+                "decide",
+                int(waits["count"]),
+                f"{waits['by']} is replacing {waits['service']}: " + " and ".join(parts) + ".",
+                "connections",
+                str(waits["connection"]),
+                "Work on the old service that is still open, and what is worded by it. "
+                "Nothing is closed or rewritten before you approve the lines.",
             )
         )
     for waits in service_sort.waiting(db, project):

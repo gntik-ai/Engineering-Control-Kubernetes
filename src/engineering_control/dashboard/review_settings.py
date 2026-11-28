@@ -479,6 +479,7 @@ WORKFLOWS: Final = {
     "coverage": "Coverage: the documentation against the plan",
     "bug_triage": "Bugs: help with triage",
     "service_sort": "Replaced services: sorting what they touch",
+    "service_reword": "Replaced services: rewriting for the capability",
     "model_trial": "Trial of another model",
     "judge_trial": "Measurement of judges",
     "answer_trial": "Measurement of a second answer",

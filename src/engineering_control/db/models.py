@@ -754,6 +754,48 @@ class ServiceMark(UUIDPrimaryKey, Timestamps, Base):
     )
 
 
+class ServiceBatch(UUIDPrimaryKey, Timestamps, Base):
+    """What the administrator approved to carry out for a replacement, at one press
+    (migration 0103): closing what is superseded, the labels on GitHub, or rewriting
+    what is worded by the old service. It can be taken back as a whole."""
+
+    __tablename__ = "service_batches"
+    replacement_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("service_replacements.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("projects.id", ondelete="CASCADE"))
+    # close, labels or reword.
+    kind: Mapped[str] = mapped_column(String(8))
+    # applied or undone.
+    state: Mapped[str] = mapped_column(String(8), default="applied")
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ServiceLine(UUIDPrimaryKey, Timestamps, Base):
+    """One change of a batch (migration 0103): the record, what was done with it, and how
+    it stood before, to put it back."""
+
+    __tablename__ = "service_lines"
+    batch_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("service_batches.id", ondelete="CASCADE"), index=True
+    )
+    # issues, stories or epics.
+    kind: Mapped[str] = mapped_column(String(8))
+    record_id: Mapped[UUID] = mapped_column(Uuid)
+    title: Mapped[str] = mapped_column(Text)
+    # close, label, reword (rewritten where it is) or move (proposed in the replacing
+    # project and closed here).
+    action: Mapped[str] = mapped_column(String(8))
+    # applied, skipped (it could not be done, and ``detail`` says why), undone, or kept
+    # (it could not be taken back).
+    state: Mapped[str] = mapped_column(String(12))
+    before: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    after: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    detail: Mapped[str | None] = mapped_column(Text)
+
+
 class ConnectionEvent(UUIDPrimaryKey, Base):
     __tablename__ = "connection_events"
     connection_id: Mapped[UUID] = mapped_column(

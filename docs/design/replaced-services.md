@@ -1,6 +1,6 @@
 # A connected project that replaces a service
 
-Plan, 28 November 2026. Asked by the administrator the same day. **S0, S1 and S2 are built** (see "S0 as built", "S1 as built" and "S2 as built"); S3 to S6 are not.
+Plan, 28 November 2026. Asked by the administrator the same day. **S0 to S3 are built** (see the sections "as built"); S4 to S6 are not.
 
 ## What is asked for
 
@@ -259,6 +259,38 @@ Decision 5 is taken as recommended: two models that agree may place a record onl
 - **Nothing is closed, rewritten, labelled or sent to GitHub.** A place is a statement about a record. Acting on it is S3, by batches you approve.
 - **No run starts by itself.** Sorting what arrives, within Settings, is S5.
 - **Nothing was run on live.** Saying that falcone-serverless replaces Knative, and pressing "Sort", are yours.
+
+## S3 as built (28 November 2026)
+
+Decisions 2, 3, 4 and 6 are taken as recommended.
+
+**From what each record was said to be follows what is done with it** (a replacement's block "Carrying it out"; `service_carry.py`; `…/replacements/{key}/carrying`). Nothing is done while a replacement is only planned, and nothing without your approval of the lines you see: an approval is refused when what would be done changed since it was shown.
+
+| Batch | What it does | Taken back |
+| --- | --- | --- |
+| **Closing what is superseded** | Every open record marked "work on the old service". The Issues first, then the User Stories, then the Epics. An Issue on GitHub is closed as not planned, by the platform, with a comment that says which project replaces the service and how to reopen it. An Epic or a User Story is closed here | Opened again, on GitHub too where the closing had reached it; a closing that was still waiting is not sent |
+| **The labels on GitHub** | `replaced: knative` on the open Issues held for the old service (work on it, or worded by it); `service: falcone-serverless` on those that are the migration, by your word, by two models, or by an approved link. A label the repository lacks is made | The label comes off |
+| **Rewriting for the capability** | For every record marked "a capability, worded by the service": at your word a model writes its title and text again for the capability. The platform refuses what still names the service. You see each before and after and approve; the text is changed here, and on GitHub where it is an Issue there. The record is then no longer about the service, and its mark comes off | The text as it was, here and on GitHub, and the proposal waits again |
+| ... or proposed in the new project | Chosen for a rewritten User Story or Issue: it is proposed in the replacing project, where it waits for that project's own approval like every new record, and closed here with a pointer to it | Opened again here. The proposal over there stays, and the line says so |
+
+**What is left alone, and says why.**
+
+- **A record with open work under it that is not itself work on the old service.** Closing an Epic would close its User Stories and their Issues; none of that is done for you. The line says how many records stand in the way, before you approve and again in the batch if they still do.
+- **A bug of the old service**, whatever it is marked: it is kept until the cut-over (decision 6, S6).
+- **A line you leave out**, and a proposal whose record changed since it was written.
+
+**The model that rewrites** is the one Reviews, Settings names to write, or else the one that answers. One model writes; the check is the platform's (the service is not named any more) and yours (before and after). A run counts toward the project's monthly limit.
+
+**One row under "Needs you"** for each replacement that is migrating: how many records wait to be closed and how many rewrites to be looked at.
+
+**Read on a throwaway database**, in the console: two records to close, one of them an Epic left because five open records stand under it; two labels; one rewrite, shown before and after, that the model placed in the replacing project.
+
+**What is not in S3, and why.**
+
+- **A User Story or an Epic is not moved together with what is under it.** Its Issues are dealt with first, one by one; a batch that moves a whole subtree to another project could not be read line by line.
+- **An Epic is rewritten where it is.** A new Epic in the replacing project is yours to make, or S4's to propose.
+- **What both models agree on is not carried out by itself**: closing and rewriting always wait for you (26 November).
+- **Nothing was carried out on live.**
 
 ## Read on live (28 November 2026)
 
