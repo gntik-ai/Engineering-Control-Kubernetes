@@ -24,7 +24,6 @@ against this project's plan too, and counted beside the number.
 from __future__ import annotations
 
 import logging
-import time
 from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import UUID
@@ -44,6 +43,7 @@ from engineering_control.dashboard import (
 )
 from engineering_control.dashboard.coverage_check import COVER, RECORD, SETTLED, named
 from engineering_control.dashboard.coverage_parts import effective
+from engineering_control.dashboard.kept import once
 from engineering_control.dashboard.organize_create import DOUBT as DRAFT_DOUBT
 from engineering_control.dashboard.organize_create import SAID as DRAFT_SAID
 from engineering_control.dashboard.organize_create import Creator, _price, _Twins, stands
@@ -127,13 +127,8 @@ class CoverageRun:
     def _survey(self, db: Session, project: ProjectRecord) -> dict[str, Any]:
         """How the documents cut into parts, before a run kept them: by rule alone."""
         at = f"{id(self.sessions)}:{project.id}"
-        mark, now = _stamp(db, DocFile, project.id), time.monotonic()
-        kept = _SURVEYS.get(at)
-        if kept and kept[1] == mark and now - kept[0] < FRESH:
-            return kept[2]
-        found = doc_parts.survey(db, project)
-        _SURVEYS[at] = (now, mark, found)
-        return found
+        mark = _stamp(db, DocFile, project.id)
+        return once(_SURVEYS, at, mark, FRESH, lambda: doc_parts.survey(db, project), behind=True)
 
     def numbers(self, db: Session, project: ProjectRecord) -> dict[str, Any]:
         """Where the documentation stands: of its parts that are about the product, how
@@ -228,10 +223,13 @@ class CoverageRun:
             _stamp(db, ProjectEpic, project.id),
             _stamp(db, BacklogItem, project.id),
         )
-        now = time.monotonic()
-        kept = _PLANS.get(at)
-        if kept and kept[1] == mark and now - kept[0] < FRESH:
-            return kept[2]
+        # One request reads every part; those that arrive meanwhile take what was
+        # known before the last change: it is an estimate, and it is right again at
+        # the next reading.
+        return once(_PLANS, at, mark, FRESH, lambda: self._weigh(db, project), behind=True)
+
+    @staticmethod
+    def _weigh(db: Session, project: ProjectRecord) -> dict[str, Any]:
         scope = coverage_check.KIND.scope(db, project)
         known = parent_choice.reviews(db, project.id, COVER)
         ask = []
@@ -249,14 +247,12 @@ class CoverageRun:
                 scope.question(stand_in, child, listed) for child, listed in ask[::step][:SAMPLE]
             )
         ]
-        found = {
+        return {
             "children": len(scope.children()),
             "to_ask": len(ask),
             "asks": sum(1 for child, _listed in ask if child.asks),
             "read": int(sum(sizes) / len(sizes)) if sizes else 0,
         }
-        _PLANS[at] = (now, mark, found)
-        return found
 
     def plan(self, db: Session, project: ProjectRecord, numbers: dict[str, Any]) -> dict[str, Any]:
         """What a run started now would ask, of whom, and what that is likely to cost.
@@ -1429,13 +1425,7 @@ class CoverageRun:
                 _stamp(db, ProjectEpic, project.id),
                 _stamp(db, BacklogItem, project.id),
             )
-            now = time.monotonic()
-            kept = _SILENT.get(at)
-            if kept and kept[1] == mark and now - kept[0] < FRESH:
-                found = kept[2]
-            else:
-                found = self._silent(db, project)
-                _SILENT[at] = (now, mark, found)
+            found = once(_SILENT, at, mark, FRESH, lambda: self._silent(db, project), behind=True)
             total = len(found)
             pages = max(1, -(-total // page_size))
             page = min(page, pages)

@@ -31,7 +31,6 @@ administrator.
 from __future__ import annotations
 
 import logging
-import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -50,6 +49,7 @@ from engineering_control.dashboard import (
 )
 from engineering_control.dashboard.coverage_check import RECORD as DOC_RECORD
 from engineering_control.dashboard.delivery import Delivery
+from engineering_control.dashboard.kept import once
 from engineering_control.dashboard.organize_writing import (
     NEW_ISSUES,
     NEW_STORIES,
@@ -404,10 +404,10 @@ class Creator:
         """What takes reading every record: how many each check is about, how many it
         would ask about and how long those questions are. Kept until a record changes."""
         at = f"{id(self.sessions)}:{project.id}:{kind}"
-        mark, now = self._mark(db, project.id), time.monotonic()
-        kept = _PLANS.get(at)
-        if kept and kept[1] == mark and now - kept[0] < FRESH:
-            return kept[2]
+        mark = self._mark(db, project.id)
+        return once(_PLANS, at, mark, FRESH, lambda: self._weigh(db, project, kind), behind=True)
+
+    def _weigh(self, db: Session, project: ProjectRecord, kind: str) -> dict[str, Any]:
         stand_in = ChoiceRun(provider="", model="")
         checks: dict[str, dict[str, Any]] = {}
         steps = STEPS.get(kind, ())
@@ -433,13 +433,11 @@ class Creator:
             if check == NEW_STORY:
                 entry["issues"] = sum(len(row[0].members) for row in rows)
             checks[check] = entry
-        found: dict[str, Any] = {
+        return {
             "checks": checks,
             "delivered": len(self._delivered(db, project)) if "delivered" in steps else 0,
             "splits": len(self._splits(db, project)) if "splits" in steps else 0,
         }
-        _PLANS[at] = (now, mark, found)
-        return found
 
     def plan(self, db: Session, project: ProjectRecord, kind: str) -> dict[str, Any]:
         """What the stage would do behind that button, said before it starts: how many

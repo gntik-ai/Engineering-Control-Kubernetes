@@ -115,8 +115,12 @@ class DashboardRepository:
         self.engine = create_engine(
             database_url,
             pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=5,
+            # The console answers the pages and runs the workers of the reviews: ten
+            # connections were all in use at once on 28 November 2026, and nothing was
+            # answered until one came free. The other services have 35 between them, and
+            # the database takes a hundred.
+            pool_size=10,
+            max_overflow=15,
             connect_args={"connect_timeout": 5} if database_url.startswith("postgresql") else {},
         )
         self._session_revocation_dialect = self.engine.dialect.name

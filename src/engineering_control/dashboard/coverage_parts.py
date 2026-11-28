@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -33,6 +32,7 @@ from sqlalchemy.orm import Session, defer, sessionmaker
 
 from engineering_control.dashboard import doc_parts, organize, ranking
 from engineering_control.dashboard.issue_types import bugs_with_optional_stories
+from engineering_control.dashboard.kept import once
 from engineering_control.dashboard.project_records import active_project
 from engineering_control.dashboard.review_graph import terms
 from engineering_control.db.models import (
@@ -361,13 +361,9 @@ def records(db: Session, project: ProjectRecord) -> Records:
     """The records of the scope, read once and kept until one of them changes."""
     scope = organize.scope(db, project.id)
     at = f"{id(db.get_bind())}:{project.id}"
-    mark, now = _mark(db, scope), time.monotonic()
-    kept = _RECORDS.get(at)
-    if kept and kept[1] == mark and now - kept[0] < FRESH:
-        return kept[2]
-    found = Records(db, project)
-    _RECORDS[at] = (now, mark, found)
-    return found
+    # A run asks by these: whoever arrives while they are read waits for them, and
+    # does not go by what was read before the change.
+    return once(_RECORDS, at, _mark(db, scope), FRESH, lambda: Records(db, project))
 
 
 def vector_of(blob: bytes | None) -> Any | None:
