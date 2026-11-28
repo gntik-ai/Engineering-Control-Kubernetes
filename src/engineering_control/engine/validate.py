@@ -414,6 +414,27 @@ def _problems(document: Document) -> list[Problem]:
                             node.id,
                         )
                     )
+            if param.name == "paid" and node.params.get("paid") == "openrouter":
+                # Codex pointed at OpenRouter works with a model of another maker. That
+                # is for writing a change; whoever judges it is a subscription's agent.
+                if not task.writes:
+                    found.append(
+                        _problem(
+                            "setting",
+                            f"{node.id} is paid by an OpenRouter key, and it writes no "
+                            "change: only a task that writes one can be",
+                            node.id,
+                        )
+                    )
+                if not str(node.params.get("routed_model") or "").strip():
+                    found.append(
+                        _problem(
+                            "setting",
+                            f"{node.id} is paid by an OpenRouter key and names no model "
+                            "at OpenRouter: write the name OpenRouter gives it",
+                            node.id,
+                        )
+                    )
             if (
                 task.where == "model"
                 and param.name in ("model", "then_model")

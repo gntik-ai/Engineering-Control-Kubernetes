@@ -8,8 +8,9 @@ What the provider answers goes back as it comes, streamed, with nothing changed.
 
     /anthropic/<path>   ->  https://api.anthropic.com/<path>    (x-api-key)
     /openai/<path>      ->  https://api.openai.com/<path>       (Authorization: Bearer)
+    /openrouter/<path>  ->  https://openrouter.ai/api/<path>    (Authorization: Bearer)
 
-Nothing else is reachable through it: the address is one of the two above, never one a
+Nothing else is reachable through it: the address is one of those above, never one a
 request names. It has the platform's database (to read the account and the step) and the
 key that opens API keys. It writes nothing, and it logs no header and no body.
 """
@@ -54,6 +55,8 @@ class Upstream:
 UPSTREAMS: Final = {
     "anthropic": Upstream("https://api.anthropic.com", "x-api-key"),
     "openai": Upstream("https://api.openai.com", "authorization", "Bearer "),
+    # Codex pointed at OpenRouter, for a model of another maker that writes a change.
+    "openrouter": Upstream("https://openrouter.ai/api", "authorization", "Bearer "),
 }
 # What is between this service and its two neighbours only, and never passed on.
 HOP: Final = frozenset(

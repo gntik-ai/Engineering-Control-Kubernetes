@@ -129,7 +129,7 @@ def test_every_task_an_agent_works_in_may_be_paid_by_a_key_and_nothing_else_may(
         assert bool(named) == bool(task.account), task.key
         if named:
             assert named[0].kind == "choice" and named[0].default == "subscription"
-            assert named[0].choices == ("subscription", "api")
+            assert named[0].choices == ("subscription", "api", "openrouter")
     raw = copy.deepcopy(BUILTIN["deliver-issue"].as_dict())
     by_id = {task["id"]: task for task in raw["tasks"]}
     by_id["implement"]["with"]["paid"] = "api"
@@ -501,3 +501,159 @@ def test_a_gateway_without_its_keys_refuses_everything(world: Any) -> None:  # n
         refused = client.post("/anthropic/v1/messages", headers={"x-api-key": grant})
         assert refused.status_code == 503 and refused.json()["error"]["type"] == "api_error"
     assert _implemented() != ""
+
+
+# --- an agent whose model is asked at OpenRouter (C2) ---------------------------------------
+
+ROUTER_KEY = "sk-or-" + "k" * 40
+INKLING = "thinkingmachines/inkling-2-small"
+
+
+def test_only_a_task_that_writes_a_change_is_paid_by_an_openrouter_key() -> None:
+    raw = copy.deepcopy(BUILTIN["deliver-issue"].as_dict())
+    by_id = {task["id"]: task for task in raw["tasks"]}
+    by_id["implement"]["with"] |= {"paid": "openrouter", "routed_model": INKLING}
+    assert validate.errors(parse(raw)) == []
+    # It has to say which model.
+    by_id["implement"]["with"]["routed_model"] = ""
+    [problem] = validate.errors(parse(raw))
+    assert "names no model at OpenRouter" in problem["text"]
+    by_id["implement"]["with"] |= {"paid": "subscription", "routed_model": INKLING}
+    assert validate.errors(parse(raw)) == []
+    # The review judges the change: it stays with a subscription's agent.
+    by_id["review"]["with"] = {
+        **(by_id["review"].get("with") or {}),
+        "paid": "openrouter",
+        "routed_model": "openai/gpt-5.5",
+    }
+    [problem] = validate.errors(parse(raw))
+    assert "review is paid by an OpenRouter key, and it writes no change" in problem["text"]
+
+
+def test_codex_is_pointed_at_openrouter_through_the_gateway() -> None:
+    gateway = {"url": AT, "grant": "ecg1.grant"}
+    codex = deliver.implement_job("chatgpt", 3, "Do it", "A change")
+    through = deliver.through_gateway(codex, "chatgpt", gateway, "openrouter")
+    assert "seed" not in through and "env_files" not in through
+    said = through["files"][1]["content"]
+    assert f'base_url = "{AT}/openrouter/v1"' in said and "/openai/" not in said
+    assert 'name = "OpenRouter, through the platform\'s gateway"' in said
+    assert f'env_key = "{deliver.GATEWAY_GRANT}"' in said and "ecg1.grant" not in said
+    # Whose key it is changes nothing for a client of that key's own company.
+    assert deliver.through_gateway(codex, "chatgpt", gateway, "openai") == (
+        deliver.through_gateway(codex, "chatgpt", gateway)
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_step_paid_by_an_openrouter_key_runs_codex_with_the_model_named_there(
+    world: Any,  # noqa: F811
+) -> None:
+    raw = copy.deepcopy(BUILTIN["deliver-issue"].as_dict())
+    for task in raw["tasks"]:
+        if task["id"] == "implement":
+            task["with"] = {
+                **(task.get("with") or {}),
+                "paid": "openrouter",
+                "routed_model": INKLING,
+                # What is chosen for the subscription says nothing of the model there.
+                "models": {"chatgpt": {"model": "gpt-5.5"}},
+            }
+    assert validate.errors(parse(raw)) == []
+    flows = FlowRecords(world.sessions)
+    flows.save_draft("deliver-issue", raw)
+    flows.publish("deliver-issue")
+    _with_gateway(world)
+    world.account("ChatGPT one", "chatgpt")
+    claude = world.account("Claude one", "claude")
+    _key(world, "OpenAI key", "openai", OPENAI_KEY)
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.step("prepare", _prepared())
+
+    # Without an OpenRouter account the step waits, and says for what.
+    await world.launcher.tick()
+    waiting = world.run(run["id"])["steps"][-1]
+    assert waiting["state"] == "pending" and "OpenRouter account" in waiting["detail"]
+    assert world.fake.pods == {}
+
+    router = _key(world, "Router", "openrouter", ROUTER_KEY)
+    world.accounts.update(router, prices={INKLING: {"input": 0.3, "output": 1.0, "cached": 0.03}})
+    await world.launcher.tick()
+    pod = world.fake.only_pod()
+    assert pod["metadata"]["labels"]["engineering-control/step"] == "implement"
+    assert pod["metadata"]["labels"]["engineering-control/gateway"] == "client"
+    assert "account" not in {volume["name"] for volume in pod["spec"]["volumes"]}
+    job = world.job()
+    agent = job["commands"][0]
+    # Codex, with the model named at OpenRouter and not the subscription's.
+    assert agent["argv"][:2] == ["codex", "exec"]
+    assert INKLING in agent["argv"] and "gpt-5.5" not in agent["argv"]
+    config = next(f["content"] for f in job["files"] if f["path"] == "/tmp/config.toml")
+    assert f'base_url = "{AT}/openrouter/v1"' in config
+    grant = agent["env"][deliver.GATEWAY_GRANT]
+    step = world.run(run["id"])["steps"][-1]
+    assert grants.read(GRANTS, grant) == (router, UUID(step["id"]))
+    assert ROUTER_KEY not in json.dumps(pod) and OPENAI_KEY not in json.dumps(pod)
+    # The client that works is Codex, so the review goes to the other subscription.
+    assert (step["provider"], step["account_id"]) == ("chatgpt", str(router))
+    assert step["input"]["paid"] == "openrouter"
+
+    asked: list[httpx.Request] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return _answer(200, {"id": "resp_1"})
+
+    with TestClient(
+        create_app(
+            Gateway(
+                world.sessions,
+                sealing_key=SEALING,
+                grant_key=GRANTS,
+                http=httpx.AsyncClient(transport=httpx.MockTransport(provider)),
+            )
+        )
+    ) as client:
+        body = {"model": INKLING, "input": "hello"}
+        answer = client.post(
+            "/openrouter/v1/responses", json=body, headers={"Authorization": f"Bearer {grant}"}
+        )
+        assert answer.status_code == 200 and answer.json() == {"id": "resp_1"}
+        [sent] = asked
+        # OpenRouter's own address, with the account's key in place of the grant.
+        assert str(sent.url) == "https://openrouter.ai/api/v1/responses"
+        assert sent.headers["authorization"] == f"Bearer {ROUTER_KEY}"
+        assert json.loads(sent.content) == body
+        # The grant is for OpenRouter's key and opens neither of the others.
+        asked.clear()
+        for path in ("/openai/v1/responses", "/anthropic/v1/messages"):
+            wrong = client.post(path, json=body, headers={"Authorization": f"Bearer {grant}"})
+            assert wrong.status_code == 403, path
+        assert asked == []
+
+    world.fake.finish(
+        _log(
+            [
+                _ran("agent", CODEX_USED),
+                _ran("answer", json.dumps(MAKER_DONE)),
+                _ran("commit", f"{HEAD}\n"),
+            ]
+        )
+    )
+    await world.launcher.tick()
+    done = next(s for s in world.run(run["id"])["steps"] if s["name"] == "implement")
+    assert done["state"] == "succeeded"
+    # What Codex used is counted at the OpenRouter account's price for that model.
+    assert done["usage"]["provider"] == "openrouter" and done["usage"]["account"] == "Router"
+    assert done["usage"]["cost"] == round((600 * 0.3 + 200 * 1.0 + 400 * 0.03) / 1_000_000, 6)
+
+    # The review: Claude's subscription, signed in as ever.
+    await world.launcher.tick()
+    review = world.run(run["id"])["steps"][-1]
+    assert (review["name"], review["provider"], review["account_id"]) == (
+        "review",
+        "claude",
+        str(claude),
+    )
+    assert "paid" not in review["input"]
+    assert world.job()["env_files"] == {"CLAUDE_CODE_OAUTH_TOKEN": "/run/account/token"}

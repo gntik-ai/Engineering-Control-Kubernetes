@@ -595,10 +595,14 @@ GATEWAY_GRANT: Final = "ENGINEERING_GATEWAY_GRANT"
 CODEX_API_HOME: Final = "/tmp"  # noqa: S108 - the pod's own empty volume
 
 
-def through_gateway(job: dict[str, Any], provider: str, gateway: dict[str, str]) -> dict[str, Any]:
+def through_gateway(
+    job: dict[str, Any], provider: str, gateway: dict[str, str], api: str | None = None
+) -> dict[str, Any]:
     """The job of an agent whose client is paid by an API key: the client is given no
     sign-in but the address of the platform's gateway and a grant for this step. The key
-    itself stays with the platform."""
+    itself stays with the platform. ``api`` says whose key it is where that is not the
+    client's own company: with OpenRouter's, Codex is pointed at OpenRouter."""
+    routed = api == "openrouter"
     url, grant = gateway["url"], gateway["grant"]
     host = url.removeprefix("http://").rsplit(":", 1)[0]
     # The gateway is a neighbour, not the internet: not by way of the sandboxes' proxy.
@@ -622,8 +626,10 @@ def through_gateway(job: dict[str, Any], provider: str, gateway: dict[str, str])
                         'model_provider = "gateway"',
                         "",
                         "[model_providers.gateway]",
-                        'name = "OpenAI, through the platform\'s gateway"',
-                        f'base_url = "{url}/openai/v1"',
+                        'name = "OpenRouter, through the platform\'s gateway"'
+                        if routed
+                        else 'name = "OpenAI, through the platform\'s gateway"',
+                        f'base_url = "{url}/{"openrouter" if routed else "openai"}/v1"',
                         f'env_key = "{GATEWAY_GRANT}"',
                         'wire_api = "responses"',
                         "",

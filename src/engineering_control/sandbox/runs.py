@@ -72,6 +72,9 @@ MAX_LOG_CHARACTERS: Final = 400_000
 KEEPS_HOME: Final = frozenset({"chatgpt"})
 # Whose API key pays for which client.
 API_OF: Final = {"claude": "anthropic", "chatgpt": "openai"}
+# The client that works with a key that is not of a client's own company: Codex can be
+# pointed at OpenRouter, which Claude Code cannot be for a model that is not Anthropic's.
+CLIENT_OF: Final = {"openrouter": "chatgpt"}
 
 
 @dataclass(frozen=True)
@@ -994,10 +997,15 @@ class Runs:
             preferred = str((step.input or {}).get("prefer_account") or "")
             # A step that is paid by an API key takes an account with a key of the
             # company whose client works: Anthropic's for Claude, OpenAI's for ChatGPT.
-            paid_by_key = (step.input or {}).get("paid") == "api"
-            accounts = (
-                [API_OF[name] for name in wanted if name in API_OF] if paid_by_key else wanted
-            )
+            paid = (step.input or {}).get("paid")
+            if paid == "openrouter":
+                # Codex works there with a model of another maker, whatever subscription
+                # the step would otherwise have had.
+                accounts = ["openrouter"]
+            elif paid == "api":
+                accounts = [API_OF[name] for name in wanted if name in API_OF]
+            else:
+                accounts = wanted
             # An account that is the supervisor's own is given to no other work.
             run = session.get(SandboxRun, step.run_id)
             latest = session.scalar(
@@ -1060,7 +1068,9 @@ class Runs:
                 step.account_id = account.id
                 # The step is the client's, whoever pays: what works in the sandbox is
                 # Claude Code or Codex, and the rules go by whose model that is.
-                client = FAMILY_OF.get(account.provider, account.provider)
+                client = CLIENT_OF.get(
+                    account.provider, FAMILY_OF.get(account.provider, account.provider)
+                )
                 step.provider = client
                 account.last_used_at = now
                 session.flush()

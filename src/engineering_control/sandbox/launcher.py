@@ -743,13 +743,15 @@ class Launcher:
         if item.provider is not None:
             lease = await asyncio.to_thread(self.runs.lease, item.step_id)
             if lease is None:
-                by_key = (item.input or {}).get("paid") == "api"
+                paid = (item.input or {}).get("paid")
                 await asyncio.to_thread(
                     self.runs.step_waiting,
                     item.step_id,
-                    "Waiting for an account with an API key of the client's own provider "
+                    "Waiting for an OpenRouter account with a key that is ready and free."
+                    if paid == "openrouter"
+                    else "Waiting for an account with an API key of the client's own provider "
                     "(Anthropic's for Claude, OpenAI's for ChatGPT) that is ready and free."
-                    if by_key
+                    if paid == "api"
                     else "Waiting for an account that is signed in and free.",
                 )
                 return

@@ -34,7 +34,7 @@ from engineering_control.engine.agents import Agents
 from engineering_control.engine.asking import MODEL
 from engineering_control.engine.bench_tasks import BENCH
 from engineering_control.engine.builtin import BUILTIN, FLOW_OF_KIND
-from engineering_control.engine.catalogue import TASKS
+from engineering_control.engine.catalogue import PAID_BY_KEY, TASKS
 from engineering_control.engine.document import Document, FlowInvalid, Node, parse
 from engineering_control.engine.summaries import Summaries
 from engineering_control.engine.tasks import (
@@ -452,9 +452,9 @@ class Engine:
             given["loops"] = to.loops
         if to.each:
             given["each"] = to.each
-        if TASKS[following.task].account and following.params.get("paid") == "api":
+        if TASKS[following.task].account and following.params.get("paid") in PAID_BY_KEY:
             # The step's client is paid by an API key: it is given an account with one.
-            given["paid"] = "api"
+            given["paid"] = str(following.params["paid"])
         ran = {**(item.run_data.get("ran") or {}), **(data.get("ran") or {})}
         provider = routing.provider_for(
             following, ran, again=to.again, agents=await self._agents(document)

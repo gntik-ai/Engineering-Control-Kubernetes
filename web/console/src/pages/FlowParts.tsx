@@ -72,12 +72,14 @@ const SETTING_NAMES: Record<string, string> = {
   max: 'Entries at most',
   tokens: 'Tokens',
   again: 'Asked again for the right shape, at most',
+  routed_model: 'The model at OpenRouter',
   shape: 'The shape of the answer',
 };
 /** What a choice of a setting is called, where its own word would not say enough. */
 const CHOICE_NAMES: Record<string, string> = {
   'paid:subscription': 'The subscription',
   'paid:api': 'An API key, through the gateway',
+  'paid:openrouter': 'An OpenRouter key: Codex with a model you name there',
   'cache:automatic': 'Automatic',
   'cache:off': 'Off',
   'cache:hour': 'Keep for an hour',
@@ -166,10 +168,13 @@ export function Setting({
     || (!node.task.startsWith('review.') && !nativeTask && node.with.provider !== 'openrouter' && node.with.then_provider !== 'openrouter')
     || (typeof node.with.generation === 'string' && node.with.generation && !node.with.generation.startsWith('openrouter:'))
   )) return null;
+  // The model at OpenRouter is asked for only where an OpenRouter key pays.
+  if (param.name === 'routed_model' && node.with.paid !== 'openrouter') return null;
   const generation = param.name === 'generation';
   const decision = param.name === 'decision_model';
   const routed = (param.name === 'model' && node.with.provider === 'openrouter')
-    || (param.name === 'then_model' && node.with.then_provider === 'openrouter');
+    || (param.name === 'then_model' && node.with.then_provider === 'openrouter')
+    || param.name === 'routed_model';
   if (generation || decision || routed) {
     const list = decision ? (catalogue.decision_models ?? []).filter(m => m.provider === decisionProvider
       && (!node.with.ordered_score || m.questions.includes('score')))

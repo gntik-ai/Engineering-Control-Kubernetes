@@ -239,7 +239,23 @@ def _words(value: Any, limit: int = 500) -> str:
 def _agent(ctx: Context, lease: Lease | None, job: dict[str, Any]) -> Plan:
     """A sandbox for an agent: the account's client, the checkout, and time to work."""
     seconds = ctx.minutes() * 60
+    routed = lease is not None and lease.api == "openrouter"
     chosen = ctx.model(lease.provider) if lease is not None else {}
+    if routed:
+        # Paid by an OpenRouter key: the model is the one the task names there, and
+        # what was chosen for the subscription says nothing of it.
+        named = str(ctx.node.params.get("routed_model") or "").strip()
+        if not named:
+            raise ValueError(
+                f"{ctx.node.id} is paid by an OpenRouter key and names no model at "
+                "OpenRouter: name one in the task's settings."
+            )
+        if not ctx.task.writes:
+            raise ValueError(
+                f"{ctx.node.id} does not write a change, and only a task that does can be "
+                "paid by an OpenRouter key."
+            )
+        chosen = {"model": named}
     said = flags(lease.provider, chosen.get("model"), chosen.get("effort")) if lease else []
     for command in job["commands"]:
         if command.get("name") == "agent":
@@ -250,11 +266,11 @@ def _agent(ctx: Context, lease: Lease | None, job: dict[str, Any]) -> Plan:
             argv[at:at] = said
     if lease is not None and (chosen.get("model") or chosen.get("effort")):
         # Which model the agent was started with: traceable like the prompt's wording.
-        ctx.model_used = {"provider": lease.provider, **chosen}
+        ctx.model_used = {"provider": "openrouter" if routed else lease.provider, **chosen}
     labels: dict[str, str] = {}
     if lease is not None and lease.gateway is not None:
         # Paid by an API key: the client reaches its provider through the gateway.
-        job = deliver.through_gateway(job, lease.provider, lease.gateway)
+        job = deliver.through_gateway(job, lease.provider, lease.gateway, lease.api)
         labels = dict(GATEWAY_LABEL)
     return Plan(job, workspace=True, memory="6Gi", deadline_seconds=seconds + 600, labels=labels)
 

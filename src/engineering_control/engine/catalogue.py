@@ -1214,11 +1214,24 @@ PAID: Final = Param(
     "What the agent's work is paid by: the subscription its client is signed in to, or "
     "an API key, by the token. With a key the client reaches its provider through the "
     "platform's gateway and is never given the key: Anthropic's for Claude, OpenAI's "
-    "for ChatGPT.",
-    choices=("subscription", "api"),
+    "for ChatGPT. Or an OpenRouter key: Codex then works with the model you name at "
+    "OpenRouter, with the tools every agent has. That is for a task that writes a "
+    "change; a review stays with a subscription's agent.",
+    choices=("subscription", "api", "openrouter"),
+)
+# The ways of paying that give the step an account with an API key.
+PAID_BY_KEY: Final = ("api", "openrouter")
+ROUTED: Final = Param(
+    "routed_model",
+    "line",
+    "",
+    "The model at OpenRouter the agent works with, when it is paid by an OpenRouter key.",
+    high=100,
+    pattern=MODEL_NAME.pattern,
+    shape=_NAME_OF_A_MODEL,
 )
 TASKS: Final = {
-    task.key: replace(task, params=(*task.params, *((PAID,) if task.account else ()), AGENT))
+    task.key: replace(task, params=(*task.params, *((PAID, ROUTED) if task.account else ()), AGENT))
     if task.account or task.where == "model"
     else task
     for task in _TASKS
