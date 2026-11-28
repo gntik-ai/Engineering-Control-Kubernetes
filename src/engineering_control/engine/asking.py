@@ -21,6 +21,7 @@ import dataclasses
 from typing import Any, Final, Protocol
 
 from engineering_control.engine.catalogue import (
+    ASK_AGAIN,
     ASK_MINUTES,
     ASK_TOKENS,
     BATCH_HOURS,
@@ -234,7 +235,11 @@ async def _asked(
         shared=shared,
         cache=kept_for(ctx),
         prefer=prefer,
-        loose=_several(ctx) and str(ctx.params.get("cache") or "automatic") != "off",
+        loose=_several(ctx)
+        and str(ctx.params.get("cache") or "automatic") != "off"
+        and str(ctx.params.get("shape") or "automatic") != "held",
+        again=ASK_AGAIN if params.get("again") is None else int(params["again"]),
+        room=True,
         batch=in_a_batch(ctx, where[0][0]),
         hours=int(params.get("hours") or BATCH_HOURS),
         late=str(params.get("late") or "stop"),

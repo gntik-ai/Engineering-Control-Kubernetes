@@ -197,7 +197,7 @@ from engineering_control.github_app import GitHubApp, GitHubAppError
 from engineering_control.health import Health, listen
 from engineering_control.logging import configure_logging
 from engineering_control.models.sealing import read_sealing_key
-from engineering_control.models.service import Models
+from engineering_control.models.service import ModelError, Models
 from engineering_control.projects import PROJECT_SET
 from engineering_control.supervisor import advice as supervisor_advice
 from engineering_control.table_sort import Direction
@@ -4559,6 +4559,21 @@ def create_app(
         if isinstance(authenticated, Response):
             return authenticated
         return JSONResponse(await service(request).flow_catalogue(scope(request)))
+
+    @app.get("/api/dashboard/models/upstreams")
+    async def model_upstreams_api(
+        request: Request, model: str = Query(min_length=3, max_length=100)
+    ) -> Response:
+        """The upstream providers OpenRouter serves a model through, as it lists them
+        now: what a task names each by, and whether it holds the model to a shape."""
+        authenticated = await require_session(request, api=True)
+        if isinstance(authenticated, Response):
+            return authenticated
+        try:
+            found = await request.app.state.models.upstreams(model)
+        except ModelError as error:
+            return JSONResponse({"detail": error.detail}, status_code=409)
+        return JSONResponse({"model": model, "upstreams": found})
 
     @app.get("/api/dashboard/tasks")
     async def tasks_api(request: Request) -> Response:

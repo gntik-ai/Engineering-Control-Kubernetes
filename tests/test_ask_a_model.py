@@ -248,6 +248,10 @@ def test_two_tasks_ask_a_model_and_say_how() -> None:
             "hours",
             "late",
             "tokens",
+            # How often a wrong shape is asked for again, and whether the provider is
+            # given the shape: tests/test_asking_arrangement.py.
+            "again",
+            "shape",
             "minutes",
             # Which of the administrator's agents is asked: tests/test_agents.py.
             "agent",

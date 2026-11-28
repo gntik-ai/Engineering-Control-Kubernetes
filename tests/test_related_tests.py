@@ -162,10 +162,14 @@ def test_each_kind_of_test_is_run_by_the_repositorys_own_runner(shop: dict[str, 
         [str(program), "run"],
         "src/button.test.ts",
     )
-    # A TypeScript test of a package that names no runner, and a file of no known kind.
+    # A TypeScript test of a package whose own test script calls node --test is run by
+    # that script (tests/test_asking_arrangement.py); and a file of no known kind.
     (root / "web/src/typed.test.ts").write_text("export {};\n")
-    assert (
-        tools.runner_of("web/src/typed.test.ts") == "no package.json above it names vitest or jest"
+    assert tools.runner_of("web/src/typed.test.ts") == (
+        "node --test, by the package's own test script",
+        "web",
+        ["npm", "run", "test"],
+        "",
     )
     assert tools.runner_of("docs/check.test.lua") == "no runner is known for this kind of file"
 

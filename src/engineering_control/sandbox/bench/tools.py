@@ -37,7 +37,7 @@ import shlex
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Final
 
 REPO = os.environ.get("BENCH_REPO", "/workspace/repo")
 INDEX = os.environ.get("BENCH_INDEX", "/workspace/.cache/code-index.json")
@@ -747,6 +747,56 @@ def _tool(name: str, folder: str) -> str | None:
     return None
 
 
+NODE_TEST: Final = re.compile(r"\bnode\b[^&|;]*\s--test\b")
+OWN_SCRIPT: Final = "node --test, by the package's own test script"
+
+
+def _manager(folder: str) -> str:
+    """The package manager the repository is installed with, by what it says or by the
+    lockfile it keeps."""
+    for where in _above(folder):
+        named = str(
+            _json(os.path.join(where, "package.json") if where else "package.json").get(
+                "packageManager"
+            )
+            or ""
+        )
+        for name in ("pnpm", "yarn", "npm"):
+            if named.startswith(name + "@"):
+                return name
+        for lock, name in (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn")):
+            if _there(where, lock):
+                return name
+    return "npm"
+
+
+def _node_typed(test: str) -> tuple[str, str, list[str], str] | str:
+    """How a TypeScript test for Node's own runner is run. Where tsx is installed the
+    file is run alone, through it. Else the package's own test script is run, where
+    that script calls node --test: it knows how the package is compiled first, and it
+    runs every test of the package, not this one alone."""
+    for where in _above(os.path.dirname(test)):
+        if not _there(where, "package.json"):
+            continue
+        manifest = _json(os.path.join(where, "package.json") if where else "package.json")
+        scripts = manifest.get("scripts")
+        script = str(scripts.get("test") or "") if isinstance(scripts, dict) else ""
+        for_node = bool(NODE_TEST.search(script)) or "node:test" in _text(test)[:20_000]
+        if not for_node:
+            break
+        loader = _tool("tsx", where)
+        if loader is not None:
+            given = os.path.relpath(test, where or ".")
+            return "node --test", where, ["node", "--import", "tsx", "--test"], given
+        if NODE_TEST.search(script):
+            return OWN_SCRIPT, where, [_manager(where), "run", "test"], ""
+        return (
+            "it is a TypeScript test for node --test, and neither is tsx installed nor "
+            f"does the test script of {where or 'the repository'} call node --test"
+        )
+    return "no package.json above it names vitest or jest, and nothing says it is for node --test"
+
+
 def runner_of(test: str) -> tuple[str, str, list[str], str] | str:
     """How one test file is run: the runner's name, the folder it runs in, the command
     before the files, and the file as the runner is given it. Or why it cannot be run."""
@@ -791,7 +841,7 @@ def runner_of(test: str) -> tuple[str, str, list[str], str] | str:
                 return name, where, [program, *before], os.path.relpath(test, where or ".")
         if test.endswith((".mjs", ".js", ".cjs")):
             return "node --test", "", ["node", "--test"], test
-        return "no package.json above it names vitest or jest"
+        return _node_typed(test)
     return "no runner is known for this kind of file"
 
 
@@ -929,7 +979,8 @@ def tests(question: dict[str, Any]) -> dict[str, Any]:
             continue
         runner, folder, argv, given = how
         listed = groups.setdefault((runner, folder, tuple(argv)), [])
-        if given not in listed:
+        # A package's own script is given no files: it runs what the package has.
+        if given and given not in listed:
             listed.append(given)
     ran: list[dict[str, Any]] = []
     for (name, where, command), listed in groups.items():

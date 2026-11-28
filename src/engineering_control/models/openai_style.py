@@ -161,7 +161,12 @@ def read(name: str, answer: Any, model: str, max_tokens: int, model_prefix: str 
     )
     if reason in ("length", "content_filter") or message.get("refusal"):
         label = "cut" if reason == "length" else "declined"
-        if router:
+        if router and label == "cut":
+            detail = (
+                f"OpenRouter returned an incomplete answer: it was cut off at the "
+                f"{max_tokens:,} tokens it may have, its reasoning included."
+            )
+        elif router:
             detail = "OpenRouter returned an incomplete answer."
         elif label == "cut":
             detail = f"The answer was longer than the {max_tokens:,} tokens it may have."

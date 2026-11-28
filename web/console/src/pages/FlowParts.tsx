@@ -3,6 +3,7 @@ import type { FlowCatalogue, FlowDocument, FlowNode, TaskParam, TaskType } from 
 import { ModelChoice } from '../modelChoice';
 import { CommandLines } from './Commands';
 import { ConditionEditor } from './FlowCondition';
+import { Upstreams } from './Upstreams';
 
 /** What the flow pages share: names, and the editor of one setting of a task. */
 
@@ -70,6 +71,8 @@ const SETTING_NAMES: Record<string, string> = {
   over: 'The list it goes through',
   max: 'Entries at most',
   tokens: 'Tokens',
+  again: 'Asked again for the right shape, at most',
+  shape: 'The shape of the answer',
 };
 /** What a choice of a setting is called, where its own word would not say enough. */
 const CHOICE_NAMES: Record<string, string> = {
@@ -82,6 +85,8 @@ const CHOICE_NAMES: Record<string, string> = {
   'asked:batch': 'In a batch, at a lower price',
   'late:stop': 'Tell me and stop',
   'late:ask': 'Ask at once, at the full price',
+  'shape:automatic': 'Automatic',
+  'shape:held': 'Held by the provider',
 };
 export const settingName = (name: string) =>
   SETTING_NAMES[name] ?? name.replace(/_/g, ' ').replace(/^./, (first) => first.toUpperCase());
@@ -124,6 +129,14 @@ export function mayRunOn(node: FlowNode, document: FlowDocument, catalogue: Flow
 const namesOf = (providers: string[]) => providers.map((name) => PROVIDER_NAMES[name] ?? name).join(' or ');
 
 type Chosen = Record<string, { model?: string; effort?: string }>;
+
+/** The model of a task that is asked at OpenRouter, or nothing where none is. */
+const routedModel = (node: FlowNode): string => {
+  const said = (name: string) => (typeof node.with[name] === 'string' ? (node.with[name] as string) : '');
+  if (said('provider') === 'openrouter') return said('model');
+  if (said('then_provider') === 'openrouter') return said('then_model');
+  return said('generation').startsWith('openrouter:') ? said('generation').slice('openrouter:'.length) : '';
+};
 
 /** The choice that stands for nothing chosen, since a choice needs a value. */
 const OPEN = '-';
@@ -217,6 +230,13 @@ export function Setting({
           onValueChange={(next) => onChange(next.trim())}
         />
         <FieldDescription>{param.doc}</FieldDescription>
+        {param.name === 'upstreams' ? (
+          <Upstreams
+            model={routedModel(node)}
+            value={typeof value === 'string' ? value : ''}
+            onChange={(next) => onChange(next)}
+          />
+        ) : null}
       </Field>
     );
   }

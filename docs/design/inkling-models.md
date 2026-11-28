@@ -34,13 +34,32 @@ This replaces points 3 and 4 of the decisions of 25 November below, and the plan
 
 **Conclusion.** Not ready to resolve issues by itself in this arrangement, on the evidence of one item. No flow that writes code was changed, and none is proposed to change yet.
 
-**What would make the next trial fair** (not built):
+**What would make the next trial fair** (C1 is built, see below; C2 and C3 are not):
 
 | Phase | What | Done when |
 | --- | --- | --- |
 | C1 | **The arrangement, not the model.** An answer without the right shape is asked for again up to three times with what was wrong said to the model. The upstream provider behind OpenRouter can be named for a task, since some hold a model to the shape and some do not. The quick check knows `node --test`. The most an answer may be is raised for models that reason. | The fourth attempt, repeated, ends for a reason of the code and not of the shape. |
 | C2 | **Inkling as an agent with tools.** Today the task that implements a change runs a subscription's command-line agent, which can run commands and read what they print; the gateway lets that agent be paid by an API key of its own vendor only. Letting the agent be pointed at OpenRouter would give Inkling the same tools the subscription agents have. | Deliver issue runs with Inkling as the implementer and a subscription agent as the reviewer. |
 | C3 | **A trial on more than one item.** The lab can try a flow on at most eight past runs, and Deliver issue has two, of the same item. More delivered items are needed first. | The share of items finished, the rounds, and the cost, beside the subscription agents on the same items. Inkling becomes the implementer of a flow only where it finishes as many. |
+
+
+### C1 as built (28 November 2026)
+
+Started at the administrator's word ("go next C1"). What stopped the four attempts was looked up in their records first, and one thing the plan assumed turned out otherwise.
+
+| What stopped an attempt | What is changed |
+| --- | --- |
+| Twice in a row an answer lacked a field the platform asks for, and the run ended (attempts 3 and 4) | **An answer without the asked shape is asked for again, three times at most.** Each time the model is told what was wrong with every answer before, not only the last. It is a setting of every task that asks a model ("Asked again for the right shape, at most", 0 to 3, 3 unless you say otherwise). A step's record says how often it asked. Each asking is paid. Reviews are not changed: they ask once, as before |
+| The same, seen from the other side: in a loop the shape is only *said* to the model, at the end of the question, and not given to the provider to hold it to | **A task can have the shape held.** New setting "The shape of the answer": Automatic, as before, or Held by the provider. Held gives the provider the shape in a loop too; at OpenRouter only an upstream that holds a model to a shape is then asked. It costs the sharing of what the provider kept between the questions of a run, which is why it is not the default |
+| "Some upstreams hold a model to the shape and some do not" (the plan's assumption) | **Not so for Inkling 2 Small: read from OpenRouter's own list, all eight upstreams that serve it say they hold a model to a shape.** The answers lacked fields because the shape was not given, not because of who served them. Naming the upstream was possible before (the settings "Upstreams" and "Allow fallbacks"), but one had to know the names. **The designer now lists a model's upstreams** under that setting, read from OpenRouter when asked for: the name a task asks for each by, whether it holds a model to a shape, how long an answer it lets the model write, its prices, and how much of the last half hour it answered. One is chosen by a press |
+| An answer was cut off at 8,000 tokens, then at 32,000 (attempts 1 and 2): the model's reasoning is counted by the provider as part of its answer | **A model that reasons is given room for it.** Where OpenRouter's listing says a model reasons, a task's limit is for its answer and as much again is allowed for the reasoning, 16,000 tokens at the least: 8,000 becomes 24,000, and 32,000 becomes 64,000, never more than the model can write. An answer that is still cut off now says at how many tokens. Reviews keep their own room, as before |
+| The quick check could not run the package's tests ("it only detects vitest/jest"), so the model declared the work done untested and the reviewer found 13 type errors | **The quick check knows `node --test` for TypeScript.** A TypeScript test written for Node's own runner is run through `tsx` where the package has it. Where it has not, and the package's own test script calls `node --test`, that script is run, by the repository's package manager (`pnpm run test` in falcone-workflow's packages): it knows how the package is compiled first, and it runs every test of the package once, not one file |
+
+The upstreams of Inkling 2 Small as OpenRouter listed them on 28 November 2026, the cheapest first (US dollars a million tokens, read and written): PrimeIntellect in three tiers ($0.075 and $0.25; $0.15 and $0.50; $0.30 and $1.00), DeepInfra ($0.285 and $0.95), and Modal, Nebius, Together and Cloudflare at the list price ($0.30 and $1.00). Modal lets it write 131,072 tokens an answer, the others 943,718.
+
+Covered by `tests/test_asking_arrangement.py` and by additions to the tests of the question a task asks and of the quick check.
+
+**What is not done: the trial itself.** C1 is done when the fourth attempt, repeated, ends for a reason of the code and not of the shape. That is a run in the lab: some 25 questions to Inkling 2 Small and a few sandboxes, $0.16 the last time and likely more now that answers may be longer and are asked for again. Starting a run that spends is the administrator's, so it waits for a word. For it, the three tasks of the flow `deliver-by-inkling-small` that ask the model get "Held by the provider"; nothing else of the flow changes.
 
 
 ## Decided (25 November 2026), in part replaced

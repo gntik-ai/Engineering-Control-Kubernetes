@@ -440,6 +440,39 @@ async def test_what_a_run_shares_comes_first_and_the_question_last(
 
 
 @pytest.mark.asyncio
+async def test_a_task_can_have_the_shape_held_in_a_flow_that_asks_more_than_once(
+    world: Any,  # noqa: F811
+    provider: Provider,  # noqa: F811
+) -> None:
+    _api_account(world)
+    raw = _judging()
+    by_id = {task["id"]: task for task in raw["tasks"]}
+    by_id["judge"]["next"] = {"pass": "tell", "changes": "implement"}
+    by_id["judge"]["with"] |= {"shape": "held", "again": 1}
+    raw["tasks"].append(
+        {
+            "id": "tell",
+            "task": "model.report",
+            "with": {"provider": "deepseek", "model": "model-a", "instruction": "Say it."},
+            "next": {"done": "approve"},
+        }
+    )
+    provider.answers = [said(PASSED), said({"summary": "s", "report": "The change, told."})]
+    await _collected(world, raw)
+    await world.launcher.tick()
+    judge = _asking(world)
+    # The provider is given the shape although another question follows, and the task's
+    # own number of askings is the question's.
+    assert (judge.loose, judge.again) == (False, 1)
+    await _answered(world)
+    if not world.launcher._questions:
+        await world.launcher.tick()
+    # The task after it says nothing: its shape is only said, as before.
+    assert _asking(world).loose is True
+    await _answered(world)
+
+
+@pytest.mark.asyncio
 async def test_a_flow_that_asks_more_than_once_asks_for_what_it_read_to_be_kept(
     world: Any,  # noqa: F811
     provider: Provider,  # noqa: F811
@@ -470,6 +503,9 @@ async def test_a_flow_that_asks_more_than_once_asks_for_what_it_read_to_be_kept(
     # Its shape is only said at the end of the question, so that the question after
     # it, of another shape, begins the same for the provider.
     assert judge.loose is True
+    # An answer of the wrong shape is asked for again three times unless the task says
+    # otherwise, and a model that reasons is given room for it.
+    assert (judge.again, judge.room) == (3, True)
     await _answered(world)
     if not world.launcher._questions:
         await world.launcher.tick()

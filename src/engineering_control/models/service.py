@@ -5,7 +5,8 @@ question names the providers and models it may be asked at, most wanted first. H
 account of the provider is taken (the one unused longest that has a key and is not
 paused), the provider is asked, and what it answers is checked:
 
-- an answer that does not have the shape is asked for once more, saying what was wrong;
+- an answer that does not have the shape is asked for again, saying what was wrong:
+  once, or as often as the question says, three times at most;
 - a provider that is over its limit or does not answer is tried again after a moment,
   then the account rests for a few minutes and the next account or provider is tried;
 - a provider that does not accept the key marks the account as needing a new key.
@@ -31,7 +32,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from engineering_control.db.models import ProviderAccount
 from engineering_control.models import anthropic_api, decisions, openai_style, openrouter, shape
 from engineering_control.models.pricelist import PriceLists
-from engineering_control.models.providers import BY_KEY, ApiProvider, cost_of
+from engineering_control.models.providers import BY_KEY, MODEL_NAME, ApiProvider, cost_of
 from engineering_control.models.sealing import SealError, unseal
 from engineering_control.models.wire import TextUpdate, Wire, WireError
 
@@ -86,6 +87,12 @@ class Question:
     native_score: bool | None = None
     upstreams: str = ""
     allow_fallbacks: bool = True
+    # How often an answer that does not have the shape is asked for again, each time
+    # told what was wrong with the ones before.
+    again: int = 1
+    # A model that reasons before it answers is given room for that beyond
+    # ``max_tokens``: its provider counts the reasoning as part of the answer.
+    room: bool = False
 
 
 @dataclass(frozen=True)
@@ -204,11 +211,42 @@ def with_shape(question: Question) -> str:
     )
 
 
-def complaint(base: str, why: str) -> str:
+# How often an answer of the wrong shape is asked for again at most, and the room a
+# model that reasons gets for its reasoning at the least.
+AGAIN_CEILING: Final = 3
+REASONING_ROOM: Final = 16_000
+
+
+def complaint(base: str, why: str, before: tuple[str, ...] = ()) -> str:
+    """The question again, with why the answer before could not be used, and where
+    more than one could not, why each of them."""
+    if not before:
+        return (
+            f"{base}\n\nAn earlier answer could not be used: {why}. Answer "
+            "again with only the JSON object."
+        )
+    earlier = "; ".join(dict.fromkeys(before))
     return (
-        f"{base}\n\nAn earlier answer could not be used: {why}. Answer "
-        "again with only the JSON object."
+        f"{base}\n\n{len(before) + 1} earlier answers could not be used. The last: {why}. "
+        f"Before it: {earlier}. Answer again with only the JSON object, with every field "
+        "the shape names and nothing the shape does not name."
     )
+
+
+def limit_of(question: Question, record: dict[str, Any]) -> int:
+    """The most tokens a provider is told the answer may have. A model that reasons is
+    given as much again for its reasoning, and ``REASONING_ROOM`` at the least, where
+    the question asks for that; never more than the model can write."""
+    wanted = question.max_tokens
+    if question.room and openrouter.reasons(record):
+        wanted += max(question.max_tokens, REASONING_ROOM)
+    most = record.get("max_output")
+    return min(wanted, most) if isinstance(most, int) and most > 0 else wanted
+
+
+def times(count: int) -> str:
+    """How often something was tried, as it is said after what was tried."""
+    return {1: "", 2: " twice"}.get(count, f" {count} times")
 
 
 def names(choices: tuple[tuple[str, str], ...]) -> str:
@@ -351,8 +389,7 @@ class Models:
                 )
             except ValueError as exc:
                 raise WireError("configuration", str(exc)) from exc
-            if isinstance(record.get("max_output"), int) and record["max_output"] > 0:
-                output_limit = min(output_limit, record["max_output"])
+            output_limit = limit_of(question, record)
         if question.native_score is not None:
             payload = decisions.body(
                 held.provider.key,
@@ -459,7 +496,9 @@ class Models:
                 used = {"input": 0, "output": 0, "cached": 0, "cache_write": 0}
                 prompt, why = (complaint(base, earlier), earlier) if earlier else (base, "")
                 try:
-                    attempts = (2,) if earlier else ((1, 2) if retry else (1,))
+                    more = max(0, min(question.again, AGAIN_CEILING))
+                    attempts = (2,) if earlier else (tuple(range(1, 2 + more)) if retry else (1,))
+                    whys: list[str] = []
                     for responses, asked in enumerate(attempts, start=1):
                         stopped = None
                         try:
@@ -554,7 +593,8 @@ class Models:
                         if not why:
                             await asyncio.to_thread(self._learn, held.id, state="ready", used=True)
                             return reply
-                        prompt = complaint(base, why)
+                        prompt = complaint(base, why, tuple(whys))
+                        whys.append(why)
                 except WireError as error:
                     if error.kind == "refused":
                         await asyncio.to_thread(
@@ -581,7 +621,7 @@ class Models:
                 raise ModelError(
                     "no_answer",
                     f"{held.provider.name} ({model}) gave no answer of the asked shape"
-                    f"{' twice' if retry else ''}: {why}.",
+                    f"{times(len(attempts)) if retry else ''}: {why}.",
                     metered=reply,
                 )
         if busy:
@@ -720,6 +760,24 @@ class Models:
                     )
                 )
             )
+
+    async def upstreams(self, model: str) -> list[dict[str, Any]]:
+        """The upstream providers OpenRouter serves a model through, as it lists them
+        now: what each is named by, whether it holds the model to a shape, how long an
+        answer it lets it write, and what it charges."""
+        if not MODEL_NAME.fullmatch(model) or "/" not in model:
+            raise ModelError("configuration", "Name the model as OpenRouter writes it.")
+        held = await asyncio.to_thread(self._held, "openrouter", set())
+        if held is None:
+            raise ModelError(
+                "no_account",
+                "No OpenRouter account with a key is ready to be asked.",
+                later=True,
+            )
+        try:
+            return await openrouter.endpoints(self.http, held.url, held.key, model)
+        except WireError as error:
+            raise ModelError(error.kind, error.detail) from error
 
     async def refresh_catalogs(self) -> dict[str, int]:
         """Refresh what configured keys can see using only model-list requests."""

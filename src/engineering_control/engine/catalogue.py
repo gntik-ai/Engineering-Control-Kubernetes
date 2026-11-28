@@ -191,6 +191,8 @@ ASK_TOKENS: Final = 8000
 # How long a question asked in a batch is waited for, and at most.
 BATCH_HOURS: Final = 24
 ASK_TOKENS_CEILING: Final = 32000
+# How often an answer of the wrong shape is asked for again.
+ASK_AGAIN: Final = 3
 ASK_MINUTES: Final = 5
 ASK_MINUTES_CEILING: Final = 30
 ASK_EFFORTS: Final = ("default", "low", "medium", "high", "xhigh", "max")
@@ -316,9 +318,34 @@ _ASKED: Final = (
         "tokens",
         "int",
         ASK_TOKENS,
-        "The longest answer the model may give, in tokens.",
+        "The longest answer the model may give, in tokens. A model that reasons before "
+        "it answers is given as much again for its reasoning, and 16,000 tokens at the "
+        "least, where its listing at OpenRouter says that it reasons: the provider "
+        "counts the reasoning as part of the answer.",
         low=500,
         high=ASK_TOKENS_CEILING,
+    ),
+    Param(
+        "again",
+        "int",
+        ASK_AGAIN,
+        "How often an answer that does not have the asked shape is asked for again, "
+        "each time told what was wrong with the answers before. Each asking is paid.",
+        low=0,
+        high=ASK_AGAIN,
+    ),
+    Param(
+        "shape",
+        "choice",
+        "automatic",
+        "How the model is kept to the shape of its answer. The platform checks every "
+        "answer either way. Automatic: the provider is given the shape and holds the "
+        "model to it, except in a loop and in a flow that asks a model more than once, "
+        "where the shape is only said at the end of the question, so that the questions "
+        "share what the provider kept. Held: the provider is always given the shape; at "
+        "OpenRouter only an upstream that holds a model to a shape is then asked. "
+        "Choose it for a model that leaves fields out; it costs the sharing.",
+        choices=("automatic", "held"),
     ),
     Param(
         "minutes",

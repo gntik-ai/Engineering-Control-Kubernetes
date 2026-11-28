@@ -689,7 +689,7 @@ class Launcher:
         how = (
             f"in a batch; answered after {_span(reply.seconds)}"
             if batch
-            else f"{'twice; ' if reply.asked > 1 else ''}answered in {reply.seconds} seconds"
+            else f"{_asked(reply.asked)}answered in {reply.seconds} seconds"
         )
         said = (
             f"--- asked {reply.provider} ({reply.model}) with the account {reply.account}, "
@@ -988,6 +988,12 @@ class Launcher:
 
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _asked(times: int) -> str:
+    """How often a question was asked before its answer could be used, when more than
+    once: an answer that did not have the asked shape was asked for again."""
+    return "" if times < 2 else "twice; " if times == 2 else f"asked {times} times; "
 
 
 def _span(seconds: float) -> str:

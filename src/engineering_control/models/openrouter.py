@@ -79,6 +79,56 @@ def supports(
     )
 
 
+def reasons(record: dict[str, Any]) -> bool:
+    """Whether the listing says the model reasons before it answers: it then writes
+    more than its answer, and its provider counts that as written."""
+    listed = record.get("parameters")
+    return bool(
+        {"reasoning", "include_reasoning"} & set(listed if isinstance(listed, list) else [])
+    )
+
+
+def upstream(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """One upstream of a model as it is shown: the name it is asked for by, and what
+    the listing says of it."""
+    tag = entry.get("tag")
+    if not isinstance(tag, str) or not UPSTREAM.fullmatch(tag):
+        return None
+    listed = entry.get("supported_parameters")
+    takes = set(listed if isinstance(listed, list) else [])
+    rates = tariff(entry.get("pricing") or {}) or {}
+    most = entry.get("max_completion_tokens")
+    up = amount(entry.get("uptime_last_30m"))
+    return {
+        "id": tag,
+        "name": str(entry.get("provider_name") or tag)[:80],
+        # It takes a shape and keeps the model to it, by what the listing says.
+        "holds_shape": "structured_outputs" in takes,
+        "reasons": bool({"reasoning", "include_reasoning"} & takes),
+        "max_output": most if isinstance(most, int) and most > 0 else None,
+        "input": rates.get("input"),
+        "output": rates.get("output"),
+        "quantization": str(entry.get("quantization") or "")[:20] or None,
+        "uptime": round(up, 1) if up is not None else None,
+    }
+
+
+async def endpoints(
+    http: httpx.AsyncClient, base: str, key: str, model: str
+) -> list[dict[str, Any]]:
+    """The upstreams a model is served through, the cheapest first."""
+    response = await _send(http, "OpenRouter", "GET", f"{base}/models/{model}/endpoints", key, 30)
+    try:
+        listed = response.json()["data"]["endpoints"]
+        if not isinstance(listed, list):
+            raise ValueError
+    except (ValueError, KeyError, TypeError) as exc:
+        raise WireError("invalid", "OpenRouter returned no list of upstreams.") from exc
+    found = [made for entry in listed if isinstance(entry, dict) and (made := upstream(entry))]
+    found.sort(key=lambda entry: (entry["output"] is None, entry["output"] or 0.0, entry["id"]))
+    return found
+
+
 def describe(model: dict[str, Any], mode: str) -> dict[str, Any] | None:
     arch = model.get("architecture") or {}
     if "text" not in arch.get("input_modalities", []) or mode not in arch.get(
