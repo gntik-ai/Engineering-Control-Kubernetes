@@ -10,7 +10,7 @@ In the order they would be taken, unless you say otherwise.
 
 | Phase | Plan | What | Where it stands |
 | --- | --- | --- | --- |
-| C1 | [inkling-models.md](inkling-models.md) | The arrangement a model that writes code is asked in: a wrong shape asked for again, the shape held, the upstream named, the quick check knows `node --test`, room for reasoning | Built; its trial is running |
+| C1 | [inkling-models.md](inkling-models.md) | The arrangement a model that writes code is asked in: a wrong shape asked for again, the shape held, the upstream named, the quick check knows `node --test`, room for reasoning | Done. Its trial ended for a reason of the code: no answer of the wrong shape in 118 questions; the reviewer asked for changes 8 times and the step limit was reached ($1.40) |
 | C2 | [inkling-models.md](inkling-models.md) | Inkling as an agent with tools, through OpenRouter | Built; its trial follows |
 | C3 | [inkling-models.md](inkling-models.md) | A trial of Inkling on more than one delivered item | Waits; needs more delivered items first |
 | S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Built; waits for its deploy |

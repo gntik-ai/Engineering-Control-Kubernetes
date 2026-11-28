@@ -34,7 +34,7 @@ This replaces points 3 and 4 of the decisions of 25 November below, and the plan
 
 **Conclusion.** Not ready to resolve issues by itself in this arrangement, on the evidence of one item. No flow that writes code was changed, and none is proposed to change yet.
 
-**What would make the next trial fair** (C1 is built, see below; C2 and C3 are not):
+**What would make the next trial fair** (C1 is built and its trial was run, see below; C2 is built and waits for its trial; C3 is not):
 
 | Phase | What | Done when |
 | --- | --- | --- |
@@ -59,7 +59,22 @@ The upstreams of Inkling 2 Small as OpenRouter listed them on 28 November 2026, 
 
 Covered by `tests/test_asking_arrangement.py` and by additions to the tests of the question a task asks and of the quick check.
 
-**What is not done: the trial itself.** C1 is done when the fourth attempt, repeated, ends for a reason of the code and not of the shape. That is a run in the lab: some 25 questions to Inkling 2 Small and a few sandboxes, $0.16 the last time and likely more now that answers may be longer and are asked for again. Starting a run that spends is the administrator's, so it waits for a word. For it, the three tasks of the flow `deliver-by-inkling-small` that ask the model get "Held by the provider"; nothing else of the flow changes.
+**The trial (28 November 2026).** Run in the lab under the administrator's word to go through the queue: the flow `deliver-by-inkling-small` with "Held by the provider" on the tasks that ask the model, on the past run of falcone-workflow's item that the subscription agents delivered in two rounds. It publishes nothing.
+
+| | The trial | The past run, by subscription agents |
+| --- | --- | --- |
+| How it ended | **At the limit of steps**: the model was asked for the next step 80 times, which is as often as the flow allows, and the reviewer still asked for changes | Published a pull request after two rounds |
+| Answers of the wrong shape | **None.** 118 questions, none had to be asked a second time | |
+| Answers cut off | None | |
+| Upstreams that answered | Six: DeepInfra 29, Cloudflare 27, Together 26, PrimeIntellect 24, Modal 8, Nebius 4 | |
+| Edits | 36 written, 35 applied, 1 refused | 12 files |
+| The quick check | Ran the package's own tests 14 times: 8 passed, 6 failed and were worked on; once no test covered the change | |
+| The reviewer (a subscription agent) | Asked for changes 8 times, each time with typecheck and tests passing (101 tests at the end), each time for the same part: the guard that keeps credentials and payload data out of recorded fixtures | Approved in the second round |
+| Cost | $1.40, 63 minutes, 14 sandbox minutes; 4.7 million tokens, 4.5 million of them read again from what the provider kept | A flat subscription |
+
+**C1's condition is met**: the attempt ended for a reason of the code. The arrangement no longer stands in the way: no shape was wrong, nothing was cut off, the tests of the package ran and the model worked on what they said.
+
+**What it shows of the model.** It writes a change that compiles and passes its tests, and it does not finish the item: eight times the reviewer found a case the redaction guard let through, and each fix left another. It is slower and, on this item, no cheaper in effort than the agents that delivered it. Decision 3 stands: Inkling is not a default for writing code. Whether the same model with an agent's tools does better is what C2 tries.
 
 
 ## Decided (25 November 2026), in part replaced
