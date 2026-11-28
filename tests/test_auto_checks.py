@@ -55,6 +55,7 @@ def test_a_check_starts_by_itself_as_records_arrive(tmp_path: Path, monkeypatch:
             "connection": "off",
             "story_needed": "off",
             "epic_overview": "off",
+            "service_sort": "off",
         }
         unknown = post(client, "review-settings", **SAVE, runs={"no_such_check": "arrive"})
         assert unknown.status_code == 422
