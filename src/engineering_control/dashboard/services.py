@@ -123,7 +123,7 @@ KNOWN: Final[dict[str, tuple[str, ...]]] = {
     "ClickHouse": ("clickhouse",),
     "Neo4j": ("neo4j",),
     "Qdrant": ("qdrant",),
-    "Prometheus": ("prometheus",),
+    "Prometheus": ("prometheus", "kube-prometheus-stack"),
     "Grafana": ("grafana",),
     "Loki": ("loki",),
     "Jaeger": ("jaeger",),
@@ -134,6 +134,12 @@ KNOWN: Final[dict[str, tuple[str, ...]]] = {
     "Debezium": ("debezium",),
     "Dapr": ("dapr",),
     "Tekton": ("tekton",),
+    "FerretDB": ("ferretdb",),
+    "DocumentDB": ("documentdb",),
+    "External Secrets": ("external secrets", "external-secrets", "eso"),
+    "ClamAV": ("clamav",),
+    "Promtail": ("promtail",),
+    "cert-manager": ("cert-manager", "cert manager"),
 }
 # The folders whose own folders are components a project builds.
 COMPONENT_ROOTS: Final = ("apps", "services", "packages", "charts", "cmd")
@@ -1001,6 +1007,9 @@ class Services:
             row.aliases = clean_aliases(aliases, row.name)
             row.paths = [str(path).strip().strip("/")[:200] for path in paths if path][:20]
             row.updated_at = datetime.now(UTC)
+            if row.found:
+                # Your word on what it is stays, whatever a later reading would say.
+                row.found = {**row.found, "edited": True}
             return _shown(row, None)
 
     def remove(self, name: str, key: UUID) -> dict[str, Any]:

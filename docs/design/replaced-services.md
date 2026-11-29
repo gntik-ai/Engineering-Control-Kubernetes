@@ -204,20 +204,21 @@ Files under folders of tests, examples, spikes, documentation and chart template
 
 **Where the files are is not assumed.** The project's own repository is read first. Beside it, a repository of the same owner named after it for its deployment (`-charts`, `-chart`, `-helm`, `-deploy`, `-deployment`, `-infra`, `-gitops`, `-k8s`, `-manifests`) that the GitHub App can read and that is no project of its own. Or the repository you name for its deployment, on the same card. For falcone that finds `gntik-ai/falcone-charts` by itself; for musematic its own repository and `gntik-ai/musematic-deploy`.
 
-**What a found name is called.** One of the services many projects run on (the same list of 38, each with the words that name it) where the name stands for it: it is one of its words; or it is once the project's own name is taken off (`falcone-knative` is Knative); or its first word is and one more follows (`postgresqlVector` is PostgreSQL). A longer name that only holds such a word is something of its own: `mongo-cdc-bridge` is not MongoDB. Two entries that are the same service are one, with both places.
+**What a found name is called.** One of the services many projects run on (a list of 44, each with the words that name it) where the name stands for it: it is one of its words; or it is once the project's own name is taken off (`falcone-knative` is Knative); or its first word is and one more follows (`postgresqlVector` is PostgreSQL). A longer name that only holds such a word is something of its own: `mongo-cdc-bridge` is not MongoDB. Anything else is called by its own name without the project's in front (`musematic-ui` and `ui` are one), and counts as something the project builds; a known service counts as something it runs on. Two entries that are the same service are one, with both places.
 
 **The list keeps itself.**
 
 - What is found goes on the list, with what says so: the repository, the file, how it is installed, its version. Nothing has to be added.
 - It is read again every day, the first time as soon as the platform is up, and at your press.
 - **A service you take off stays off**, also when the next reading finds it again.
-- **A service a later reading no longer finds is kept and marked** "no longer in the files that deploy it", never dropped: it may be the one that is being replaced.
+- **A service a later reading no longer finds leaves the list**: the list is what the files say. Unless a replacement was ever said of it: that one is kept and marked "no longer in the files that deploy it", because it is the one being replaced.
+- **What you say a service is stays** (builds or runs on, the words that find it), whatever a later reading would say.
 - **A service you add yourself stays**, marked as added by you.
 - Where the reading fails (GitHub does not answer, or the App cannot read the repository you named), the card says why and the list stays as it was.
 
 **The names in the documentation** that S0 proposed are no longer the way onto the list. They are shown below it, folded, as "names in the documentation and the plan, and in no file that deploys the project", for the case that a service is installed by something the platform cannot read.
 
-**Tried on the real charts** (a clone of `gntik-ai/falcone-charts`, 29 November): 23 files read, 11 charts, 19 services: APISIX, Kafka, Keycloak, **Knative** (the chart `falcone-knative`), PostgreSQL (twice in the umbrella chart, once on the list), SeaweedFS and Vault (as `openbao`) as known services; `documentdb`, `ferretdb`, `eso` and `observability` under their own names; and the project's own `control-plane`, `control-plane-executor`, `web-console`, `workflow-worker`, `realtime-gateway`, `workspace-docs-service`, `mongo-cdc-bridge` and `pg-cdc-bridge`. falcone's own repository holds no chart, only Compose files of tests and spikes, which are not read.
+**Tried on the real charts** (a clone of `gntik-ai/falcone-charts`, 29 November): 23 files read, 11 charts, 19 services. Ten the project runs on: APISIX, DocumentDB, External Secrets (as `eso`), FerretDB, Kafka, Keycloak, **Knative** (the chart `falcone-knative`), PostgreSQL (twice in the umbrella chart, once on the list), SeaweedFS and Vault (as `openbao`). Nine it builds: `control-plane`, `control-plane-executor`, `web-console`, `workflow-worker`, `observability`, `realtime-gateway`, `workspace-docs-service`, `mongo-cdc-bridge` and `pg-cdc-bridge`. falcone's own repository holds no chart, only Compose files of tests and spikes, which are not read.
 
 **What it does not read, and why.**
 

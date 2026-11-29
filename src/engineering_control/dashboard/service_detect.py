@@ -60,6 +60,9 @@ SUFFIXES: Final = (
     "manifests",
 )
 MAX_FILES: Final = 300
+# Counted up when what is read, or what a name is called, changes: a list read by
+# earlier rules is read again without waiting for its day.
+RULES: Final = 2
 MAX_BYTES: Final = 2_000_000
 # A chart with this many dependencies is an umbrella: it installs services, and is none.
 UMBRELLA: Final = 3
@@ -235,8 +238,8 @@ def services(
     project: str = "",
 ) -> list[Detected]:
     """The statements as services: one for each name, called as it is known where it is
-    one of the services many projects run on. ``components`` are the folders of the
-    project's own code, by name: what is installed and lies there is built by it."""
+    one of the services many projects run on, and the project's own otherwise.
+    ``components`` are the folders of the project's own code, by name."""
     by_word = {
         alias.casefold(): name for name, aliases in known.items() for alias in (name, *aliases)
     }
@@ -245,21 +248,21 @@ def services(
     for entry in found:
         plain = kebab(entry.name)
         canonical = called(plain, by_word, own)
-        name = canonical or plain
+        # What carries the project's own name in front is called without it:
+        # ``musematic-ui`` and ``ui`` are one.
+        bare = "-".join(token for token in plain.split("-") if token not in own) or plain
+        name = canonical or bare
         if not name:
             continue
         mine = listed.get(name.casefold())
         if mine is None:
-            if canonical:
-                aliases = [canonical, *known[canonical]]
-                kind = "platform"
-            else:
-                aliases = [plain, *([plain.replace("-", " ")] if "-" in plain else [])]
-                kind = (
-                    "component"
-                    if plain in components or entry.how == "a chart of its own"
-                    else "platform"
-                )
+            aliases = (
+                [canonical, *known[canonical]]
+                if canonical
+                else [bare, *([bare.replace("-", " ")] if "-" in bare else [])]
+            )
+            # What nobody else knows by name is the project's own.
+            kind = "platform" if canonical else "component"
             mine = listed[name.casefold()] = Detected(name=name, kind=kind, aliases=aliases)
         if plain.casefold() not in {alias.casefold() for alias in mine.aliases}:
             mine.aliases.append(plain)

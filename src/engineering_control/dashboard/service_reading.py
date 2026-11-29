@@ -3,9 +3,9 @@
 The reading is of the default branch of the project's own repository and of a repository
 named after it for its deployment (or the one the administrator names). What the files
 say is installed goes on the project's list by itself; nothing has to be typed. A
-service the administrator took off stays off, one they added stays, and one a later
-reading no longer finds is kept and marked, never dropped: it may be the one that is
-being replaced.
+service the administrator took off stays off, and one they added stays. One a later
+reading no longer finds leaves the list, unless a replacement was said of it: that one
+is kept and marked.
 """
 
 from __future__ import annotations
@@ -23,7 +23,12 @@ from engineering_control.dashboard.project_records import (
     ProjectInvalid,
     active_project,
 )
-from engineering_control.db.models import ProjectDeployment, ProjectRecord, ProjectService
+from engineering_control.db.models import (
+    ProjectDeployment,
+    ProjectRecord,
+    ProjectService,
+    ServiceReplacement,
+)
 from engineering_control.github_app import GitHubApp, GitHubAppError
 
 # A reading older than this is made again by itself.
@@ -105,14 +110,15 @@ class ServiceReading:
         with self.sessions() as db:
             return [
                 str(name)
-                for name, read_at in db.execute(
-                    select(ProjectRecord.name, ProjectDeployment.read_at)
+                for name, read_at, sources in db.execute(
+                    select(ProjectRecord.name, ProjectDeployment.read_at, ProjectDeployment.sources)
                     .outerjoin(ProjectDeployment, ProjectDeployment.project_id == ProjectRecord.id)
                     .where(ProjectRecord.archived_at.is_(None), ProjectRecord.paused_at.is_(None))
                     .order_by(ProjectRecord.name)
                 )
                 if read_at is None
                 or (read_at if read_at.tzinfo else read_at.replace(tzinfo=UTC)) < now - EVERY
+                or any(source.get("rules") != service_detect.RULES for source in sources or [])
             ]
 
     def _plan(self, name: str) -> tuple[str, str, str | None, dict[str, str], set[str]]:
@@ -185,7 +191,10 @@ class ServiceReading:
                     )
                     added += 1
                     continue
-                row.found, row.updated_at = found, now
+                edited = bool((row.found or {}).get("edited"))
+                row.found, row.updated_at = {**found, "edited": edited}, now
+                if not edited:
+                    row.kind = entry.kind
                 # One the administrator took off stays off; anything else found is on.
                 if row.dismissed_at is None and row.confirmed_at is None:
                     row.confirmed_at = now
@@ -194,8 +203,16 @@ class ServiceReading:
                 if more:
                     row.aliases = services.clean_aliases([*(row.aliases or []), *more], row.name)
             gone = 0
+            said = set(db.scalars(select(ServiceReplacement.service_id)))
             for key, row in known.items():
-                if key not in seen and row.found and not row.found.get("gone"):
+                if key in seen or not row.found:
+                    continue
+                if row.id not in said:
+                    # The list is what the files say: what they no longer name leaves it.
+                    db.delete(row)
+                    gone += 1
+                elif not row.found.get("gone"):
+                    # But one a replacement was said of is kept, and marked.
                     row.found = {**row.found, "gone": True, "gone_at": now.isoformat()}
                     row.updated_at = now
                     gone += 1
@@ -251,6 +268,7 @@ class ServiceReading:
                         "commit": commit,
                         "files": len(texts),
                         "services": len(listed),
+                        "rules": service_detect.RULES,
                     }
                 )
         except GitHubAppError as error:

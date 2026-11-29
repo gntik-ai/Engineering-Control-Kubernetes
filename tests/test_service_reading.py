@@ -84,6 +84,22 @@ def test_what_is_installed_is_read_from_the_files_that_deploy_a_project() -> Non
     assert listed["Knative"].evidence[0]["as"] == "falcone-knative"
     assert "falcone-knative" in listed["Knative"].aliases and "ksvc" in listed["Knative"].aliases
     assert listed["mongo-cdc-bridge"].kind == "component" and "MongoDB" not in listed
+    # What carries the project's own name in front is called without it.
+    twice = service_detect.services(
+        [
+            service_detect.Found("musematic-ui", "helm", "a/Chart.yaml", "a chart of its own"),
+            service_detect.Found("ui", "helm", "b/Chart.yaml", "installed by the chart platform"),
+            service_detect.Found("kube-prometheus-stack", "helm", "b/Chart.yaml", "installed"),
+        ],
+        dict(KNOWN),
+        {},
+        "o/musematic",
+        "musematic",
+    )
+    assert [(entry.name, entry.kind, len(entry.evidence)) for entry in twice] == [
+        ("Prometheus", "platform", 1),
+        ("ui", "component", 2),
+    ]
     # Two entries of the chart are one service; what the code has a folder of is built here.
     assert [e["as"] for e in listed["PostgreSQL"].evidence] == ["postgresql", "postgresqlVector"]
     assert (listed["control-plane"].kind, listed["APISIX"].kind) == ("component", "platform")
@@ -181,14 +197,39 @@ def test_a_projects_list_is_kept_by_what_its_deployment_says(tmp_path: Path) -> 
         # What is on the list is not proposed from the documentation as well.
         assert "Knative" not in [entry["name"] for entry in after["proposed"]]
 
-        # One you take off stays off; one a later reading no longer finds is kept, marked.
+        # One you take off stays off. One a later reading no longer finds leaves the list,
+        # unless a replacement was said of it: that one is kept, and marked.
         kafka = next(row for row in after["services"] if row["name"] == "Kafka")
         assert write(client, f"{base}/{kafka['id']}/remove").status_code == 200
-        del hub.files["gntik-ai/falcone-charts"]["deploy/docker-compose.yml"]
+        knative_id = knative["id"]
+        key = write(
+            client, ROOT + "falcone/connections", other="falcone-serverless", relation="depends_on"
+        ).json()["id"]
+        said = write(client, f"{ROOT}falcone/connections/{key}/replacements", service=knative_id)
+        assert said.status_code == 200, said.text
+        charts = hub.files["gntik-ai/falcone-charts"]
+        del charts["deploy/docker-compose.yml"]
+        del charts["charts/falcone-knative/Chart.yaml"]
         again = write(client, base + "/read")
         assert again.status_code == 200 and again.json()["added"] == 0
+        assert again.json()["gone"] == 2
         later = {row["name"]: row for row in listing()["services"]}
-        assert "Kafka" not in later and later["Redis"]["gone"] and not later["Knative"]["gone"]
+        assert "Kafka" not in later and "Redis" not in later
+        assert later["Knative"]["gone"] and not later["APISIX"]["gone"]
+        # What you say a service is stays, whatever a later reading would say.
+        bridge = later["mongo-cdc-bridge"]
+        changed = write(
+            client,
+            f"{base}/{bridge['id']}/update",
+            name=bridge["name"],
+            kind="platform",
+            aliases=bridge["aliases"],
+            paths=[],
+        )
+        assert changed.status_code == 200, changed.text
+        assert write(client, base + "/read").status_code == 200
+        kinds = {row["name"]: row["kind"] for row in listing()["services"]}
+        assert (kinds["mongo-cdc-bridge"], kinds["control-plane"]) == ("platform", "component")
         # One you added yourself stays, and says nothing found it.
         assert write(client, base, name="Mailer", kind="platform").status_code == 200
         assert write(client, base + "/read").status_code == 200
