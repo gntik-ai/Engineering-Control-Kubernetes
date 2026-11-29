@@ -220,6 +220,18 @@ Files under folders of tests, examples, spikes, documentation and chart template
 
 **Tried on the real charts** (a clone of `gntik-ai/falcone-charts`, 29 November): 23 files read, 11 charts, 19 services. Ten the project runs on: APISIX, DocumentDB, External Secrets (as `eso`), FerretDB, Kafka, Keycloak, **Knative** (the chart `falcone-knative`), PostgreSQL (twice in the umbrella chart, once on the list), SeaweedFS and Vault (as `openbao`). Nine it builds: `control-plane`, `control-plane-executor`, `web-console`, `workflow-worker`, `observability`, `realtime-gateway`, `workspace-docs-service`, `mongo-cdc-bridge` and `pg-cdc-bridge`. falcone's own repository holds no chart, only Compose files of tests and spikes, which are not read.
 
+**Read on live (29 November 2026).** Deployed with migration 0106. Within two minutes the platform had read every project by itself; nothing was pressed.
+
+| Project | Read from | On its list |
+| --- | --- | --- |
+| falcone | `gntik-ai/falcone` (no file that deploys it) and `gntik-ai/falcone-charts`, found by its name: 23 files | 19 services: APISIX, DocumentDB, External Secrets, FerretDB, Kafka, Keycloak, **Knative**, PostgreSQL, SeaweedFS and Vault that it runs on; nine that it builds |
+| musematic | `gntik-ai/musematic`, 40 files; `gntik-ai/musematic-deploy` holds none | 22: ClamAV, ClickHouse, Jaeger, Kafka, Loki, MinIO, Neo4j, OpenSearch, OpenTelemetry, PostgreSQL, Prometheus, Promtail, Qdrant, Redis and Vault; seven that it builds |
+| falcone-serverless, falcone-workflow, llmwiki, gntik-ui | Their own repositories | Empty: no chart, no Compose file, no Kustomize file. The card says so and offers the adding by hand |
+
+On falcone's connection to falcone-serverless, all 19 can now be said to be replaced; Knative is one of them, with the chart that installs it (`charts/falcone-knative/Chart.yaml`, version 1.22.1).
+
+Two things the reading on live showed, both small: `documentdb`, `ferretdb`, `clamav` and `promtail` keep the lower-case names of the first reading, because a service's name is not changed once it is on the list; and the GitHub App can also read `gntik-ai/falcone-iam`, `-logs`, `-rdbms`, `-s3` and `-secrets`, which are not read as falcone's deployment because their names say nothing of the kind. If they are what replaces Keycloak, the logs, PostgreSQL, SeaweedFS and Vault, each becomes a project and a connection like falcone-serverless.
+
 **What it does not read, and why.**
 
 - **Kubernetes manifests and the templates of a chart.** They say what objects exist, not which service they are; reading them would name every Deployment a service. A service installed only by raw manifests is added by hand.
