@@ -52,6 +52,7 @@ from engineering_control.dashboard.scorer import Scorer
 from engineering_control.dashboard.service_carry import ServiceCarry
 from engineering_control.dashboard.service_follow import Following
 from engineering_control.dashboard.service_plan import ServicePlan
+from engineering_control.dashboard.service_reading import ServiceReading
 from engineering_control.dashboard.service_retire import ServiceRetire
 from engineering_control.dashboard.service_sort import ServiceSort
 from engineering_control.dashboard.services import Services
@@ -159,6 +160,7 @@ class DashboardRepository:
         self.bug_triage = BugTriage(self.sessions, self.bug_section)
         self.services = Services(self.sessions)
         self.service_sort = ServiceSort(self.sessions)
+        self.service_reading = ServiceReading(self.sessions)
         self.service_carry = ServiceCarry(self.sessions, self.planning)
         self.service_plan = ServicePlan(self.sessions, self.planning)
         self.service_retire = ServiceRetire(self.sessions, self.planning, self.service_carry)

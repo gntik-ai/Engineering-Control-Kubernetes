@@ -84,7 +84,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0103 keeps what was carried out for a replacement, batch by batch.
     # 0104 keeps what a service that is being replaced does, and its migration's steps.
     # 0105 keeps the search that proves a service is gone, and what was accepted.
-    assert (head, parent) == ("0105", "0104")
+    # 0106 keeps where a project's services were read from, and what says each is there.
+    assert (head, parent) == ("0106", "0105")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -206,7 +207,11 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert "service_capabilities" in inspect(engine).get_table_names()
     replaced = {c["name"] for c in inspect(engine).get_columns("service_replacements")}
     assert {"retirement_search", "retirement_accepted"} <= replaced
+    assert "project_deployments" in inspect(engine).get_table_names()
+    assert "found" in {c["name"] for c in inspect(engine).get_columns("project_services")}
     command.downgrade(config, parent)
+    assert "project_deployments" not in inspect(engine).get_table_names()
+    command.downgrade(config, "0104")
     assert "retirement_search" not in {
         c["name"] for c in inspect(engine).get_columns("service_replacements")
     }

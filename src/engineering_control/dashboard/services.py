@@ -44,6 +44,7 @@ from engineering_control.db.models import (
     ConnectionFinding,
     DocPart,
     ProjectConnection,
+    ProjectDeployment,
     ProjectEpic,
     ProjectRecord,
     ProjectService,
@@ -342,6 +343,10 @@ def _shown(service: ProjectService, replacement: dict[str, Any] | None) -> dict[
         "aliases": list(service.aliases or []),
         "paths": list(service.paths or []),
         "retired": service.retired_at is not None,
+        # What says it is installed, where it was read from the files that deploy the
+        # project; none for one you added.
+        "found": list((service.found or {}).get("evidence") or []),
+        "gone": bool((service.found or {}).get("gone")),
         "replacement": replacement,
     }
 
@@ -640,6 +645,19 @@ def set_mark(
         known.mark, known.said_by, known.updated_at = mark, said_by, datetime.now(UTC)
 
 
+def service_reading_shown(db: Session, project: ProjectRecord) -> dict[str, Any]:
+    """Where the project's services are read from, and how the last reading went."""
+    row = db.scalar(select(ProjectDeployment).where(ProjectDeployment.project_id == project.id))
+    return {
+        "repository": row.repository if row else None,
+        "state": row.state if row else "never",
+        "detail": row.detail if row else None,
+        "read_at": row.read_at.isoformat() if row and row.read_at else None,
+        "sources": list(row.sources or []) if row else [],
+        "own": project.source_repository,
+    }
+
+
 class Held(ProjectConflict):
     """Work on a service that is being replaced, held by the replacement's stage."""
 
@@ -920,6 +938,7 @@ class Services:
             return {
                 "services": [_shown(row, by_service.get(row.id)) for row in rows],
                 "proposed": proposals(db, project),
+                "deployment": service_reading_shown(db, project),
                 "replacements": list(by_service.values()),
                 "kinds": list(KINDS),
                 "stages": [

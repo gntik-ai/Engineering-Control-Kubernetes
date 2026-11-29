@@ -285,6 +285,7 @@ def test_dashboard_exposes_only_typed_mutations_and_no_raw_journal_route(
         "/api/dashboard/projects/{name}/bugs/queue",
         "/api/dashboard/projects/{name}/services",
         "/api/dashboard/projects/{name}/services/dismiss",
+        "/api/dashboard/projects/{name}/services/read",
         "/api/dashboard/projects/{name}/services/{key}/update",
         "/api/dashboard/projects/{name}/services/{key}/remove",
         "/api/dashboard/projects/{name}/connections/{key}/replacements",

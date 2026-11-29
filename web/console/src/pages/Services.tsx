@@ -18,7 +18,7 @@ import {
 import { useState } from 'react';
 import { ApiError, apiUrl, postJson, useResource } from '../api';
 import { Confirm } from '../confirm';
-import { IssueRef, LoadError } from '../parts';
+import { IssueRef, LoadError, When } from '../parts';
 import { recordUrl } from '../router';
 import { some, whole } from './ChoiceRun';
 import { Carrying } from './ServiceCarry';
@@ -50,6 +50,10 @@ interface Service {
   kind: 'component' | 'platform';
   aliases: string[];
   paths: string[];
+  /** What says it is installed, read from the files that deploy the project. */
+  found?: Evidence[];
+  /** A later reading no longer finds it. */
+  gone?: boolean;
   replacement: Replacement | null;
 }
 interface Proposed {
@@ -59,9 +63,29 @@ interface Proposed {
   paths: string[];
   why: string;
 }
+interface Evidence {
+  repository: string;
+  source: 'helm' | 'compose' | 'kustomize';
+  file: string;
+  how: string;
+  as: string;
+  /** Whether the chart's own values turn it on, where they say. */
+  enabled: boolean | null;
+  version: string | null;
+}
+interface Deployment {
+  /** The repository you named for the deployment; none when the platform looks by itself. */
+  repository: string | null;
+  state: 'never' | 'read' | 'failed';
+  detail: string | null;
+  read_at: string | null;
+  sources: { repository: string; branch: string; commit: string; files: number; services: number }[];
+  own: string;
+}
 interface Listing {
   services: Service[];
   proposed: Proposed[];
+  deployment: Deployment;
   replacements: Replacement[];
 }
 interface Group {
@@ -203,11 +227,26 @@ export function ServicesCard({ project }: { project: string }) {
   const data = useResource<Listing>(apiUrl(base), 30000, { keepPreviousData: true });
   const [form, setForm] = useState<{ of: Service | Proposed | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const [naming, setNaming] = useState<string | null>(null);
   const act = (path: string, body: Record<string, unknown> = {}) =>
     postJson(path, body)
       .then(() => data.reload())
       .catch((error: unknown) => setProblem(said(error)));
+  const read = (body: Record<string, unknown> = {}) => {
+    setReading(true);
+    setProblem(null);
+    postJson(base + '/read', body)
+      .then(() => {
+        setNaming(null);
+        data.reload();
+      })
+      .catch((error: unknown) => setProblem(said(error)))
+      .finally(() => setReading(false));
+  };
   const listed = data.data;
+  const deployment = listed?.deployment;
+  const files = (deployment?.sources ?? []).reduce((sum, source) => sum + source.files, 0);
   return (
     <Card id="services" className="scroll-mt-20">
       <CardHeader>
@@ -215,14 +254,75 @@ export function ServicesCard({ project }: { project: string }) {
       </CardHeader>
       <CardBody className="grid gap-3 text-sm">
         <p className="text-muted-foreground">
-          What the project builds and what it runs on, each by the words that name it. A connected project can be said
-          to replace one of these, on the connection&rsquo;s page. The platform proposes entries from the documentation,
-          the records and the folders of the code it has read; no model is asked, and nothing is on the list until you
-          add it.
+          What the project builds and what it runs on. The list is read from the files that deploy the project: its Helm
+          charts, and its Compose and Kustomize files, in its own repository and in one named after it for its
+          deployment. It is read again every day; no model is asked. A connected project can be said to replace one of
+          these, on the connection&rsquo;s page.
         </p>
         <LoadError resource={data} />
         {problem ? <Alert tone="destructive" title={problem} onDismiss={() => setProblem(null)} /> : null}
-        {listed && !listed.services.length ? <p className="text-foreground">No service is on the list yet.</p> : null}
+        {deployment ? (
+          <div className="grid gap-2 rounded-lg border border-border p-3">
+            <p className="text-foreground">
+              {deployment.state === 'never'
+                ? 'The repository was not read yet. It is read by itself within the hour.'
+                : deployment.state === 'failed'
+                  ? `The last reading did not finish: ${deployment.detail ?? 'GitHub did not answer'}`
+                  : deployment.sources
+                      .map(
+                        (source) =>
+                          `${source.repository} at ${source.commit.slice(0, 7) || 'no commit'}: ${some(source.services, 'service', 'services')} in ${some(source.files, 'file', 'files')}`,
+                      )
+                      .join('; ') + '.'}{' '}
+              {deployment.read_at ? (
+                <span className="text-muted-foreground">
+                  Read <When value={deployment.read_at} />.
+                </span>
+              ) : null}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {deployment.repository
+                ? `Read from ${deployment.own} and from ${deployment.repository}, which you named for its deployment.`
+                : `Read from ${deployment.own} and from a repository named after it for its deployment (${deployment.own}-charts, -helm, -deploy and the like), where the GitHub App can read one.`}
+            </p>
+            {naming !== null ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <Field className="min-w-72">
+                  <FieldLabel>The repository it is deployed from</FieldLabel>
+                  <Input
+                    value={naming}
+                    placeholder="owner/name; empty to let the platform look"
+                    onChange={(event) => setNaming(event.target.value)}
+                  />
+                </Field>
+                <Button size="sm" loading={reading} onClick={() => read({ choose: true, repository: naming })}>
+                  Save and read
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setNaming(null)}>
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" loading={reading} onClick={() => read()}>
+                  Read again
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setNaming(deployment.repository ?? '')}>
+                  Deployed from another repository
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : null}
+        {listed && !listed.services.length ? (
+          <p className="text-foreground">
+            {deployment?.state === 'read'
+              ? files
+                ? 'The files that deploy this project name no service. Add one yourself if it has one.'
+                : 'No file that deploys this project was found: no chart, no Compose file, no Kustomize file. Name the repository it is deployed from, or add a service yourself.'
+              : 'No service is on the list yet.'}
+          </p>
+        ) : null}
         <ul className="grid gap-2">
           {(listed?.services ?? []).map((service) => (
             <li key={service.id} className="grid gap-1 rounded-lg border border-border p-3">
@@ -236,6 +336,16 @@ export function ServicesCard({ project }: { project: string }) {
                     Being replaced by {service.replacement.by_project}: {service.replacement.says.toLowerCase()}
                   </Badge>
                 ) : null}
+                {service.gone ? (
+                  <Badge tone="warning" size="sm">
+                    No longer in the files that deploy it
+                  </Badge>
+                ) : null}
+                {!service.found?.length ? (
+                  <Badge tone="neutral" size="sm">
+                    Added by you
+                  </Badge>
+                ) : null}
                 <span className="flex-1" />
                 <Button size="sm" variant="ghost" onClick={() => setForm({ of: service })}>
                   Change
@@ -246,8 +356,22 @@ export function ServicesCard({ project }: { project: string }) {
                   </Button>
                 ) : null}
               </div>
+              {service.found?.length ? (
+                <p className="text-foreground">
+                  {service.found
+                    .slice(0, 3)
+                    .map(
+                      (entry) =>
+                        `${entry.how[0]?.toUpperCase() ?? ''}${entry.how.slice(1)}${entry.as !== service.name ? `, as ${entry.as}` : ''}${
+                          entry.version ? ` ${entry.version}` : ''
+                        }${entry.enabled === false ? ', off unless turned on' : ''} (${entry.repository}, ${entry.file})`,
+                    )
+                    .join('; ')}
+                  {service.found.length > 3 ? `; and ${whole(service.found.length - 3)} more` : ''}.
+                </p>
+              ) : null}
               <p className="text-muted-foreground">
-                Found by: {service.aliases.join(', ')}
+                Found in texts by: {service.aliases.join(', ')}
                 {service.paths.length ? `. Lives in: ${service.paths.join(', ')}` : ''}.
               </p>
               {form?.of === service ? (
@@ -290,7 +414,8 @@ export function ServicesCard({ project }: { project: string }) {
         {listed?.proposed.length ? (
           <details>
             <summary className="cursor-pointer font-medium text-foreground">
-              {some(listed.proposed.length, 'service is', 'services are')} proposed
+              {some(listed.proposed.length, 'name is', 'names are')} in the documentation and the plan, and in no file
+              that deploys the project
             </summary>
             <ul className="grid gap-2 pt-2">
               {listed.proposed.map((entry) => (

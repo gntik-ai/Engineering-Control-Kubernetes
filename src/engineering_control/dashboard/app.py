@@ -180,6 +180,7 @@ from engineering_control.dashboard.schemas import (
     ServiceInput,
     ServiceMarkInput,
     ServiceNameInput,
+    ServiceReadInput,
     ServiceSortInput,
     SkillInput,
     SplitInput,
@@ -524,6 +525,21 @@ def create_app(
             except Exception as error:  # noqa: BLE001 - tried again at the next pass
                 log_failure("applied-alone", "Applying what is agreed failed", error)
 
+    async def keep_services_read(records: DashboardRepository, hub: GitHubApp) -> None:
+        """Each project's services are read from the files that deploy it once a day,
+        and the first time as soon as the platform is up: nobody has to ask."""
+        while True:
+            await asyncio.sleep(120)
+            try:
+                for name in await asyncio.to_thread(records.service_reading.due):
+                    try:
+                        await records.service_reading.read(name, hub)
+                    except (ProjectConflict, ProjectInvalid, ProjectNotFound):
+                        continue
+            except Exception as error:  # noqa: BLE001 - tried again at the next pass
+                log_failure("services-read", "Reading a project's services failed", error)
+            await asyncio.sleep(1680)
+
     async def keep_checks_asked(records: DashboardRepository) -> None:
         """Where a project's settings ask for it, a check is started by itself over the
         records that have no answer: as they arrive, or once a night. Within what the
@@ -588,6 +604,9 @@ def create_app(
                 asyncio.create_task(
                     publish_workspace_approvals(resolved_repository, resolved_github)
                 )
+            )
+            keepers.append(
+                asyncio.create_task(keep_services_read(resolved_repository, resolved_github))
             )
         # Keep every project's backlog in step with GitHub, unless a fixture supplied the
         # app (a test drives the import itself) or the interval is zero.
@@ -1454,6 +1473,25 @@ def create_app(
                 repo(request).services.add, name, b.name, b.kind, b.aliases, b.paths
             ),
             event="project.service_added",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/services/read")
+    async def services_read_api(name: str, request: Request) -> Response:
+        """Read the project's services from the files that deploy it; with ``choose``,
+        name the repository of its deployment first."""
+
+        async def done(b: ServiceReadInput) -> dict[str, Any]:
+            reading = repo(request).service_reading
+            if b.choose:
+                await asyncio.to_thread(reading.choose, name, b.repository)
+            return await reading.read(name, github(request))
+
+        return await project_change(
+            request,
+            ServiceReadInput,
+            done,
+            event="project.services_read",
             subject=name,
         )
 

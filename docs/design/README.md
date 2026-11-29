@@ -2,7 +2,7 @@
 
 The plans of the platform, each in its own document with its phases, and the queue of phases that are not built. A phase starts at the administrator's word ("go next S0").
 
-Last brought up to date: 28 November 2026.
+Last brought up to date: 29 November 2026.
 
 ## The queue
 
@@ -14,6 +14,7 @@ In the order they would be taken, unless you say otherwise.
 | C2 | [inkling-models.md](inkling-models.md) | Inkling as an agent with tools, through OpenRouter | Done. In its trial the reviewer passed Inkling's change in the first round ($0.09); the run was stopped by the scan for secrets, and nothing was published |
 | C3 | [inkling-models.md](inkling-models.md) | A trial of Inkling on more than one delivered item | Waits for delivered items: Deliver issue has past runs of one item only. Nothing more has to be built for it |
 | S0 | [replaced-services.md](replaced-services.md) | The services of a project, and saying on a connection that a project replaces one. What that touches, counted without a model | Done; on live |
+| S0+ | [replaced-services.md](replaced-services.md) | The list of services is read from the files that deploy the project (Helm charts, Compose, Kustomize), in its own repository or one named after it; not typed in | Built 29 November; waits for its deploy |
 | S1 | [replaced-services.md](replaced-services.md) | The guard: work on a service that is being replaced is marked and held | Done; on live |
 | S2 | [replaced-services.md](replaced-services.md) | Sorting every touched record into what it is to the old service; tagging what belongs to the new one | Done; on live. A run waits for your word |
 | S3 | [replaced-services.md](replaced-services.md) | Carrying it out by approved batches: closing, rewriting, proposing in the new project, labels | Done; on live. Waits for marked records |
@@ -21,7 +22,7 @@ In the order they would be taken, unless you say otherwise.
 | S5 | [replaced-services.md](replaced-services.md) | Following a replacement: the card, the digest, arrivals, tests and documentation | Done; on live |
 | S6 | [replaced-services.md](replaced-services.md) | Cut-over and retirement, proven by a search of the repository; taking a replacement back | Done; on live. A service replaced inside one project is left out, with the reason |
 
-All of S0 to S6 is on live and nothing of it has started: it begins when you put Knative on falcone's list (Connections, "Services of this project") and say on the connection that falcone-serverless replaces it. Nothing is held before you move the replacement to "migrating".
+All of S0 to S6 is on live. falcone's list of services is read from its charts by itself; a replacement begins when you say, on the connection, that falcone-serverless replaces Knative. Nothing is held before you move the replacement to "migrating".
 
 ## The plans
 

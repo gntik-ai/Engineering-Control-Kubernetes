@@ -852,6 +852,15 @@ class PlanStepInput(PlainChangeInput):
     action: Literal["write", "drop", "reopen"]
 
 
+class ServiceReadInput(PlainChangeInput):
+    """Read a project's services from the files that deploy it. With ``choose``, the
+    repository named for its deployment is kept first; empty leaves the looking to the
+    platform."""
+
+    choose: bool = False
+    repository: str = Field(default="", max_length=200)
+
+
 class RetirementInput(PlainChangeInput):
     """What the administrator does at a retirement: search the repository, accept
     places as they are or take that back, propose the removals, or retire the service."""

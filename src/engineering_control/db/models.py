@@ -700,7 +700,30 @@ class ProjectService(UUIDPrimaryKey, Timestamps, Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What says it is installed, where the platform read that from the files that deploy
+    # the project (migration 0106): the evidence, and ``gone`` once a later reading no
+    # longer finds it. Empty for a service the administrator added.
+    found: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     __table_args__ = (UniqueConstraint("project_id", "name", name="uq_project_services_name"),)
+
+
+class ProjectDeployment(UUIDPrimaryKey, Timestamps, Base):
+    """Where a project's services are read from (migration 0106): the repository the
+    administrator named for its deployment, or none, when the platform looks by itself;
+    and how the last reading went."""
+
+    __tablename__ = "project_deployments"
+    project_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("projects.id", ondelete="CASCADE"), unique=True
+    )
+    repository: Mapped[str | None] = mapped_column(String(200))
+    # never, read or failed.
+    state: Mapped[str] = mapped_column(String(12), default="never")
+    detail: Mapped[str | None] = mapped_column(Text)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The repositories that were read: each with its commit, the files that say what is
+    # installed, and how many services they gave.
+    sources: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
 
 
 class ServiceReplacement(UUIDPrimaryKey, Timestamps, Base):
