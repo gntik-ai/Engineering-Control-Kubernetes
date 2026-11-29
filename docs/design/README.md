@@ -24,6 +24,26 @@ In the order they would be taken, unless you say otherwise.
 
 All of S0 to S6 is on live. falcone's list of services is read from its charts by itself; a replacement begins when you say, on the connection, that falcone-serverless replaces Knative. Nothing is held before you move the replacement to "migrating".
 
+## Reviews asked of a subscription (29 November 2026)
+
+Asked by the administrator: the runs in Connections ask the OpenAI and Claude APIs, and it should be possible to use the subscriptions too.
+
+**What is built.** The model that answers, judges, is asked third or writes (Reviews, Settings) can now be one a signed-in subscription's client takes, beside the models of the API accounts. Those settings are what every run in Connections asks (the plan of a connection, the sorting, the rewriting, what a service does, what covers it), and every other review as well.
+
+- **A question to a subscription is a run of one step in a sandbox** (`sandbox/question.py`, kind `question`). The sandbox holds the client of a signed-in subscription and nothing else: no repository, and for Claude no tool at all. The client is given the question; what it finally says is the answer. It is the way the supervisor's turns work.
+- **The answer is held to the same shape** as an API's, and what does not have it is not used. It is asked once: a sandbox for every asking is too slow to ask again for a wrong shape; the next run asks the record again.
+- **It costs nothing a question.** Estimates say $0.00 for a subscription, and the tokens its client reports are counted toward the project's review tokens.
+- **It is slow.** A sandbox starts for each question: about a minute, against a few seconds for an API. So that it does not hold up other reviews, a run that asks a subscription is asked in the background: its run stays claimed and the others go on.
+- **The rule of two makers stands.** A Claude subscription counts as Anthropic's and a ChatGPT subscription as OpenAI's, like their APIs: one can answer and the other judge, and a project's texts go to a subscription only where its maker is allowed.
+- **Such runs are no work on a project**: they are not listed among the runs, and each is dropped once its answer is taken.
+
+**What it does not do.**
+
+- **Flows are not changed.** Their agent steps already run on subscriptions; their "ask a model" steps still take API accounts.
+- **No batch.** Batches are an API's; a subscription is asked one question at a time.
+- **ChatGPT's client keeps its tools** in its sandbox (there is no switch for them); the sandbox is the boundary, as for every agent step.
+- **Not tried on live with a real question**: that needs a subscription to be chosen in a project's settings, which is the administrator's.
+
 ## The plans
 
 | Plan | About | Built |

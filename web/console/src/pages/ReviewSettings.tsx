@@ -81,6 +81,9 @@ interface Planning {
   models: Model[];
 }
 
+/** How a model is reached: an API account by its provider, or a subscription's client. */
+const via = (provider: string) =>
+  provider === 'claude' ? 'Claude subscription' : provider === 'chatgpt' ? 'ChatGPT subscription' : provider;
 const keyOf = (model: Model | null) => (model ? JSON.stringify([model.provider, model.model]) : '');
 const day = (iso: string) => new Date(iso).toLocaleDateString('en', { day: 'numeric', month: 'long' });
 /**
@@ -223,7 +226,7 @@ export function ReviewSettings({ project }: { project: string }) {
   };
   const models = (data?.models ?? []).map((entry) => ({
     value: keyOf(entry),
-    label: `${entry.model} · ${entry.provider}`,
+    label: `${entry.model} · ${via(entry.provider)}`,
   }));
   const plan = planning.data;
   // A number that is not within what it can be set to keeps the settings from being saved.
@@ -390,7 +393,10 @@ export function ReviewSettings({ project }: { project: string }) {
             </CardHeader>
             <CardBody className="grid gap-4">
               <p className="text-sm text-muted-foreground">
-                A run of a check takes these: it is started from its worklist without choosing anything. The judge is
+                A run of a check takes these: it is started from its worklist without choosing anything. A model can be
+                one of an API account, or one a signed-in subscription&rsquo;s client takes (&ldquo;Claude
+                subscription&rdquo;, &ldquo;ChatGPT subscription&rdquo;): a subscription costs nothing a question and
+                answers in a sandbox, which takes about a minute each. The judge is
                 asked the same question without seeing the answer and has to be of another maker than the model that
                 answers. Review evidence asks the model that answers too. The judge is asked in the other reviews as
                 well, wherever it is of another maker than the model that answered: the automatic planning reviews,
@@ -480,7 +486,7 @@ export function ReviewSettings({ project }: { project: string }) {
                       }
                       items={plan.models.map((entry) => ({
                         value: keyOf(entry),
-                        label: `${entry.model} · ${entry.provider}`,
+                        label: `${entry.model} · ${via(entry.provider)}`,
                       }))}
                       onValueChange={(value) => setPlanner(String(value ?? ''))}
                     />

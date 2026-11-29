@@ -85,6 +85,7 @@ from engineering_control.db.models import (
     StoryDelivery,
     StructureDecision,
 )
+from engineering_control.models.subscriptions import SUBSCRIPTIONS
 
 log = logging.getLogger(__name__)
 
@@ -1499,6 +1500,9 @@ def _shown(role: tuple[str, str] | None) -> dict[str, str] | None:
 
 
 def _price(prices: AccountPrices, named: tuple[str, str], read: int, written: int) -> float | None:
+    if named[0] in SUBSCRIPTIONS:
+        # A subscription is paid as a whole: a question costs nothing more.
+        return 0.0
     entry = prices.tariff(None, named[0], named[1])
     if not entry:
         return None

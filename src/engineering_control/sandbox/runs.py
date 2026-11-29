@@ -67,6 +67,10 @@ from engineering_control.sandbox.pods import BENCH_PREFIX, identity_secret
 ACTIVE: Final = ("queued", "running", "waiting")
 # The kind of run that is a turn of the supervisor's conversation.
 CONVERSATION: Final = "supervisor_turn"
+# The kind of run that puts one question of a review to a subscription's client.
+QUESTION: Final = "question"
+# The kinds of run that are no work on a project: they are not listed with the runs.
+NOT_WORK: Final = (CONVERSATION, QUESTION)
 FINISHED: Final = ("succeeded", "failed", "cancelled")
 MAX_LOG_CHARACTERS: Final = 400_000
 # Clients that renew their sign-in in place need a volume of the account's own.
@@ -327,6 +331,89 @@ class Runs:
             )
             session.flush()
             return _run_row(run)
+
+    # --- a question put to a subscription -------------------------------------------------
+
+    def subscription_ready(self, provider: str) -> bool:
+        """Whether a subscription of that client is signed in and may be used."""
+        with self.sessions() as session:
+            return bool(
+                session.scalar(
+                    select(func.count())
+                    .select_from(ProviderAccount)
+                    .where(
+                        ProviderAccount.provider == provider,
+                        ProviderAccount.archived_at.is_(None),
+                        ProviderAccount.paused.is_(False),
+                        ProviderAccount.sealed_key.is_(None),
+                        ProviderAccount.credential_generation >= 1,
+                        ProviderAccount.state.in_(("ready", "unchecked", "limited")),
+                    )
+                )
+            )
+
+    def start_question(
+        self, *, provider: str, model: str, system: str, prompt: str, title: str
+    ) -> UUID:
+        """A run with one step: the client of a subscription of that provider is given
+        the question, with no tool and nothing to work on, and what it says is kept."""
+        with self.sessions.begin() as session:
+            run = SandboxRun(
+                kind=QUESTION,
+                state="queued",
+                title=title[:300],
+                cancel_requested=False,
+                data={"provider": provider, "model": model, "system": system, "prompt": prompt},
+            )
+            session.add(run)
+            session.flush()
+            session.add(
+                SandboxStep(
+                    run_id=run.id,
+                    position=1,
+                    name="answer",
+                    state="pending",
+                    provider=provider,
+                    attempt=0,
+                )
+            )
+            session.flush()
+            return run.id
+
+    def question_state(self, run_id: UUID) -> dict[str, Any]:
+        """Where a question stands: the run's state and outcome, what was answered, and
+        the account that answered."""
+        with self.sessions() as session:
+            run = session.get(SandboxRun, run_id)
+            if run is None or run.kind != QUESTION:
+                return {"state": "failed", "outcome": "gone", "detail": "The question is gone."}
+            step = session.scalar(
+                select(SandboxStep)
+                .where(SandboxStep.run_id == run_id, SandboxStep.name == "answer")
+                .order_by(SandboxStep.position.desc())
+                .limit(1)
+            )
+            account = (
+                session.get(ProviderAccount, step.account_id)
+                if step is not None and step.account_id
+                else None
+            )
+            return {
+                "state": run.state,
+                "outcome": run.outcome,
+                "detail": (step.detail if step is not None else None) or run.detail,
+                "step_outcome": step.outcome if step is not None else None,
+                "output": dict(step.output) if step is not None and step.output else None,
+                "account_id": account.id if account is not None else None,
+                "account": account.name if account is not None else "",
+            }
+
+    def forget_question(self, run_id: UUID) -> None:
+        """A question that ended leaves nothing behind: its answer was taken."""
+        with self.sessions.begin() as session:
+            run = session.get(SandboxRun, run_id)
+            if run is not None and run.kind == QUESTION and run.state in FINISHED:
+                delete_runs(session, [run.id])
 
     def start_item(
         self,
@@ -793,7 +880,7 @@ class Runs:
         are listed only when asked for."""
         query = select(SandboxRun).order_by(SandboxRun.created_at.desc())
         query = query.where(
-            SandboxRun.kind == CONVERSATION if conversation else SandboxRun.kind != CONVERSATION
+            SandboxRun.kind == CONVERSATION if conversation else SandboxRun.kind.not_in(NOT_WORK)
         )
         if state is not None:
             query = query.where(SandboxRun.state == state)
@@ -813,7 +900,7 @@ class Runs:
         """The runs that have not ended, newest first: waiting to start, at work, or
         waiting for the administrator. ``total`` counts them all, also past the limit."""
         open_states = ("queued", "running", "waiting")
-        where = (SandboxRun.kind != CONVERSATION, SandboxRun.state.in_(open_states))
+        where = (SandboxRun.kind.not_in(NOT_WORK), SandboxRun.state.in_(open_states))
         with self.sessions() as session:
             runs = session.scalars(
                 select(SandboxRun)
@@ -875,7 +962,7 @@ class Runs:
             run = session.scalar(
                 select(SandboxRun).where(SandboxRun.id == run_id).with_for_update()
             )
-            if run is None or run.kind == CONVERSATION:
+            if run is None or run.kind in NOT_WORK:
                 raise ProjectNotFound(str(run_id))
             if run.state not in FINISHED:
                 raise ProjectConflict("The run has not ended: stop it first, then delete it")
@@ -888,7 +975,7 @@ class Runs:
         all. Returns how many went."""
         before = datetime.now(UTC) - timedelta(days=max(0, min(days, 3650)))
         query = select(SandboxRun.id).where(
-            SandboxRun.kind != CONVERSATION,
+            SandboxRun.kind.not_in(NOT_WORK),
             SandboxRun.state.in_(FINISHED),
             func.coalesce(SandboxRun.finished_at, SandboxRun.updated_at) <= before,
         )

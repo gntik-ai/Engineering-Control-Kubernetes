@@ -48,8 +48,9 @@ from engineering_control.platform_metrics import platform_metrics, unavailable
 from engineering_control.sandbox import deliver, pods, steps
 from engineering_control.sandbox.egress import grant, read_grant_key
 from engineering_control.sandbox.flows import AccountCheck, Flow, Follow, Result
+from engineering_control.sandbox.question import Asked
 from engineering_control.sandbox.queues import Budgets, Queues
-from engineering_control.sandbox.runs import CONVERSATION, Lease, Runs, StepWork
+from engineering_control.sandbox.runs import CONVERSATION, QUESTION, Lease, Runs, StepWork
 from engineering_control.sandbox.triggers import PUSH_LOOK_EVERY, Triggers
 from engineering_control.sandbox.workbench import Workbench, WorkbenchError, WorkbenchLost
 from engineering_control.supervisor.conversation import Conversation
@@ -196,6 +197,8 @@ class Launcher:
         )
         self.flows: dict[str, Flow] = {
             "account_check": AccountCheck(),
+            # One question of a review, put to a subscription's client.
+            QUESTION: Asked(),
             **{kind: engine for kind in (*WORK_KINDS, EVALUATION)},
         }
         # The operations role: what went wrong is noticed here, on every few passes.

@@ -42,6 +42,7 @@ from engineering_control.db.models import (
 )
 from engineering_control.models.providers import family_of, maker
 from engineering_control.models.service import ModelError, Models, Question, Reply
+from engineering_control.models.subscriptions import is_subscription
 
 log = logging.getLogger(__name__)
 
@@ -1372,6 +1373,28 @@ async def tick(sessions: sessionmaker[Session], models: Models) -> bool:
         return call == _MOVED
     if not await asyncio.to_thread(_admit, sessions, call):
         return True
+    if call.asked.choices and is_subscription(call.asked.choices[0][0]):
+        # A subscription answers in a sandbox, which takes a minute: its run stays
+        # claimed while it is asked, and the other runs go on meanwhile.
+        task = asyncio.create_task(_asked(sessions, models, call))
+        _SLOW.add(task)
+        task.add_done_callback(_done)
+        return True
+    await _asked(sessions, models, call)
+    return True
+
+
+_SLOW: set[asyncio.Task[None]] = set()
+
+
+def _done(task: asyncio.Task[None]) -> None:
+    _SLOW.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        log.error("A question to a subscription failed", exc_info=task.exception())
+
+
+async def _asked(sessions: sessionmaker[Session], models: Models, call: _Call) -> None:
+    """Ask the question and record what came of it."""
     try:
         reply = await models.ask(call.asked, retry=False)
     except ModelError as error:
@@ -1383,7 +1406,6 @@ async def tick(sessions: sessionmaker[Session], models: Models) -> bool:
         raise
     else:
         await asyncio.to_thread(_settle, sessions, call, reply, "", "")
-    return True
 
 
 async def worker(sessions: sessionmaker[Session], models: Models) -> None:

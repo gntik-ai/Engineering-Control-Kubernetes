@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from engineering_control.agent_models import MODELS
 from engineering_control.dashboard.project_records import ProjectInvalid, active_project
 from engineering_control.db.models import (
     EpicExecutionPlan,
@@ -25,7 +26,7 @@ from engineering_control.db.models import (
 from engineering_control.engine.document import Document
 from engineering_control.engine.library import document_in_force
 from engineering_control.engine.reviews import ACTIONS, Policy, action_of, default_key
-from engineering_control.models import openrouter
+from engineering_control.models import openrouter, subscriptions
 from engineering_control.models.providers import CODE_ONLY, code_only
 from engineering_control.models.service import Question
 
@@ -271,6 +272,21 @@ def model_choices(session: Session, *, code: bool = False) -> list[dict[str, str
         and (p != "openrouter" or openrouter.supports((catalog or {}).get(m, {})))
         and (code or not code_only(m))
     }
+    # A subscription that is signed in can be asked too, through its client in a sandbox:
+    # the models that client takes.
+    for (provider,) in session.execute(
+        select(ProviderAccount.provider)
+        .where(
+            ProviderAccount.archived_at.is_(None),
+            ProviderAccount.paused.is_(False),
+            ProviderAccount.sealed_key.is_(None),
+            ProviderAccount.credential_generation >= 1,
+            ProviderAccount.provider.in_(subscriptions.SUBSCRIPTIONS),
+            ProviderAccount.state.in_(("ready", "unchecked", "limited")),
+        )
+        .distinct()
+    ):
+        choices |= {(provider, str(entry["name"])) for entry in MODELS.get(provider, ())}
     return [{"provider": p, "model": m} for p, m in sorted(choices)]
 
 

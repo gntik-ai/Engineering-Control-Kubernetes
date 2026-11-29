@@ -598,6 +598,9 @@ def create_app(
         app.state.models = models or Models(
             resolved_repository.sessions, read_sealing_key(resolved.model_keys_key_file)
         )
+        # A question whose model is a subscription's goes to the sandbox runs.
+        if isinstance(app.state.models, Models):
+            app.state.models.question_runs = resolved_repository.runs
         keepers: list[asyncio.Task[None]] = []
         if repository is None and resolved_github is not None:
             keepers.append(

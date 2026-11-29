@@ -214,6 +214,7 @@ CODE_ONLY: Final = ("thinkingmachines/inkling",)
 # The makers whose models are one family with a subscription: what one of them wrote
 # is not judged by the other.
 _MAKER_FAMILY: Final = {"anthropic": "claude", "openai": "chatgpt"}
+_SUBSCRIPTION_MAKER: Final = {"claude": "anthropic", "chatgpt": "openai"}
 # How many models an account keeps prices for at most.
 MAX_PRICED: Final = 2000
 # What a model's name may look like, whoever the provider.
@@ -317,7 +318,8 @@ def maker(provider: str, model: str) -> str:
     OpenRouter: ``google/gemini-decision-1`` is Google's."""
     if provider == "openrouter" and "/" in model:
         return model.casefold().removeprefix("~").split("/", 1)[0]
-    return provider
+    # A subscription's models are their company's, like those of its API.
+    return _SUBSCRIPTION_MAKER.get(provider, provider)
 
 
 def family_of(provider: str, model: str) -> str:

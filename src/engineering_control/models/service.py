@@ -30,7 +30,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_control.db.models import ProviderAccount
-from engineering_control.models import anthropic_api, decisions, openai_style, openrouter, shape
+from engineering_control.models import (
+    anthropic_api,
+    decisions,
+    openai_style,
+    openrouter,
+    shape,
+    subscriptions,
+)
 from engineering_control.models.pricelist import PriceLists
 from engineering_control.models.providers import BY_KEY, MODEL_NAME, ApiProvider, cost_of
 from engineering_control.models.sealing import SealError, unseal
@@ -270,6 +277,9 @@ class Models:
         self._anthropic_http = anthropic_http
         self._sleep = sleep
         self._catalog_lock = asyncio.Lock()
+        # Where a question goes whose model is a subscription's: the sandbox runs. None
+        # where no sandbox can be started from here.
+        self.question_runs: subscriptions.QuestionRuns | None = None
         # What the providers' models cost, as public lists say it.
         self.price_lists = PriceLists(lambda: self.http)
 
@@ -457,12 +467,48 @@ class Models:
 
     # --- a question ----------------------------------------------------------------------
 
+    async def _ask_subscription(self, question: Question) -> Reply:
+        """The question put to a subscription's client in a sandbox, once: a sandbox for
+        every asking is too slow to ask again for a wrong shape."""
+        provider, model = question.choices[0]
+        if self.question_runs is None:
+            raise ModelError(
+                "no_account",
+                "A subscription cannot be asked from here: no sandbox can be started.",
+            )
+        try:
+            found = await subscriptions.ask(
+                self.question_runs,
+                provider,
+                model,
+                question.system,
+                with_shape(question),
+                question.schema,
+            )
+        except subscriptions.Refused as refused:
+            raise ModelError(
+                refused.label, refused.detail, later=refused.label in ("busy", "no_account")
+            ) from None
+        return Reply(
+            found["data"],
+            found["text"],
+            provider,
+            model,
+            found["account_id"] or uuid4(),
+            found["account"],
+            found["usage"],
+            found["seconds"],
+            1,
+        )
+
     async def ask(
         self, question: Question, earlier: str | None = None, *, retry: bool = True
     ) -> Reply:
         """Ask the question at once. ``earlier`` says why an answer it already got (in a
         batch) could not be used: it is then asked once, saying so. With retries
         disabled, at most one inference request is sent across all accounts."""
+        if question.choices and subscriptions.is_subscription(question.choices[0][0]):
+            return await self._ask_subscription(question)
         if self.sealing_key is None:
             raise ModelError(
                 "no_key",
