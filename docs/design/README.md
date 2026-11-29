@@ -44,6 +44,8 @@ Asked by the administrator: the runs in Connections ask the OpenAI and Claude AP
 - **ChatGPT's client keeps its tools** in its sandbox (there is no switch for them); the sandbox is the boundary, as for every agent step.
 - **Not tried on live with a real question**: that needs a subscription to be chosen in a project's settings, which is the administrator's.
 
+**Read on live (29 November 2026).** Reviews, Settings of every project now offers thirteen models of the two subscriptions beside the 313 of the API accounts: fable, opus, sonnet and haiku of the Claude subscription, and nine of the ChatGPT subscription. Nothing was chosen: falcone still answers with gpt-5.6-luna and judges with claude-haiku-5-5, both by API. The account "claude one" is ready; "codex one" has not been tried since it was signed in, and should be tried on the Accounts page before a review relies on it.
+
 ## The plans
 
 | Plan | About | Built |
