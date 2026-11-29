@@ -6,6 +6,7 @@ import { accountsUrl, reviewUrl, RouterLink, setQuery, useLocation, workspaceTab
 import { useSubmit } from './ProjectDialogs';
 import { CoveragePreview, ReviewControl } from './ReviewControls';
 import { WorkspaceReview, WorkspaceSync, type StageReview, type ReviewActivity } from './WorkspaceReview';
+import { subscriptionsFirst, via } from './ChoiceRun';
 
 export interface ImportState {
   review?: StageReview | null;
@@ -80,9 +81,9 @@ export function WorkspaceImport({
   const started = useRef(false);
   const state =
     latest && (!persisted.data || latest.version > persisted.data.version) ? latest : persisted.data;
-  const options = (state?.models ?? []).map(({ provider, model }) => ({
+  const options = subscriptionsFirst(state?.models ?? []).map(({ provider, model }) => ({
     value: encode(provider, model),
-    label: provider + ' · ' + model,
+    label: model + ' · ' + via(provider),
   }));
   // The model set under Reviews, Settings; until one is, the model Discovery last used.
   const selected = state?.settings_model

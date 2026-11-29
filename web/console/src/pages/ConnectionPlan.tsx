@@ -15,7 +15,7 @@ import { useState } from 'react';
 import { apiUrl, postJson, useResource } from '../api';
 import { Confirm } from '../confirm';
 import { LoadError } from '../parts';
-import { dollars, some, whole } from './ChoiceRun';
+import { dollars, some, subscriptionsFirst, via, whole } from './ChoiceRun';
 import { useSubmit } from './ProjectDialogs';
 
 type Named = { name: string; label: string; repository: string };
@@ -563,9 +563,9 @@ export function ConnectionPlan({
                 <FieldLabel>The model that answers</FieldLabel>
                 <SimpleSelect
                   aria-label="The model that answers"
-                  items={models.map((entry) => ({
+                  items={subscriptionsFirst(models).map((entry) => ({
                     value: JSON.stringify([entry.provider, entry.model]),
-                    label: entry.model + ' · ' + entry.provider,
+                    label: entry.model + ' · ' + via(entry.provider),
                   }))}
                   value={selected || null}
                   onValueChange={(value) => setModel(value ?? '')}

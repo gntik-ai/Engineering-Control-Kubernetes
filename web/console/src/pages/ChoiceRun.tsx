@@ -95,6 +95,15 @@ export interface Review {
 }
 
 export const whole = (value: number) => value.toLocaleString('en');
+/** How a model is reached: an API account by its provider, or a subscription's client. */
+export const via = (provider: string) =>
+  provider === 'claude' ? 'Claude subscription' : provider === 'chatgpt' ? 'ChatGPT subscription' : provider;
+const isSubscription = (provider: string) => provider === 'claude' || provider === 'chatgpt';
+/** The models as they are offered: those of the subscriptions first, then the API accounts' as they came. */
+export const subscriptionsFirst = <T extends { provider: string }>(models: T[]): T[] => [
+  ...models.filter((entry) => isSubscription(entry.provider)),
+  ...models.filter((entry) => !isSubscription(entry.provider)),
+];
 /** A number with what it counts, in the singular for one. */
 export const some = (value: number, one: string, many: string) => `${whole(value)} ${value === 1 ? one : many}`;
 /** A cost in US dollars, with the digits a fraction of a cent needs. */
@@ -318,7 +327,10 @@ export function RunPanel({
                 <SimpleSelect
                   aria-label="Model that is tried"
                   value={model ? keyOf(model) : ''}
-                  items={offered.map((entry) => ({ value: keyOf(entry), label: `${entry.model} · ${entry.provider}` }))}
+                  items={subscriptionsFirst(offered).map((entry) => ({
+                    value: keyOf(entry),
+                    label: `${entry.model} · ${via(entry.provider)}`,
+                  }))}
                   onValueChange={(value) => setPicked(String(value))}
                 />
               </label>

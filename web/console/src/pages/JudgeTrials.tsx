@@ -14,7 +14,7 @@ import { useState } from 'react';
 import { apiUrl, postJson, useResource } from '../api';
 import { Confirm } from '../confirm';
 import { LoadError } from '../parts';
-import { dollars, isAsking, whole, type Run } from './ChoiceRun';
+import { dollars, isAsking, type Run, subscriptionsFirst, via, whole } from './ChoiceRun';
 
 interface Kind {
   kind: string;
@@ -611,9 +611,9 @@ export function JudgeTrials({ project }: { project: string }) {
                     <SimpleSelect
                       aria-label="Model that is measured as a judge"
                       value={model ? keyOf(model) : ''}
-                      items={offered.map((entry) => ({
+                      items={subscriptionsFirst(offered).map((entry) => ({
                         value: keyOf(entry),
-                        label: `${entry.model} · ${entry.decision ? 'decision model' : entry.provider}${entry.priced ? '' : ' · no price'}`,
+                        label: `${entry.model} · ${entry.decision ? 'decision model' : via(entry.provider)}${entry.priced ? '' : ' · no price'}`,
                       }))}
                       onValueChange={(value) => setPicked(String(value))}
                     />

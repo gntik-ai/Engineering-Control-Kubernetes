@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { apiUrl, postJson, useResource } from '../api';
 import { LoadError } from '../parts';
 import type { Alone } from './ChangeBatches';
-import { dollars, whole, type Model, type RunPlan } from './ChoiceRun';
+import { dollars, type Model, type RunPlan, subscriptionsFirst, via, whole } from './ChoiceRun';
 import { TokenBudget } from './PlanningReviews';
 
 interface Settings {
@@ -81,9 +81,6 @@ interface Planning {
   models: Model[];
 }
 
-/** How a model is reached: an API account by its provider, or a subscription's client. */
-const via = (provider: string) =>
-  provider === 'claude' ? 'Claude subscription' : provider === 'chatgpt' ? 'ChatGPT subscription' : provider;
 const keyOf = (model: Model | null) => (model ? JSON.stringify([model.provider, model.model]) : '');
 const day = (iso: string) => new Date(iso).toLocaleDateString('en', { day: 'numeric', month: 'long' });
 /**
@@ -224,7 +221,7 @@ export function ReviewSettings({ project }: { project: string }) {
       },
     );
   };
-  const models = (data?.models ?? []).map((entry) => ({
+  const models = subscriptionsFirst(data?.models ?? []).map((entry) => ({
     value: keyOf(entry),
     label: `${entry.model} · ${via(entry.provider)}`,
   }));
@@ -484,7 +481,7 @@ export function ReviewSettings({ project }: { project: string }) {
                         keyOf(plan.model && plan.provider ? { provider: plan.provider, model: plan.model } : null) ||
                         null
                       }
-                      items={plan.models.map((entry) => ({
+                      items={subscriptionsFirst(plan.models).map((entry) => ({
                         value: keyOf(entry),
                         label: `${entry.model} · ${via(entry.provider)}`,
                       }))}
