@@ -141,6 +141,8 @@ Done when: on a copy of a project's backlog, the supervisor makes a queue of eac
 
 **Left out, and why.** A version is tried when the administrator's own save changes it. A change the platform brings with a deployment (a tool's description, the rules of the platform, a skill the administrator never rewrote) is not tried by itself, because a deployment does not wait for a subscription: the button on the tab runs the cases on what is in force.
 
+**Read on live after the deploy (image 19216b03, migration 0112), nothing pressed.** Version 4 of the definition is in force as before and is what the editor shows; versions 1 to 4, saved before there were cases, all count as able to answer. No case was run yet: the tab "Written cases" lists the six with what must come of each and offers one button, "Run the cases on the definition in force". Nothing in the supervisor's settings changed by the deploy. The card of issue types answers in 2.3 seconds for Falcone (3.3 before the issues were read once per kind); it is read every 20 seconds while the project's Queue page is open.
+
 **Q1 is done** as far as it can be without a run on live: `make_queue`, the types (tag, plan, two models with their trial), the labels in a batch, the written cases.
 
 ### Q2. The staging environment, and whether the bug shows there (A)
