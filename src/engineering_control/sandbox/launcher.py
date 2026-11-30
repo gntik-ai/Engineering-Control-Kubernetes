@@ -50,13 +50,21 @@ from engineering_control.sandbox.egress import grant, read_grant_key
 from engineering_control.sandbox.flows import AccountCheck, Flow, Follow, Result
 from engineering_control.sandbox.question import Asked
 from engineering_control.sandbox.queues import Budgets, Queues
-from engineering_control.sandbox.runs import CONVERSATION, QUESTION, Lease, Runs, StepWork
+from engineering_control.sandbox.runs import (
+    CASE,
+    CONVERSATION,
+    QUESTION,
+    Lease,
+    Runs,
+    StepWork,
+)
 from engineering_control.sandbox.triggers import PUSH_LOOK_EVERY, Triggers
 from engineering_control.sandbox.workbench import Workbench, WorkbenchError, WorkbenchLost
+from engineering_control.supervisor.cases import Cases
 from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.definition import Definitions
 from engineering_control.supervisor.operations import Operations
-from engineering_control.supervisor.turn import SupervisorTurn
+from engineering_control.supervisor.turn import SupervisorCase, SupervisorTurn
 
 LOG = structlog.get_logger(__name__)
 PASS_SECONDS: Final = 3.0
@@ -204,6 +212,8 @@ class Launcher:
         # The operations role: what went wrong is noticed here, on every few passes.
         self.operations = Operations(runs.sessions, conversation) if conversation else None
         self._watched = 0.0
+        # The written cases a version of the supervisor's definition is tried on.
+        self.cases: Cases | None = None
         if conversation is not None:
             self.flows[CONVERSATION] = SupervisorTurn(
                 runs,
@@ -212,6 +222,14 @@ class Launcher:
                 lambda: self._address(tools_url),
                 self.operations,
             )
+            self.cases = Cases(runs.sessions, conversation.definitions, conversation.note)
+            self.flows[CASE] = SupervisorCase(
+                runs,
+                conversation,
+                conversation.definitions,
+                lambda: self._address(tools_url),
+                self.cases,
+            )
 
     async def tick(self) -> int:
         """One pass over every unfinished run. Returns how many it looked at. A run whose
@@ -219,6 +237,10 @@ class Launcher:
         if self.conversation is not None:
             # Turns that ended without a reply are said so; messages that waited get theirs.
             await asyncio.to_thread(self.conversation.settle)
+        if self.cases is not None:
+            # A case whose turn ended is said to have passed or not, and a version whose
+            # cases are all in is put in force or not.
+            await asyncio.to_thread(self.cases.settle)
         if self.queues is not None:
             # Queues follow the runs of their items and start the next ones.
             await asyncio.to_thread(self.queues.advance)

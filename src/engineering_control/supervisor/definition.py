@@ -16,11 +16,16 @@ from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.sql.elements import ColumnElement
 
 from engineering_control.agent_models import problem as model_problem
-from engineering_control.dashboard.project_records import ProjectInvalid, ProjectNotFound
+from engineering_control.dashboard.project_records import (
+    ProjectConflict,
+    ProjectInvalid,
+    ProjectNotFound,
+)
 from engineering_control.db.models import ProviderAccount, SupervisorDefinition
 from engineering_control.supervisor.learning import BRIEF
 
@@ -1176,6 +1181,8 @@ def _row(definition: SupervisorDefinition | None) -> dict[str, Any]:
             "operations": dict(OPERATIONS),
             "note": "The platform's own definition",
             "saved_at": None,
+            "state": IN_FORCE,
+            "forced": False,
         }
     return {
         "version": definition.version,
@@ -1191,6 +1198,10 @@ def _row(definition: SupervisorDefinition | None) -> dict[str, Any]:
         "operations": {**OPERATIONS, **(definition.operations or {})},
         "note": definition.note,
         "saved_at": _when(definition.created_at),
+        # Whether it answers: in force, being tried on its written cases, failed on
+        # one, or set aside.
+        "state": definition.state or IN_FORCE,
+        "forced": definition.forced_at is not None,
     }
 
 
@@ -1209,19 +1220,74 @@ def catalogue() -> list[dict[str, Any]]:
     ]
 
 
+# Where a version stands. A version saved before there were written cases has no state
+# and is in force like any other that passed.
+IN_FORCE: Final = "in_force"
+TRYING: Final = "trying"
+FAILED: Final = "failed"
+ASIDE: Final = "aside"
+# The parts whose change is tried on the written cases before it is in force.
+TRIED_PARTS: Final = ("prompt", "skills", "tools")
+
+
+def answers() -> ColumnElement[bool]:
+    """The versions that may answer."""
+    return or_(SupervisorDefinition.state.is_(None), SupervisorDefinition.state == IN_FORCE)
+
+
 class Definitions:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self.sessions = sessions
 
     @staticmethod
     def _latest(session: Session) -> SupervisorDefinition | None:
+        """The version in force: the highest that may answer."""
         return session.scalar(
-            select(SupervisorDefinition).order_by(SupervisorDefinition.version.desc()).limit(1)
+            select(SupervisorDefinition)
+            .where(answers())
+            .order_by(SupervisorDefinition.version.desc())
+            .limit(1)
+        )
+
+    @staticmethod
+    def _newest(session: Session) -> SupervisorDefinition | None:
+        """The version the administrator saved last and did not set aside, in force or
+        not: what the settings page shows to go on from."""
+        return session.scalar(
+            select(SupervisorDefinition)
+            .where(or_(SupervisorDefinition.state.is_(None), SupervisorDefinition.state != ASIDE))
+            .order_by(SupervisorDefinition.version.desc())
+            .limit(1)
         )
 
     def current(self) -> dict[str, Any]:
         with self.sessions() as session:
             return _row(self._latest(session))
+
+    def newest(self) -> dict[str, Any]:
+        with self.sessions() as session:
+            return _row(self._newest(session))
+
+    def stand(self, version: int, state: str, *, forced: bool = False) -> dict[str, Any]:
+        """Say where a version stands. Only the newest can be put in force: an older
+        one is saved again instead."""
+        with self.sessions.begin() as session:
+            found = session.scalar(
+                select(SupervisorDefinition)
+                .where(SupervisorDefinition.version == version)
+                .with_for_update()
+            )
+            if found is None:
+                raise ProjectNotFound(f"version {version}")
+            newest = session.scalar(select(func.max(SupervisorDefinition.version)))
+            if state == IN_FORCE and found.version != newest:
+                raise ProjectConflict(
+                    f"Version {newest} was saved since. Save this one again to try it."
+                )
+            found.state = state
+            if forced:
+                found.forced_at = datetime.now(UTC)
+            return _row(found)
 
     def get(self, version: int) -> dict[str, Any]:
         """That version, or the one in force when it is not there any more."""
@@ -1241,7 +1307,13 @@ class Definitions:
                 .limit(limit)
             ).all()
             return [
-                {"version": item.version, "note": item.note, "saved_at": _when(item.created_at)}
+                {
+                    "version": item.version,
+                    "note": item.note,
+                    "saved_at": _when(item.created_at),
+                    "state": item.state or IN_FORCE,
+                    "forced": item.forced_at is not None,
+                }
                 for item in found
             ]
 
@@ -1266,7 +1338,11 @@ class Definitions:
         note: str | None,
         operations: Any = None,
         efforts: Any = None,
+        tried: bool = False,
     ) -> dict[str, Any]:
+        """A new version. With ``tried``, one that changes the prompt, a skill or a tool
+        is not in force yet: it is being tried on the written cases, and the version
+        before answers meanwhile. A version that waited the same way is set aside."""
         text = prompt.strip()
         if not 1 <= len(text) <= MAX_PROMPT:
             raise ProjectInvalid(f"The prompt has between 1 and {MAX_PROMPT} characters")
@@ -1289,8 +1365,21 @@ class Definitions:
             elif exclusive:
                 raise ProjectInvalid("Choose the account that is to be the supervisor's own")
             last = session.scalar(select(func.max(SupervisorDefinition.version))) or 0
+            before = _row(self._latest(session))
+            # Both sides are read the same way, so that what was only read from the page
+            # and sent back unchanged is not taken for a change.
+            changed = (text, current_skills(cleaned_skills), merged_tools(cleaned_tools)) != (
+                str(before["prompt"]).strip(),
+                current_skills(clean_skills(before["skills"])),
+                merged_tools(clean_tools(before["tools"])),
+            )
+            for waiting in session.scalars(
+                select(SupervisorDefinition).where(SupervisorDefinition.state.in_((TRYING, FAILED)))
+            ):
+                waiting.state = ASIDE
             definition = SupervisorDefinition(
                 version=last + 1,
+                state=TRYING if tried and changed else IN_FORCE,
                 prompt=text,
                 skills=cleaned_skills,
                 tools=cleaned_tools,
@@ -1316,6 +1405,15 @@ class Definitions:
         if provider not in PROVIDERS:
             raise ProjectInvalid(f"There is no provider {provider}")
         with self.sessions.begin() as session:
+            if session.scalar(
+                select(func.count())
+                .select_from(SupervisorDefinition)
+                .where(SupervisorDefinition.state == TRYING)
+            ):
+                raise ProjectConflict(
+                    "A version is being tried on its written cases. Choose the model once "
+                    "it is in force or set aside."
+                )
             latest = self._latest(session)
             before = _row(latest)
             models = clean_models({**before["models"], provider: model or ""})
@@ -1328,9 +1426,10 @@ class Definitions:
                 )
                 if part
             )
-            last = latest.version if latest is not None else 0
+            last = session.scalar(select(func.max(SupervisorDefinition.version))) or 0
             definition = SupervisorDefinition(
                 version=last + 1,
+                state=IN_FORCE,
                 prompt=before["prompt"],
                 skills=before["skills"],
                 tools=before["tools"] if latest is None else dict(latest.tools or {}),

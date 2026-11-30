@@ -246,11 +246,11 @@ class _Tagged(_Scope):
         return sorted([*bugs, *rest], key=lambda item: hashlib.sha256(item.id.bytes).hexdigest())
 
 
-def by_plan(db: Session, project: ProjectRecord) -> dict[str, int]:
+def by_plan(db: Session, project: ProjectRecord, scope: _Tagged | None = None) -> dict[str, int]:
     """How well the plan says the type: of the issues that carry a tag and stand under
     a User Story, how many the tag calls a bug. Each is one the rule "what stands under
     a User Story is an enhancement" would have typed wrongly, had it carried no tag."""
-    scope = _Tagged(db, project)
+    scope = scope or _Tagged(db, project)
     scope.children()
     under = issue_types.storied(db, project.id)
     tagged = [key for key, (_kind, by) in scope.said.items() if by in TAGGED_BY and key in under]
@@ -260,11 +260,11 @@ def by_plan(db: Session, project: ProjectRecord) -> dict[str, int]:
     }
 
 
-def trial(db: Session, project: ProjectRecord) -> dict[str, Any]:
+def trial(db: Session, project: ProjectRecord, scope: _Tagged | None = None) -> dict[str, Any]:
     """What the trial found: of the tagged issues both models agreed about, how many
     they typed as the tag does, and whether that is enough to keep their agreed answers
     without the administrator."""
-    scope = _Tagged(db, project)
+    scope = scope or _Tagged(db, project)
     children = {child.id: child for child in scope.children()}
     accepted = review_settings.of(db, project.id).share("add_error")
     asked = agreed = right = 0
@@ -429,8 +429,10 @@ class IssueTyping:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self.sessions = sessions
 
-    def _to_ask(self, db: Session, project: ProjectRecord, kind: str) -> tuple[_Scope, list[Any]]:
-        scope = KINDS[kind].scope(db, project)
+    def _to_ask(
+        self, db: Session, project: ProjectRecord, kind: str, scope: _Scope | None = None
+    ) -> tuple[_Scope, list[Any]]:
+        scope = scope or KINDS[kind].scope(db, project)
         known = parent_choice.reviews(db, project.id, kind)
         return scope, [
             child
@@ -438,10 +440,17 @@ class IssueTyping:
             if parent_choice.to_ask(known.get(child.id), scope.revision(child, []), False)
         ]
 
-    def _plan(self, db: Session, project: ProjectRecord, kind: str, live: bool) -> dict[str, Any]:
+    def _plan(
+        self,
+        db: Session,
+        project: ProjectRecord,
+        kind: str,
+        live: bool,
+        scope: _Scope | None = None,
+    ) -> dict[str, Any]:
         """What a run started now would ask, of whom, and what that is likely to cost.
         No model is asked for it."""
-        scope, to_ask = self._to_ask(db, project, kind)
+        scope, to_ask = self._to_ask(db, project, kind, scope)
         if live:
             to_ask = []
         roles = parent_choice.planned(db, project.id, kind)
@@ -502,7 +511,9 @@ class IssueTyping:
         found, the answers that wait for the administrator, and the labels to approve."""
         with self.sessions() as db:
             project = active_project(db, name)
-            scope = _Scope(db, project)
+            # The issues are read once for the open ones and once for the tagged ones,
+            # and both readings serve everything below.
+            scope, tagged = _Scope(db, project), _Tagged(db, project)
             children = scope.children()
             known = parent_choice.reviews(db, project.id, NAME)
             waiting = []
@@ -562,7 +573,7 @@ class IssueTyping:
                 # User Story, where a bug never stands. And how that holds on the issues
                 # that carry a tag.
                 "by_story": sum(1 for _kind, by in scope.said.values() if by == "user story"),
-                "plan_rule": by_plan(db, project),
+                "plan_rule": by_plan(db, project, tagged),
                 "needs_you": waiting[:200],
                 "waiting": len(waiting),
                 # Kept by two models; the ones whose label you have not approved yet are
@@ -574,16 +585,17 @@ class IssueTyping:
                     if item.type_by == BY_MODELS and item.issue_number is not None
                 ][:200],
                 "plan": self._plan(
-                    db, project, NAME, bool(run and run["state"] in parent_choice.LIVE)
+                    db, project, NAME, bool(run and run["state"] in parent_choice.LIVE), scope
                 ),
                 "run": run,
                 "trial": {
-                    **trial(db, project),
+                    **trial(db, project, tagged),
                     "plan": self._plan(
                         db,
                         project,
                         TRIAL,
                         bool(trial_run and trial_run["state"] in parent_choice.LIVE),
+                        tagged,
                     ),
                     "run": trial_run,
                 },

@@ -54,6 +54,9 @@ LOWEST_EVERY: Final = 10
 _NOW_KINDS: Final = ("supervisor_turn", "account_check")
 _NOW_WORKFLOWS: Final = ("supervisor", "supervisor_advice")
 _AUTO_KINDS: Final = ("evaluation", "summaries")
+# Runs the administrator started that deliver no item: a review's question, and a
+# written case the supervisor's definition is tried on.
+_RUN_KINDS: Final = ("question", "supervisor_case")
 # What the administrator can say of a run's place in the line.
 MARKS: Final = ("front", "held")
 # How long tickets are kept, and how many the page reads at most.
@@ -110,7 +113,7 @@ def class_of(workflow: str, kind: str = "", said: str = "") -> str:
         return "now"
     if kind in _AUTO_KINDS or workflow.startswith("automatic_"):
         return "auto"
-    if kind and kind != "question":
+    if kind and kind not in _RUN_KINDS:
         return "work"
     return "run"
 

@@ -23,6 +23,7 @@ from engineering_control.sandbox.flows import MAX_ACCOUNT_RETRIES, End, Follow, 
 from engineering_control.sandbox.pods import WORKSPACE
 from engineering_control.sandbox.runs import Lease, Runs, StepWork
 from engineering_control.sandbox.steps import Verdict, account_setup, client_environment
+from engineering_control.supervisor.cases import BY_KEY, Cases
 from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.definition import TOOLS, Definitions
 from engineering_control.supervisor.learning import ProcessLearning
@@ -268,13 +269,17 @@ class SupervisorTurn:
         self.tools_url = tools_url
         self.operations = operations
 
+    # Whether what the projects learned is given with the turn.
+    lessons = True
+
     def _definition(self, item: StepWork) -> dict[str, Any]:
         return self.definitions.get(int(item.run_data.get("definition_version") or 0))
 
-    async def plan(self, item: StepWork, lease: Lease | None) -> Plan:
-        if lease is None:
-            raise ValueError("a turn of the supervisor needs an account")
-        definition = await asyncio.to_thread(self._definition, item)
+    async def _given(
+        self, item: StepWork
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
+        """What the turn is given: the conversation before, the administrator's new
+        messages, and what the platform asks when nobody wrote."""
         before, asked = await asyncio.to_thread(self.conversation.history, item.run_id)
         incidents = (
             await asyncio.to_thread(self.operations.asked, item.run_id)
@@ -283,6 +288,17 @@ class SupervisorTurn:
         )
         if incidents is not None:
             before = await asyncio.to_thread(self.conversation.recent, item.run_id)
+        return before, asked, incidents
+
+    async def _said(self, item: StepWork, answer: str) -> None:
+        """The supervisor's reply, kept where it belongs."""
+        await asyncio.to_thread(self.conversation.answered, item.run_id, answer)
+
+    async def plan(self, item: StepWork, lease: Lease | None) -> Plan:
+        if lease is None:
+            raise ValueError("a turn of the supervisor needs an account")
+        definition = await asyncio.to_thread(self._definition, item)
+        before, asked, incidents = await self._given(item)
         base = await self.tools_url()
         token = secrets.token_urlsafe(32)
         # Only the digest is kept: the token itself exists in the sandbox alone.
@@ -302,7 +318,7 @@ class SupervisorTurn:
             with_tools=base is not None,
             incidents=incidents,
         )
-        if "remember_approach" in enabled:
+        if self.lessons and "remember_approach" in enabled:
             lessons = await asyncio.to_thread(
                 ProcessLearning(self.conversation.sessions).turn_guidance, item.run_data
             )
@@ -355,7 +371,7 @@ class SupervisorTurn:
         agent = next((c for c in commands if c.get("name") in ("agent", "setup")), commands[0])
         answer = turn_answer(provider, commands)
         if answer is not None:
-            await asyncio.to_thread(self.conversation.answered, item.run_id, answer)
+            await self._said(item, answer)
             return Result(Verdict(True, "answered", None, account_state="ready"))
         problem = (
             Verdict(
@@ -404,3 +420,33 @@ class SupervisorTurn:
 
     async def ended(self, item: StepWork) -> None:
         return None
+
+
+class SupervisorCase(SupervisorTurn):
+    """A written case, run as a turn: the version of the definition that is being tried
+    is given the case's request and nothing of the real conversation, and its tools
+    work on a made-up project (``supervisor/cases.py``)."""
+
+    lessons = False
+
+    def __init__(
+        self,
+        runs: Runs,
+        conversation: Conversation,
+        definitions: Definitions,
+        tools_url: Callable[[], Awaitable[str | None]],
+        cases: Cases,
+    ) -> None:
+        super().__init__(runs, conversation, definitions, tools_url, None)
+        self.cases = cases
+
+    async def _given(
+        self, item: StepWork
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
+        case = BY_KEY.get(str(item.run_data.get("case") or ""))
+        if case is None:
+            raise ValueError("the case of this turn is not written any more")
+        return [], [{"role": "administrator", "text": case.asks, "channel": "console"}], None
+
+    async def _said(self, item: StepWork, answer: str) -> None:
+        await asyncio.to_thread(self.cases.answered, item.run_id, answer)

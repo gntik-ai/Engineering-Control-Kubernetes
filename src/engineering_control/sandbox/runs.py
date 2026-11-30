@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
 from engineering_control.dashboard import services
@@ -68,10 +68,12 @@ from engineering_control.sandbox.pods import BENCH_PREFIX, identity_secret
 ACTIVE: Final = ("queued", "running", "waiting")
 # The kind of run that is a turn of the supervisor's conversation.
 CONVERSATION: Final = "supervisor_turn"
+# A written case the supervisor's definition is tried on: a turn in a made-up project.
+CASE: Final = "supervisor_case"
 # The kind of run that puts one question of a review to a subscription's client.
 QUESTION: Final = "question"
 # The kinds of run that are no work on a project: they are not listed with the runs.
-NOT_WORK: Final = (CONVERSATION, QUESTION)
+NOT_WORK: Final = (CONVERSATION, QUESTION, CASE)
 FINISHED: Final = ("succeeded", "failed", "cancelled")
 MAX_LOG_CHARACTERS: Final = 400_000
 # Clients that renew their sign-in in place need a volume of the account's own.
@@ -1130,13 +1132,21 @@ class Runs:
             # An account that is the supervisor's own is given to no other work.
             run = session.get(SandboxRun, step.run_id)
             latest = session.scalar(
-                select(SupervisorDefinition).order_by(SupervisorDefinition.version.desc()).limit(1)
+                select(SupervisorDefinition)
+                .where(
+                    or_(
+                        SupervisorDefinition.state.is_(None),
+                        SupervisorDefinition.state == "in_force",
+                    )
+                )
+                .order_by(SupervisorDefinition.version.desc())
+                .limit(1)
             )
             reserved = (
                 latest.account_id
                 if latest is not None
                 and latest.exclusive
-                and (run is None or run.kind != CONVERSATION)
+                and (run is None or run.kind not in (CONVERSATION, CASE))
                 else None
             )
             using = (

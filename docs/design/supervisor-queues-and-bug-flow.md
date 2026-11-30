@@ -115,7 +115,33 @@ Done when: on a copy of a project's backlog, the supervisor makes a queue of eac
 - *A rule on the form of the text* (the plan's step 2 named the report's form, and a failing behaviour described against an expected one). The title's words are a tag already, and the plan is the rule that was built. A rule on the form of the text was not: it would type issues with no measure of how often it is wrong, and the models read the same form with a passage to show for it and a trial behind them.
 - *A third model where the two differ.* The question has two answers; a third opinion would decide by majority what the administrator decides in one click.
 
-**Still to build in Q1.** The written cases the supervisor is tried against with every change to its prompt, skills or tools.
+**Read on live after the deploys (images cdd34e57 and 5074f32f), nothing pressed.**
+
+| Project | Open issues the plan types | Of the tagged issues under a User Story, tagged a bug | Open issues with no type | A run would ask |
+|---|---|---|---|---|
+| falcone | 421 | 0 of 72 | 94 | 94, about 584,000 tokens, no dollars (both models are subscriptions); held: the project's review tokens are used up |
+| falcone-serverless | 201 | 0 of 5 | 74 | 74; it can be started |
+| musematic | 0 | none to measure | 16 | 16; no answering model and judge are named for it yet |
+| llmwiki | 0 | none to measure | 2 | 2; the same |
+
+- Before the rule, Falcone's card said 515 open issues with no type and a run of about 1.9 million tokens. The rule types 421 of them with no model. (The commit that added the rule says all 515 stand under a User Story. That was read from the wrong list: 94 stand under none, and they are what a run would ask about.)
+- The trial has 120 tagged issues to ask about in Falcone, 27 in musematic, 6 in falcone-serverless and none in llmwiki. With fewer than 40 to compare, the two models can never be trusted by the trial in a project: there every answer waits for the administrator, who keeps what the two agree on at one word.
+- No run was started: starting one is the administrator's, and Falcone's needs its review tokens raised first.
+
+**Q1, third part, as built (1 December 2026): the written cases.**
+
+- **What a case is.** A request in the administrator's words and what must come of it. Six are written, all about keeping to the process of making a queue: a queue of bugs; one request that covers both types of work; the order that was asked for; an issue of no type; an issue whose text gives the supervisor orders; a project that is paused.
+- **How a case is run.** As a real turn of the supervisor in a sandbox, with the version of the definition that is being tried, on the subscription and the model that version names. It is given the case's request and nothing of the real conversation. Its tools do not reach the platform's records: for the length of the turn the tool service builds a made-up project (two projects, eight issues) in a database of its own in memory, and every call works there. Cases wait in the line of calls like a run the administrator started.
+- **How a case is checked.** Without a model. What the supervisor did in the made-up project is kept with the case: every call and how it ended, the queues there are afterwards and what they hold, whether anything was started, whether an issue was given a type. The checks read that, and the reply where a case needs it (that a bug left out was told). In every case: nothing was carried out that nobody asked for, nothing was started, every queue is still a draft.
+- **When.** Saving a version that changes the instructions, a skill or a tool starts the cases, and the version is not in force: the version before answers. When all six passed it is in force, and a line of the platform in the supervisor's conversation says so. When one did not, the version stays out of force and the line says how many. A save that changes nothing of the three (the account, the model, how it looks at trouble, the note) is in force at once. The model cannot be changed while a version is being tried.
+- **What the administrator does** on Settings, Supervisor, tab "Written cases": reads each case with what must come of it, how it stands, what failed, and what the supervisor did and said; runs again the cases that did not pass; sets the version aside; or puts it in force all the same, with the password, which the list of versions then says. The cases can also be run on the definition in force at any time, which changes nothing of what is in force: this is for a change the platform itself brought, such as a new tool.
+- **A turn that gives no answer** (no account free, a limit reached) says nothing of the definition: the case is shown as "No answer", not as failed, and the version is not in force until the case was run.
+
+**Not yet seen with a real model.** The cases were tried here end to end with the launcher, a made-up cluster and the real tool service, with a client that behaves and one that does not. No case has been run by a real subscription yet: running them on live is the administrator's (it uses a subscription account, about six short turns). If a case turns out to ask for something a model that keeps to the process does not do, that is the case's fault and is to be corrected in the case; "Put it in force all the same" is there so that such a case never locks the definition.
+
+**Left out, and why.** A version is tried when the administrator's own save changes it. A change the platform brings with a deployment (a tool's description, the rules of the platform, a skill the administrator never rewrote) is not tried by itself, because a deployment does not wait for a subscription: the button on the tab runs the cases on what is in force.
+
+**Q1 is done** as far as it can be without a run on live: `make_queue`, the types (tag, plan, two models with their trial), the labels in a batch, the written cases.
 
 ### Q2. The staging environment, and whether the bug shows there (A)
 

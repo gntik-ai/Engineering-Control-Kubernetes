@@ -91,6 +91,14 @@ def test_the_definition_is_saved_with_the_password_as_a_new_version(tmp_path: Pa
     assert saved.status_code == 200, saved.text
     assert saved.json()["version"] == 1
     assert saved.json()["tools"]["start_item"]["mode"] == "automatic"
+    # It changes the prompt, the skills and a tool: it is tried on the written cases
+    # before it is in force, and the platform's own definition answers meanwhile.
+    assert saved.json()["state"] == "trying"
+    tried = client.get(f"{BASE}/settings").json()
+    assert (tried["in_force"], tried["definition"]["version"]) == (0, 1)
+    assert tried["cases"]["version"] == 1 and tried["cases"]["running"]
+    # (The cases are run by the launcher; here the version is said to have passed.)
+    _repository(client).definitions.stand(1, "in_force")
     wrong = _post(
         client, "/settings", current_password=PASSWORD, **{**fields, "providers": ["deepseek"]}
     )

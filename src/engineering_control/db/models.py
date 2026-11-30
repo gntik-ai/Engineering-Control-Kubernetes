@@ -2941,7 +2941,7 @@ class SupervisorDefinition(UUIDPrimaryKey, Timestamps, Base):
 
     The supervisor is an agent like any other: a prompt, skills, the tools it may call and
     how each is confirmed, and which subscription it works on. Every save is a new version;
-    the highest one is in force. Nothing here is a credential.
+    the highest one that is in force answers. Nothing here is a credential.
     """
 
     __tablename__ = "supervisor_definitions"
@@ -2963,6 +2963,31 @@ class SupervisorDefinition(UUIDPrimaryKey, Timestamps, Base):
     # Whether it looks at failed and stuck work by itself, and how often within an hour
     # (migration 0034). Not set: the platform's defaults.
     operations: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # Where the version stands (migration 0112). Not set, or "in_force": it may answer.
+    # "trying": its written cases are being run and the version before answers meanwhile.
+    # "failed": a case did not pass. "aside": the administrator set it aside.
+    state: Mapped[str | None] = mapped_column(String(16))
+    # Put in force by the administrator although a case did not pass, and when.
+    forced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SupervisorCaseRun(UUIDPrimaryKey, Timestamps, Base):
+    """One written case, tried on one version of the supervisor's definition
+    (migration 0112): the turn that ran it in a made-up project, what the supervisor
+    did there and said, and whether that is what must come of the request."""
+
+    __tablename__ = "supervisor_case_runs"
+    __table_args__ = (UniqueConstraint("version", "case", name="uq_supervisor_case_runs"),)
+    version: Mapped[int] = mapped_column(Integer, index=True)
+    case: Mapped[str] = mapped_column(String(40))
+    run_id: Mapped[UUID | None] = mapped_column(Uuid, index=True)
+    # waiting, running, passed, failed (it did not do what must come of the request),
+    # error (the turn gave no answer, so nothing is known).
+    state: Mapped[str] = mapped_column(String(16))
+    detail: Mapped[str | None] = mapped_column(Text)
+    trace: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    reply: Mapped[str | None] = mapped_column(Text)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SupervisorMessage(UUIDPrimaryKey, Timestamps, Base):

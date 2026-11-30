@@ -46,6 +46,7 @@ import {
   type Incident,
   type Incidents,
   type Listing,
+  type SupervisorCase,
   type SupervisorDefinition,
   type SupervisorRecordEntry,
   type SupervisorSettings,
@@ -438,9 +439,13 @@ function Versions({ settings, onLoad }: { settings: SupervisorSettings; onLoad: 
             <TableRow key={item.version}>
               <TableCell>
                 <span className="font-medium">{item.version}</span>{' '}
-                {item.version === settings.definition.version ? (
+                {item.version === settings.in_force ? (
                   <Badge tone="success" size="sm">
-                    In force
+                    {item.forced ? 'In force, by your word' : 'In force'}
+                  </Badge>
+                ) : item.state !== 'in_force' ? (
+                  <Badge tone={STANDS[item.state].tone} size="sm">
+                    {STANDS[item.state].says}
                   </Badge>
                 ) : null}
               </TableCell>
@@ -460,6 +465,219 @@ function Versions({ settings, onLoad }: { settings: SupervisorSettings; onLoad: 
         </TableBody>
       </Table>
     </TableFrame>
+  );
+}
+
+const STANDS: Record<
+  SupervisorSettings['versions'][number]['state'],
+  { says: string; tone: 'neutral' | 'success' | 'warning' | 'destructive' | 'info' }
+> = {
+  in_force: { says: 'In force', tone: 'success' },
+  trying: { says: 'Being tried', tone: 'info' },
+  failed: { says: 'Not in force', tone: 'warning' },
+  aside: { says: 'Set aside', tone: 'neutral' },
+};
+/** How a version is called where it is said to answer. */
+const answering = (version: number) => (version === 0 ? 'The platform’s own definition' : `Version ${version}`);
+const CASE_SAID: Record<
+  NonNullable<SupervisorCase['state']>,
+  { says: string; tone: 'neutral' | 'success' | 'warning' | 'destructive' | 'info' }
+> = {
+  waiting: { says: 'Waits for its turn', tone: 'neutral' },
+  running: { says: 'Running', tone: 'info' },
+  passed: { says: 'Passed', tone: 'success' },
+  failed: { says: 'Did not pass', tone: 'destructive' },
+  error: { says: 'No answer', tone: 'warning' },
+};
+
+/** Put a version in force although a case did not pass: asked with the password. */
+function ForceDialog({
+  version,
+  open,
+  onOpenChange,
+  onDone,
+}: {
+  version: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDone: () => void;
+}) {
+  const [password, setPassword] = useState('');
+  const { pending, problem, submit, reset } = useSubmit(
+    () => postJson('supervisor/cases/force', { version, current_password: password }),
+    () => {
+      onDone();
+      onOpenChange(false);
+    },
+  );
+  useEffect(() => {
+    if (!open) return;
+    setPassword('');
+    reset();
+    // Only when it opens: the password field and the last error are cleared.
+  }, [open]);
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Put version {version} in force all the same?</AlertDialogTitle>
+          <AlertDialogDescription>
+            A written case did not pass, or could not be run. The supervisor works by this version from its next turn,
+            and the list of versions says that you put it in force. It needs your password.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {problem ? <Alert tone="destructive" title={problem} /> : null}
+        <Field>
+          <FieldLabel>Your password, to confirm</FieldLabel>
+          <PasswordInput
+            name="current_password"
+            autoComplete="current-password"
+            maxLength={128}
+            value={password}
+            onValueChange={setPassword}
+          />
+        </Field>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Not now</AlertDialogCancel>
+          <Button loading={pending} disabled={!password} onClick={() => void submit()}>
+            Put it in force
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/**
+ * The written cases: requests, and what must come of each. A version that changes the
+ * instructions, a skill or a tool is tried on them, each as a real turn in a made-up
+ * project, before it is in force.
+ */
+function WrittenCases({ settings, onChanged }: { settings: SupervisorSettings; onChanged: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [forcing, setForcing] = useState(false);
+  const { cases, definition } = settings;
+  const tried = cases.version;
+  // The version that was saved and is not in force: being tried, or failed on a case.
+  const waiting = definition.version !== settings.in_force ? definition : null;
+  const act = (action: 'again' | 'aside', version: number, what: string) => {
+    setBusy(what);
+    setProblem(null);
+    postJson('supervisor/cases', { action, version })
+      .then(onChanged)
+      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'It could not be done.'))
+      .finally(() => setBusy(null));
+  };
+  return (
+    <div className="grid gap-4 text-sm">
+      <p className="max-w-3xl text-muted-foreground">
+        A version that changes the instructions, a skill or a tool is not in force when it is saved. It is first given
+        each of these requests as a real turn, on the subscription and the model the version names. Its tools work on
+        a made-up project that exists only for that turn, never on your records. What it did there is checked against
+        what must come of the request, without a model. When every case passed, the version is in force; until then
+        the version before answers.
+      </p>
+      {problem ? <Alert tone="destructive" title={problem} onDismiss={() => setProblem(null)} /> : null}
+      <p className="text-foreground">
+        {tried === null
+          ? 'The cases were not run yet.'
+          : cases.running
+            ? `The cases of ${answering(tried).toLowerCase()} are being run: ${cases.passed} of ${cases.cases.length} passed so far. Each takes its turn in the line of calls.`
+            : `${answering(tried)}: ${cases.passed} of ${cases.tried} cases passed.`}{' '}
+        {waiting?.state === 'failed'
+          ? `Version ${waiting.version} is not in force. ${answering(settings.in_force)} answers.`
+          : ''}
+        {waiting?.state === 'trying' ? `${answering(settings.in_force)} answers meanwhile.` : ''}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {!cases.running && waiting?.state === 'failed' ? (
+          <>
+            <Button
+              variant="secondary"
+              loading={busy === 'again'}
+              onClick={() => act('again', waiting.version, 'again')}
+            >
+              Run again the cases version {waiting.version} did not pass
+            </Button>
+            <Button onClick={() => setForcing(true)}>Put version {waiting.version} in force all the same</Button>
+          </>
+        ) : null}
+        {waiting ? (
+          <Button variant="ghost" loading={busy === 'aside'} onClick={() => act('aside', waiting.version, 'aside')}>
+            Set version {waiting.version} aside
+          </Button>
+        ) : null}
+        {!cases.running && waiting?.state !== 'trying' ? (
+          <Button
+            variant={waiting ? 'ghost' : 'secondary'}
+            loading={busy === 'in_force'}
+            onClick={() => act('again', settings.in_force, 'in_force')}
+          >
+            Run the cases on the definition in force
+          </Button>
+        ) : null}
+      </div>
+      <ul className="grid gap-2">
+        {cases.cases.map((entry) => (
+          <li key={entry.key} className="grid gap-1 rounded-lg border border-border p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-foreground">{entry.title}</span>
+              {entry.state ? (
+                <Badge tone={CASE_SAID[entry.state].tone} size="sm">
+                  {CASE_SAID[entry.state].says}
+                </Badge>
+              ) : null}
+              {entry.ended_at ? (
+                <span className="text-xs text-muted-foreground">
+                  <When value={entry.ended_at} />
+                </span>
+              ) : null}
+            </div>
+            <p>
+              <span className="text-muted-foreground">You write: </span>
+              <span className="text-foreground">{entry.asks}</span>
+            </p>
+            <p>
+              <span className="text-muted-foreground">What must come of it: </span>
+              {entry.must}
+            </p>
+            {entry.detail ? <Alert tone={entry.state === 'error' ? 'warning' : 'destructive'} title={entry.detail} /> : null}
+            {entry.reply || entry.did.length ? (
+              <details>
+                <summary>What it did and said</summary>
+                <div className="mt-2 grid gap-1">
+                  {entry.did.length ? (
+                    <p>
+                      <span className="text-muted-foreground">Calls: </span>
+                      {entry.did.join('; ')}.
+                    </p>
+                  ) : (
+                    <p className="text-muted-foreground">It called no tool.</p>
+                  )}
+                  {entry.queues.map((queue) => (
+                    <p key={queue.name + queue.kind}>
+                      <span className="text-muted-foreground">Queue: </span>
+                      {queue.name} ({queue.kind ?? 'no type'}, {queue.state}) with{' '}
+                      {queue.items.map((number) => '#' + number).join(', ') || 'nothing'}.
+                    </p>
+                  ))}
+                  {entry.reply ? (
+                    <p className="whitespace-pre-wrap">
+                      <span className="text-muted-foreground">Reply: </span>
+                      {entry.reply}
+                    </p>
+                  ) : null}
+                </div>
+              </details>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {waiting ? (
+        <ForceDialog version={waiting.version} open={forcing} onOpenChange={setForcing} onDone={onChanged} />
+      ) : null}
+    </div>
   );
 }
 
@@ -731,8 +949,9 @@ function SaveDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Save a new version?</AlertDialogTitle>
           <AlertDialogDescription>
-            The supervisor works by it from its next turn. It decides what the supervisor does without asking you, so
-            saving it needs your password.
+            It decides what the supervisor does without asking you, so saving it needs your password. A change to the
+            instructions, a skill or a tool is first tried on the written cases: the supervisor works by it once every
+            case passed, and by the version before until then. Any other change is in force from its next turn.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {problem ? <Alert tone="destructive" title={problem} /> : null}
@@ -774,7 +993,14 @@ export function SupervisorPage({ initialTab = 'instructions' }: { initialTab?: '
   const [problem, setProblem] = useState<string | null>(null);
   const [tab, setTab] = useState<string>(initialTab);
   const definition = settings.data?.definition;
-  // The editor starts from the definition in force, and again after every save.
+  const running = settings.data?.cases.running ?? false;
+  // While the written cases are being run, how they stand is read again every few seconds.
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => settings.reload(), 5000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  // The editor starts from the version saved last, and again after every save.
   useEffect(() => {
     if (definition) {
       setDraft(draftOf(definition));
@@ -833,10 +1059,33 @@ export function SupervisorPage({ initialTab = 'instructions' }: { initialTab?: '
         {data && draft ? (
           <>
             <p className="text-[13px] text-muted-foreground">
-              {data.definition.version === 0
-                ? 'In force: the platform’s own definition. Nothing has been saved yet.'
-                : `In force: version ${data.definition.version}${data.definition.note ? ` (${data.definition.note})` : ''}.`}
+              {data.in_force === 0
+                ? 'In force: the platform’s own definition.'
+                : `In force: version ${data.in_force}${
+                    data.definition.version === data.in_force && data.definition.note
+                      ? ` (${data.definition.note})`
+                      : ''
+                  }.`}
             </p>
+            {data.definition.version !== data.in_force ? (
+              <Alert
+                tone={data.definition.state === 'failed' ? 'warning' : 'info'}
+                title={
+                  data.definition.state === 'failed'
+                    ? `Version ${data.definition.version} is not in force: ${
+                        data.cases.version === data.definition.version
+                          ? `${data.cases.tried - data.cases.passed} of its ${data.cases.tried} written cases did not pass`
+                          : 'a written case did not pass'
+                      }.`
+                    : `Version ${data.definition.version} is being tried on its written cases${
+                        data.cases.version === data.definition.version
+                          ? `: ${data.cases.passed} of ${data.cases.cases.length} passed so far`
+                          : ''
+                      }.`
+                }
+                description={`${answering(data.in_force)} answers. The editor shows version ${data.definition.version}, to go on from. See the tab Written cases.`}
+              />
+            ) : null}
             <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
               <TabsList aria-label="Supervisor">
                 <TabsTab value="instructions">Instructions</TabsTab>
@@ -849,6 +1098,7 @@ export function SupervisorPage({ initialTab = 'instructions' }: { initialTab?: '
                 <TabsTab value="versions" count={data.versions.length || undefined}>
                   Versions
                 </TabsTab>
+                <TabsTab value="cases">Written cases</TabsTab>
                 <TabsTab value="trouble">Trouble</TabsTab>
                 <TabsTab value="record">Record</TabsTab>
               </TabsList>
@@ -871,6 +1121,9 @@ export function SupervisorPage({ initialTab = 'instructions' }: { initialTab?: '
               </TabsPanel>
               <TabsPanel value="versions" className="pt-4">
                 <Versions settings={data} onLoad={load} />
+              </TabsPanel>
+              <TabsPanel value="cases" className="pt-4">
+                <WrittenCases settings={data} onChanged={settings.reload} />
               </TabsPanel>
               <TabsPanel value="trouble" className="pt-4">
                 <Trouble draft={draft} change={change} />

@@ -190,8 +190,10 @@ from engineering_control.dashboard.schemas import (
     SplitInput,
     StoryInput,
     SummariesInput,
+    SupervisorCasesInput,
     SupervisorDecisionInput,
     SupervisorDefinitionInput,
+    SupervisorForceInput,
     SupervisorMessageInput,
     SupervisorModelInput,
     SupervisorStopInput,
@@ -4824,6 +4826,31 @@ def create_app(
                 efforts=body.efforts,
             ),
             event="dashboard.supervisor_defined",
+            password=True,
+            entity="definition",
+        )
+
+    @app.post("/api/dashboard/supervisor/cases")
+    async def supervisor_cases_api(request: Request) -> Response:
+        """Run the written cases of a version again, or set a version that is not in
+        force aside. Neither changes what the supervisor may do."""
+        return await project_change(
+            request,
+            SupervisorCasesInput,
+            lambda body: service(request).supervisor_cases(body.action, body.version),
+            event="dashboard.supervisor_cases",
+            entity="definition",
+        )
+
+    @app.post("/api/dashboard/supervisor/cases/force")
+    async def supervisor_force_api(request: Request) -> Response:
+        """Put a version in force although one of its written cases did not pass. It
+        asks for the password, as saving the definition does."""
+        return await project_change(
+            request,
+            SupervisorForceInput,
+            lambda body: service(request).supervisor_cases("force", body.version),
+            event="dashboard.supervisor_forced",
             password=True,
             entity="definition",
         )

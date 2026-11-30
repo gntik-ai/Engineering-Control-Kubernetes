@@ -52,6 +52,7 @@ from engineering_control.sandbox.deliver import toolchain_for
 from engineering_control.sandbox.pods import identity_secret
 from engineering_control.supervisor import processes
 from engineering_control.supervisor.definition import PROVIDERS as SUPERVISOR_PROVIDERS
+from engineering_control.supervisor.definition import TRYING
 from engineering_control.supervisor.definition import catalogue as tool_catalogue
 from engineering_control.table_sort import Direction
 
@@ -534,8 +535,14 @@ class DashboardService:
                 {key: account[key] for key in ("id", "name", "provider", "state")}
                 for account in self.repository.accounts.listing()["items"]
             ]
+            in_force = self.repository.definitions.current()
             return {
-                "definition": self.repository.definitions.current(),
+                # What the page goes on from: the version saved last and not set aside,
+                # which is the one in force unless its written cases are still being
+                # run or did not all pass.
+                "definition": self.repository.definitions.newest(),
+                "in_force": in_force["version"],
+                "cases": self.repository.cases.shown(),
                 "versions": self.repository.definitions.versions(),
                 "catalogue": tool_catalogue(),
                 "providers": list(SUPERVISOR_PROVIDERS),
@@ -552,10 +559,27 @@ class DashboardService:
 
     async def save_supervisor(self, **fields: Any) -> dict[str, object]:
         def save() -> dict[str, Any]:
-            saved = self.repository.definitions.save(**fields)
+            # A change to the prompt, a skill or a tool is tried on the written cases
+            # before it is in force.
+            saved = self.repository.definitions.save(**fields, tried=True)
+            if saved["state"] == TRYING:
+                self.repository.cases.begin(saved["version"])
             return {**saved, "definition": f"version {saved['version']}"}
 
         return await asyncio.to_thread(save)
+
+    async def supervisor_cases(self, action: str, version: int) -> dict[str, object]:
+        """Run the written cases again, put a version in force although one did not
+        pass, or set it aside."""
+
+        def act() -> dict[str, Any]:
+            cases = self.repository.cases
+            done = {"again": cases.again, "force": cases.force, "aside": cases.aside}[action](
+                version
+            )
+            return {**done, "definition": f"version {version}"}
+
+        return await asyncio.to_thread(act)
 
     async def choose_supervisor_model(
         self, provider: str, *, model: str | None, effort: str | None

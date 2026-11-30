@@ -125,6 +125,17 @@ A queue holds one type of work, so an issue needs a type before it can be queued
 
 Routes: `GET /api/dashboard/projects/{name}/issue-types`, and `POST` to `…/runs` and `…/control` (with `trial`), `…/agreed`, `…/labels`, `…/{issue}`.
 
+## The written cases of the supervisor (1 December 2026)
+
+A version of the supervisor's definition that changes the prompt, a skill or a tool is tried before it is in force (`supervisor/cases.py`).
+
+- **A case** (`CASES`) is a request and a check. It runs as a run of kind `supervisor_case`: the flow `SupervisorCase` (`supervisor/turn.py`) is a turn that is given the case's request instead of the conversation.
+- **A made-up project.** For a case's turn the tool service (`supervisor/service.py`, `World`) builds an in-memory SQLite database with the schema, seeds it (`cases.seed`) and serves the turn's tools from a toolbox bound to it. After each call it writes `cases.trace` (calls and outcomes, queues, runs started, types confirmed) into the real run's data.
+- **The verdict** is `Case.check(trace, reply)`: plain code. `Cases.settle`, called on each pass of the launcher, says of each ended case whether it passed and of each version whose cases are all in whether it is in force.
+- **A version's state** (`supervisor_definitions.state`, migration 0112): not set or `in_force`, `trying`, `failed`, `aside`. What answers is the highest version that is in force (`Definitions.current`); the settings page goes on from the newest that is not set aside (`Definitions.newest`).
+
+Routes: `POST /api/dashboard/supervisor/cases` (`again`, `aside`) and `POST /api/dashboard/supervisor/cases/force` (with the password); `GET /api/dashboard/supervisor/settings` carries `in_force` and `cases`.
+
 ## The plans
 
 | Plan | About | Built |

@@ -90,7 +90,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0109 keeps a ticket for every call to a model.
     # 0110 keeps when a waiting call last asked for its turn.
     # 0111 keeps what the administrator said of a run's place in the line.
-    assert (head, parent) == ("0111", "0110")
+    # 0112 keeps where a version of the supervisor's definition stands, and its cases.
+    assert (head, parent) == ("0112", "0111")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -214,8 +215,12 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert {"retirement_search", "retirement_accepted"} <= replaced
     assert "project_deployments" in inspect(engine).get_table_names()
     assert "found" in {c["name"] for c in inspect(engine).get_columns("project_services")}
-    assert "model_call_marks" in inspect(engine).get_table_names()
+    assert "supervisor_case_runs" in inspect(engine).get_table_names()
     command.downgrade(config, parent)
+    assert "supervisor_case_runs" not in inspect(engine).get_table_names()
+    assert "state" not in {c["name"] for c in inspect(engine).get_columns("supervisor_definitions")}
+    assert "model_call_marks" in inspect(engine).get_table_names()
+    command.downgrade(config, "0110")
     assert "model_call_marks" not in inspect(engine).get_table_names()
     assert "seen_at" in {c["name"] for c in inspect(engine).get_columns("model_calls")}
     command.downgrade(config, "0109")

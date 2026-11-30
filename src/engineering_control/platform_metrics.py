@@ -26,7 +26,7 @@ from engineering_control.db.models import (
     WorkQueue,
 )
 from engineering_control.health import sample
-from engineering_control.sandbox.runs import ACTIVE, CONVERSATION
+from engineering_control.sandbox.runs import ACTIVE, CASE, CONVERSATION
 
 ENDED: Final = ("succeeded", "failed", "cancelled")
 ACCOUNT_STATES: Final = ("signed_out", "unchecked", "ready", "limited", "sign_in_required")
@@ -71,7 +71,7 @@ def unavailable() -> list[str]:
 def platform_metrics(sessions: sessionmaker[Session], *, now: datetime | None = None) -> list[str]:
     moment = now or datetime.now(UTC)
     with sessions() as session:
-        work = SandboxRun.kind != CONVERSATION
+        work = SandboxRun.kind.not_in((CONVERSATION, CASE))
         active = _by_state(
             session,
             select(SandboxRun.state, func.count())

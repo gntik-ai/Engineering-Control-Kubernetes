@@ -885,6 +885,22 @@ class ServiceSortInput(PlainChangeInput):
     place: Literal["old", "keep", "capability", "migration", "passing"] | None = None
 
 
+class SupervisorCasesInput(PlainChangeInput):
+    """What the administrator does with a version of the supervisor's definition and
+    its written cases: run them again, or set the version aside."""
+
+    action: Literal["again", "aside"]
+    version: int = Field(ge=0, le=1_000_000)
+
+
+class SupervisorForceInput(PlainChangeInput):
+    """Put a version in force although a written case did not pass. It decides what the
+    supervisor does without asking, so it needs the password again."""
+
+    version: int = Field(ge=1, le=1_000_000)
+    current_password: str = Field(min_length=1, max_length=128)
+
+
 class IssueTypeRunInput(PlainChangeInput):
     """A run that asks what type issues are: over the ones with no type, or the trial
     over tagged ones with the tag hidden."""

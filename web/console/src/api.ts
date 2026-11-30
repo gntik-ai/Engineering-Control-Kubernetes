@@ -870,6 +870,27 @@ export interface SupervisorDefinition {
   operations: { enabled: boolean; per_hour: number };
   note: string | null;
   saved_at: string | null;
+  /** Whether it answers: in force, being tried on its written cases, failed on one, or set aside. */
+  state: SupervisorVersionState;
+  /** Put in force by the administrator although a case did not pass. */
+  forced: boolean;
+}
+
+export type SupervisorVersionState = 'in_force' | 'trying' | 'failed' | 'aside';
+
+/** A written case: a request, what must come of it, and how the version tried last stands on it. */
+export interface SupervisorCase {
+  key: string;
+  title: string;
+  asks: string;
+  must: string;
+  state: 'waiting' | 'running' | 'passed' | 'failed' | 'error' | null;
+  detail: string | null;
+  reply: string | null;
+  run_id: string | null;
+  ended_at: string | null;
+  did: string[];
+  queues: { name: string; kind: string | null; state: string; project: string | null; items: (number | null)[] }[];
 }
 
 /** Trouble with the work that the platform noticed, and what the supervisor made of it. */
@@ -903,8 +924,18 @@ export interface SupervisorTool {
 }
 
 export interface SupervisorSettings {
+  /** The version saved last and not set aside: what the editor goes on from. */
   definition: SupervisorDefinition;
-  versions: { version: number; note: string | null; saved_at: string | null }[];
+  /** The version that answers. */
+  in_force: number;
+  cases: { version: number | null; cases: SupervisorCase[]; running: boolean; passed: number; tried: number };
+  versions: {
+    version: number;
+    note: string | null;
+    saved_at: string | null;
+    state: SupervisorVersionState;
+    forced: boolean;
+  }[];
   catalogue: SupervisorTool[];
   providers: string[];
   accounts: { id: string; name: string; provider: string; state: string }[];

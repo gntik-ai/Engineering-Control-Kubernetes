@@ -82,6 +82,7 @@ from engineering_control.sandbox.queues import Budgets, Queues
 from engineering_control.sandbox.runs import Runs
 from engineering_control.sandbox.triggers import Triggers
 from engineering_control.security.redaction import SecretRedactor
+from engineering_control.supervisor.cases import Cases
 from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.definition import Definitions
 from engineering_control.supervisor.operations import Operations
@@ -258,6 +259,7 @@ class DashboardRepository:
         self.triggers = Triggers(self.sessions, self.runs, self.budgets)
         self.definitions = Definitions(self.sessions)
         self.conversation = Conversation(self.sessions, self.definitions)
+        self.cases = Cases(self.sessions, self.definitions, self.conversation.note)
         self.operations = Operations(self.sessions, self.conversation)
         # The console decides on what the supervisor proposed and reads its record; the
         # supervisor's own calls go through the tool service.
