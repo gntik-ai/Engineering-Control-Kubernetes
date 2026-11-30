@@ -92,6 +92,8 @@ Done when: on a copy of a project's backlog, the supervisor makes a queue of eac
 - **Started as before:** on the administrator's word.
 - **A definition that was saved before** keeps working: what it said of the old tool (on or off, confirmed or not) holds for the new one, and the skill "Order a queue" follows the platform's new wording where the administrator never changed it. One they rewrote is left as they wrote it.
 
+**Read on live after the deploy (image d9736acd), nothing pressed.** The supervisor's definition in force is still version 4, as saved on 13 November. It now offers `make_queue`, carried out at once as `propose_queue` was, and no longer the old tool. Its skill "Order a queue" reads as the platform's new one: it had never been changed. No skill and no part of the prompt names the old tool.
+
 **What this means for Falcone today.** Its 7 open bugs are bugs by their label and none has a severity: `make_queue` leaves all 7 out and says "Give the bug a severity first". Either they are given one, or Q2 makes showing a bug on staging what confirms it (open decision 2).
 
 **Still to build in Q1.** The classification of issues that carry no tag, by a decision model and the judge, with its trial on issues that do carry one; the labels to GitHub in a batch to approve; the written cases the supervisor is tried against. Until the first of these is there, an issue with no tag is left out of a queue and waits for the administrator to say what it is, as `classify_issue` lets the supervisor propose today.
