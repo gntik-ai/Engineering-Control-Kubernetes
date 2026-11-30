@@ -66,6 +66,8 @@ Done when: the review is in `docs/design`, a queue shows its type in the console
 
 **Q0 as built (30 November 2026).** The review is written: there is almost no history of runs to judge by (41 runs, 2 of Deliver issue, none of Fix a bug, no queue ever), so it is a reading with examples, and Q3's comparison has to be made on closed bugs with a known fix. Queues have a type (migration 0108); an issue's type says who said it; the two processes are records served with the supervisor's settings. One thing is not as planned: a queue of both types is shown as such and can still be started, because refusing would stop the queues made before types existed and those of an Epic's plan.
 
+**Read on live after the deploy (image 3527e703, migration 0108), nothing pressed.** The pages of queues, bugs, the backlog, runs and Coverage answer. The supervisor's settings carry the two processes: `make-queue` with 6 steps, all built, and `fix-bug` with 9, of which 5 are not built yet. There is no queue on live, so no type is shown there yet.
+
 ### Q1. The supervisor makes queues, and says what each issue is
 
 - **`make_queue`** in place of proposing one: the supervisor is given a request in words ("fix the open bugs of the console", "the next enhancements of Epic X") and makes the queue or the two queues it calls for. It chooses the type by what the request asks and by what the issues are; a request that covers both makes one queue of each.
