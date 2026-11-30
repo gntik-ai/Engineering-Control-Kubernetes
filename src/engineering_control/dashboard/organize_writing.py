@@ -136,7 +136,10 @@ SYSTEMS: Final = {
         "repository that lie closest to it (D1, D2 and so on), and Issues that are under "
         "no User Story and may be its work (L1, L2 and so on), each with whether it is "
         "open or closed. Answer one of four. done: the closed Issues you are shown did "
-        "what the User Story asks for; name them in evidence. written: work remains; give "
+        "what the User Story asks for; name them in evidence. Only a closed Issue shows "
+        "that work is done: a document says what is meant, not that it was done, and "
+        "when you hold the work to be done and no closed Issue you are shown did it, "
+        "answer unclear and say so in reason. written: work remains; give "
         "in items one to three Issues, each a piece of work that can be delivered by "
         "itself, with a title, under sentences two to four plain sentences saying what is "
         "to be done, and under done_when one to three sentences saying how it is known to "
@@ -149,7 +152,10 @@ SYSTEMS: Final = {
         "given the Epic (E), the User Stories that were under it and are closed (C1, C2 "
         "and so on), and the documents of the repository that lie closest to it (D1, D2 "
         "and so on). Answer one of four. done: the closed User Stories did what the Epic "
-        "is for; name them in evidence. written: something the Epic is for is not "
+        "is for; name them in evidence. Only a closed User Story shows that work is "
+        "done: a document says what is meant, not that it was done, and when you hold "
+        "the Epic to be done and no closed User Story you are shown did it, answer "
+        "unclear and say so in reason. written: something the Epic is for is not "
         "covered; give in items one to five User Stories, each with a title, under "
         "sentences two to four plain sentences saying what a user of the product can do "
         "and why, and under done_when one or two sentences saying how it is known to be "
@@ -173,6 +179,7 @@ JUDGE_SYSTEM: Final = (
 )
 KIND_SAID: Final = {"story": "User Story", "epic": "Epic", "doc": "Document", "issue": "Issue"}
 NOTHING: Final = "Nothing in these records says what would have to be done."
+UNSHOWN: Final = "It held the work to be done already, and named no closed record that shows it."
 
 
 def _brief(text: str | None, length: int) -> str:
@@ -448,18 +455,26 @@ class _Scope:
                 str(entry["label"]) for entry in listed if str(entry.get("note") or "") == "closed"
             }
             named = [entry for entry in named if entry["label"] in closed]
-            if not named:
-                raise Unusable("It said the work is done and named no closed record.")
-            kept.append(
-                {
-                    "side": "sentence",
-                    "item": 0,
-                    "part": "done",
-                    "text": reason or "The closed records named did what it asks for.",
-                    "found": True,
-                    "sources": [*named, *(e for e in by_label.values() if e["label"] in "SE")],
-                }
-            )
+            if named:
+                kept.append(
+                    {
+                        "side": "sentence",
+                        "item": 0,
+                        "part": "done",
+                        "text": reason or "The closed records named did what it asks for.",
+                        "found": True,
+                        "sources": [
+                            *named,
+                            *(e for e in by_label.values() if e["label"] in "SE"),
+                        ],
+                    }
+                )
+            else:
+                # It holds the work done and no closed record shows it: that is an
+                # answer, and one that cannot be told from here. It is kept as such,
+                # with what the model said, and the run goes on.
+                answer = "unclear"
+                reason = _brief(f"{UNSHOWN} {reason or ''}".strip(), 1000)
         elif answer == "nothing":
             kept.append(
                 {

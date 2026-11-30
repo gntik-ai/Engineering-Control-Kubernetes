@@ -70,6 +70,18 @@ Reported by the administrator on the list "Every link and proposal of this conne
 
 **Read on live (30 November 2026), nothing pressed.** The connection of falcone and falcone-serverless has 1,215 lines in 49 pages: 866 approved, 284 outdated and 65 waiting (28 links, 37 proposals of a new record and 8 changes to a text when first counted, 73 in all; the number fell while it was read, as lines were being decided). None is in doubt. Three pages were turned: the list stayed open, the browser loaded no document, and the top of the list was brought into view. The question of "Accept all pending" was read and closed with "Not now"; no change was sent.
 
+## Work a model holds done that no closed record shows (30 November 2026)
+
+**What happened on live.** A run of Organize, User Stories and Issues, of falcone stopped itself while writing Issues for User Stories that have none, at 20 of 225: "3 calls in a row failed, the last with: It said the work is done and named no closed record." The model had answered; the platform threw the answer away as unusable, counted it as a failed call, and after three in a row held the run as it does when an account cannot be asked.
+
+**Why the answer was given.** The rule is that only closed work shows that something is done: a "done" must name a closed Issue (for an Epic, a closed User Story) among the records shown. A project whose product was built before its Issues were kept has User Stories whose documents describe them as existing and no closed Issue that did them. For such a Story the model had no answer that fitted, said "done", and named a document or nothing.
+
+**What it is now.** The rule stays. A "done" that names no closed record is kept as "could not tell", with the sentence "It held the work to be done already, and named no closed record that shows it." in front of the model's own reason. It is a case before the administrator, in the group that is kept open together and never closed so; no second model is asked about it, as for every answer that cannot tell; and the run goes on. The model is also told so in the question: a document says what is meant, not that it was done, and where it holds the work done and no closed record did it, it answers that it cannot tell and says why.
+
+**What stays as it was.** Three calls in a row that fail still hold a run: an account that cannot be asked, an answer in no shape that can be read. An answer that names no record at all for what it writes is still thrown away.
+
+**Not done on live.** The held run was not resumed: that is the administrator's word. The three answers that were thrown away stand as failed and are asked again by the next run.
+
 ## The plans
 
 | Plan | About | Built |

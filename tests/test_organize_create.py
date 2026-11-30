@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
-from engineering_control.dashboard import ranking
+from engineering_control.dashboard import organize_writing, ranking
 from engineering_control.db.models import (
     BacklogItem,
     PlanningReview,
@@ -507,6 +507,53 @@ def test_what_does_not_pass_the_careful_review_waits_for_the_administrator(
         assert answer(twin, "leave").status_code == 200
         assert issues_of(repo, made["Themes"]) == []
         assert shown(client)["create"]["to_ask"] == 0
+    finally:
+        client.close()
+
+
+def test_work_held_done_that_no_closed_record_shows_is_a_case_and_the_run_goes_on(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        ready(repo, monkeypatch)
+        data = ids(repo)
+        plan(repo, data)
+        repo.delivery.refresh("falcone")
+        assert post(client, "review-settings", **SAVE).status_code == 200
+        first = candidates(client)[41][0]
+        assert post(client, "organize/stories-issues/runs").status_code == 200
+        # Three in a row hold the work done: one names nothing, one a document, one a
+        # record it was not shown. None names a closed Issue.
+        model = Hand(
+            {41: first, 42: first, 45: "none"},
+            {
+                "Unrelated work": WRITES["Unrelated work"],
+                "Themes": other("done", "D1"),
+                "Search": other("done"),
+                "Audit executions": other("done", "L9"),
+            },
+        )
+        carried(repo, model, repo.organize_issues)
+        after = shown(client)
+        # The run was not stopped by them, and nothing was made for them.
+        assert after["run"]["state"] not in ("held", "paused"), after["run"]
+        assert "calls in a row" not in (after["run"]["detail"] or "")
+        cases = {
+            line["subject"]["title"]: line
+            for line in lines(client, "needs_you")
+            if line["case"] == "unclear"
+        }
+        assert set(cases) == {"Themes", "Search", "Audit executions"}
+        for line in cases.values():
+            assert "could not tell" in line["reason"]
+            assert organize_writing.UNSHOWN + " It reads so." in line["reason"]
+        # No second model was asked about an answer that cannot tell.
+        checked = {subject for _model, subject, what in model.asked if what == "check"}
+        assert not checked & set(cases)
+        # The model is told what shows that work is done, and what to answer otherwise.
+        for kind in (organize_writing.NEW_ISSUES, organize_writing.NEW_STORIES):
+            assert "say so in reason" in organize_writing.SYSTEMS[kind]
     finally:
         client.close()
 
