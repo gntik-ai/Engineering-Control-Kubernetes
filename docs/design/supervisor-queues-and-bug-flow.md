@@ -81,6 +81,21 @@ Done when: the review is in `docs/design`, a queue shows its type in the console
 
 Done when: on a copy of a project's backlog, the supervisor makes a queue of each type from one request, every issue in it has a type and a reason, the ones in doubt are in "Needs you", and the written cases pass.
 
+**Q1, first part, as built (1 December 2026): the supervisor makes queues.**
+
+- **`make_queue` in place of `propose_queue`.** The supervisor gives the issues a request is about, in order, each with the reason for its place. It no longer says what a queue is for, and cannot put two types of work in one.
+- **The platform takes the steps that are its own,** the same way every time and with no model: `type`, `admit` and `make` of the process `make-queue`.
+  - *Type.* What a tag of the issue says: the administrator's word, the type on GitHub, a label, the title. Nothing is guessed.
+  - *Admit.* Left out, each with the reason: an issue that is closed; one in another queue under way; one that waits for approval; one nobody has typed; work on a service that is being replaced; a bug whose fix cannot start (no severity yet, a fix under way, no open issue on GitHub); an enhancement in no section whose flow delivers work.
+  - *Make.* One queue a type, each a draft: a request that covers bugs and enhancements makes two, named after what they are for. A bug that is admitted is put in the section Bugs, so that what runs for it is the flow that fixes a bug.
+- **What was left out is told and kept:** the supervisor is given every issue left out with its reason, to say to the administrator, and the line of its record says so too. Where none of the issues can be queued, nothing is made and the call is refused with the reasons.
+- **Started as before:** on the administrator's word.
+- **A definition that was saved before** keeps working: what it said of the old tool (on or off, confirmed or not) holds for the new one, and the skill "Order a queue" follows the platform's new wording where the administrator never changed it. One they rewrote is left as they wrote it.
+
+**What this means for Falcone today.** Its 7 open bugs are bugs by their label and none has a severity: `make_queue` leaves all 7 out and says "Give the bug a severity first". Either they are given one, or Q2 makes showing a bug on staging what confirms it (open decision 2).
+
+**Still to build in Q1.** The classification of issues that carry no tag, by a decision model and the judge, with its trial on issues that do carry one; the labels to GitHub in a batch to approve; the written cases the supervisor is tried against. Until the first of these is there, an issue with no tag is left out of a queue and waits for the administrator to say what it is, as `classify_issue` lets the supervisor propose today.
+
 ### Q2. The staging environment, and whether the bug shows there (A)
 
 - **An environment of a project** (migration): its name (`staging`), where it runs, the Argo CD application that deploys it, the addresses it answers on, and how one signs in to it as a test user. Credentials are sealed in the database as the API keys are; the secrets operator is not used. The sandbox's network gains the environment's addresses for the steps that need them, and no others.

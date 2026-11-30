@@ -452,17 +452,24 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         modes=MODES,
     ),
     Tool(
-        "propose_queue",
+        "make_queue",
         "plan",
-        "Propose a queue",
-        "Propose an order to work on items of one project in. The queue is a draft the "
-        "administrator starts, reorders or discards; nothing runs until they start it. "
-        "Give the reason for the order as a whole and, for each item, why it stands where "
-        "it does: what it depends on, its risk, its priority.",
+        "Make queues from a request",
+        "Make the queues a request calls for, from issues of one project in the order "
+        "they are to be worked on. A queue holds one type of work: the bugs among the "
+        "issues go into a queue for bug fixing and the enhancements into one for "
+        "enhancement development, so a request that covers both makes two queues. The "
+        "platform says what type each issue is, by the tags it carries, and leaves out "
+        "what may not be worked on: an issue with no type yet, a closed one, one in "
+        "another queue, a bug that is not confirmed. Every issue left out is returned "
+        "with the reason: say them to the administrator. The queues are drafts: nothing "
+        "runs until they are started. Give the reason for the order as a whole and, for "
+        "each item, why it stands where it does: what it depends on, its risk, its "
+        "priority; for bugs, the most severe first.",
         _schema(
             {
                 "project": _PROJECT,
-                "name": {"type": "string", "maxLength": 120},
+                "name": {"type": "string", "maxLength": 100},
                 "reason": _REASON,
                 "items": {
                     "type": "array",
@@ -855,7 +862,7 @@ DEFAULT_SKILLS: Final[tuple[dict[str, Any], ...]] = (
     {
         "key": "order-a-queue",
         "name": "Order a queue",
-        "description": "Proposing the order in which to work on items.",
+        "description": "Making queues: which issues, and in what order to work on them.",
         "body": (
             "When asked what to work on next, or to queue up work:\n"
             "1. Read the open items of the project (list_items) and what is already "
@@ -864,11 +871,18 @@ DEFAULT_SKILLS: Final[tuple[dict[str, Any], ...]] = (
             "2. Order by, first, what other items depend on; then what is small and safe "
             "before what is large or risky; then what the administrator said matters "
             "most. When you cannot tell, keep the backlog's order and say so.\n"
-            "3. Propose the queue (propose_queue) with one reason for the whole order "
-            "and one per item. Keep it short: a queue of five items that will run is "
-            "better than one of thirty.\n"
-            "4. Tell the administrator the order and why. The queue is a draft: they "
-            "start it, reorder it or discard it. Start it yourself only if they asked."
+            "3. Make the queues (make_queue) with one reason for the whole order and one "
+            "per item. Give it the issues the request is about, bugs and enhancements "
+            "alike: it makes a queue for bug fixing and one for enhancement development, "
+            "and never puts the two in one. Do not say yourself what type an issue is and "
+            "do not leave issues out because you think they are of the wrong type: the "
+            "platform reads their type from their tags. Keep it short: a queue of five "
+            "items that will run is better than one of thirty.\n"
+            "4. Tell the administrator what was made, in what order and why, and every "
+            "issue that was left out with its reason. An issue with no type yet waits to "
+            "be classified; a bug that is not confirmed waits for its severity. The "
+            "queues are drafts: the administrator starts them, reorders them or discards "
+            "them. Start one yourself only if they asked."
         ),
         "enabled": True,
     },
@@ -965,6 +979,45 @@ DEFAULT_SKILLS: Final[tuple[dict[str, Any], ...]] = (
 )
 
 
+# A tool that was replaced by another: what a stored definition says of the old one
+# (whether it is on, and how it is confirmed) holds for the new one.
+RENAMED: Final = {"propose_queue": "make_queue"}
+# The instructions a skill of the platform's own had before a tool it names was
+# replaced. A stored skill that still reads so was never changed by the administrator:
+# it follows the platform's, so that it does not name a tool that is gone.
+FORMER_BODIES: Final[dict[str, tuple[str, ...]]] = {
+    "order-a-queue": (
+        "When asked what to work on next, or to queue up work:\n"
+        "1. Read the open items of the project (list_items) and what is already "
+        "queued or running (list_queues, list_runs). Leave out items that are in a "
+        "queue, have a run under way, or have no section whose flow can run.\n"
+        "2. Order by, first, what other items depend on; then what is small and safe "
+        "before what is large or risky; then what the administrator said matters "
+        "most. When you cannot tell, keep the backlog's order and say so.\n"
+        "3. Propose the queue (propose_queue) with one reason for the whole order "
+        "and one per item. Keep it short: a queue of five items that will run is "
+        "better than one of thirty.\n"
+        "4. Tell the administrator the order and why. The queue is a draft: they "
+        "start it, reorder it or discard it. Start it yourself only if they asked.",
+    ),
+}
+
+
+def current_skills(stored: Any) -> list[dict[str, Any]]:
+    """The stored skills, each as it holds today: one that still has the platform's
+    former instructions has the platform's present ones."""
+    own = {str(skill["key"]): skill for skill in DEFAULT_SKILLS}
+    found = []
+    for skill in stored or []:
+        skill = dict(skill)
+        key = str(skill.get("key") or "")
+        if key in own and str(skill.get("body") or "").strip() in FORMER_BODIES.get(key, ()):
+            skill["body"] = own[key]["body"]
+            skill["description"] = own[key]["description"]
+        found.append(skill)
+    return found
+
+
 def default_tools() -> dict[str, dict[str, Any]]:
     return {tool.name: {"enabled": True, "mode": tool.default_mode} for tool in CATALOGUE}
 
@@ -973,7 +1026,11 @@ def merged_tools(stored: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     """The stored choices over the catalogue: a tool the definition does not mention yet
     (it was added to the platform later) has its default."""
     merged = default_tools()
-    for name, choice in (stored or {}).items():
+    given = dict(stored or {})
+    for former, present in RENAMED.items():
+        if former in given and present not in given:
+            given[present] = given[former]
+    for name, choice in given.items():
         tool = TOOLS.get(name)
         if tool is None or not isinstance(choice, dict):
             continue
@@ -1123,7 +1180,7 @@ def _row(definition: SupervisorDefinition | None) -> dict[str, Any]:
     return {
         "version": definition.version,
         "prompt": definition.prompt,
-        "skills": [dict(skill) for skill in definition.skills or []],
+        "skills": current_skills(definition.skills),
         "tools": merged_tools(definition.tools),
         "providers": [name for name in definition.providers or [] if name in PROVIDERS]
         or list(PROVIDERS),

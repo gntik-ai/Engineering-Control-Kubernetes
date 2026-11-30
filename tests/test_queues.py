@@ -477,22 +477,46 @@ async def test_the_supervisor_proposes_a_queue_and_the_administrator_starts_it(w
     async def call(tool: str, /, **arguments: Any) -> str:
         return (await world.toolbox.call(run_id, definition, tool, arguments)).text
 
+    # Two enhancements, by their label; an issue nobody has typed; and a bug by its
+    # label that has no severity yet.
+    with world.sessions.begin() as session:
+        for index, labels in ((0, ["enhancement"]), (2, ["enhancement"]), (3, ["bug"])):
+            session.get_one(BacklogItem, world.items[index]).issue_labels = labels
     items = [
         {"item": str(world.items[2]), "reason": "The others build on it."},
         {"item": str(world.items[0]), "reason": "Small and safe."},
+        {"item": str(world.items[1]), "reason": "Asked for."},
+        {"item": str(world.items[3]), "reason": "It loses money."},
     ]
     said = await call(
-        "propose_queue",
+        "make_queue",
         project="falcone-workflow",
         name="Search first",
         reason="Dependencies first, then the small ones.",
         items=items,
     )
     assert said.startswith(
-        "Done: Propose the queue “Search first” for falcone-workflow with 2 items"
+        "Done: Make the queues “Search first” for falcone-workflow from 4 issues, one for "
+        "each type of work among them"
     )
+    made = json.loads(said[said.index("{") :])
+    # One queue, of the type its issues are, made by the steps of the process.
+    assert made["process"] == "make-queue"
+    assert [(q["kind"], q["says"], q["items"]) for q in made["queues"]] == [
+        ("enhancements", "Enhancement development", 2)
+    ]
+    # What was left out is said with the reason, and what said each issue's type.
+    assert [(entry["title"], entry["why"]) for entry in made["left_out"]] == [
+        ("Export to CSV", "untyped"),
+        ("Wrong total", "bug_not_ready"),
+    ]
+    assert made["types"][str(world.items[2])] == {"type": "enhancement", "by": "label"}
+    assert made["types"][str(world.items[1])] == {"type": None, "by": None}
+    record = world.toolbox.record(decisions_only=False)["items"][0]
+    assert record["tool"] == "make_queue" and record["detail"].startswith("Left out 2: “Export")
     (queue,) = json.loads(await call("list_queues", project="falcone-workflow"))
     assert (queue["state"], queue["proposed_by"]) == ("draft", "supervisor")
+    assert (queue["kind"], queue["holds"]) == ("enhancements", "enhancements")
     read = json.loads(await call("get_queue", queue=queue["id"]))
     assert read["reason"] == "Dependencies first, then the small ones."
     assert [(entry["title"], entry["reason"]) for entry in read["items"]] == [
@@ -531,10 +555,19 @@ async def test_the_supervisor_proposes_a_queue_and_the_administrator_starts_it(w
     assert paused["state"] == "paused"
     assert paused["pause_reason"] == "Paused by the supervisor: Two runs failed on the same test."
     assert (await call("pause_queue", queue=queue["id"], reason="Again.")).startswith("Refused:")
+    # None of the issues may be worked on: nothing is made, and it says why.
+    nothing = await call(
+        "make_queue",
+        project="falcone-workflow",
+        name="X",
+        reason="y",
+        items=[{"item": str(world.items[1]), "reason": "z"}],
+    )
+    assert nothing.startswith("Refused: None of these issues can be queued. “Export to CSV”")
     for tool, arguments in (
         ("get_queue", {"queue": str(uuid4())}),
         (
-            "propose_queue",
+            "make_queue",
             {
                 "project": "falcone-workflow",
                 "name": "X",
@@ -543,7 +576,7 @@ async def test_the_supervisor_proposes_a_queue_and_the_administrator_starts_it(w
             },
         ),
         (
-            "propose_queue",
+            "make_queue",
             {
                 "project": "falcone-workflow",
                 "name": "X",
@@ -552,7 +585,7 @@ async def test_the_supervisor_proposes_a_queue_and_the_administrator_starts_it(w
             },
         ),
         (
-            "propose_queue",
+            "make_queue",
             {
                 "project": "nothing",
                 "name": "X",

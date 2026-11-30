@@ -72,7 +72,7 @@ from engineering_control.github_app import GitHubApp, GitHubAppError
 from engineering_control.sandbox.deliver import ROUNDS_CEILING, rounds_of, toolchain_for
 from engineering_control.sandbox.queues import Queues
 from engineering_control.sandbox.runs import Runs
-from engineering_control.supervisor import advice
+from engineering_control.supervisor import advice, queue_making
 from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.definition import TOOLS
 from engineering_control.supervisor.learning import ProcessLearning, delivery_brief, draft_issue
@@ -154,6 +154,15 @@ def _uuid(value: Any, what: str) -> UUID:
 
 def _words(value: Any, limit: int = 600) -> str:
     return " ".join(str(value or "").split())[:limit]
+
+
+def _left_out(result: Any) -> str:
+    """The issues a tool left out of what it made, each with why, for the record."""
+    left = result.get("left_out") if isinstance(result, dict) else None
+    if not isinstance(left, list) or not left:
+        return ""
+    said = "; ".join(f"“{entry['title']}”: {entry['reason']}" for entry in left[:20])
+    return _words(f"Left out {len(left)}: {said}", 4000)
 
 
 def _when(value: datetime | None) -> str | None:
@@ -433,6 +442,8 @@ class Toolbox:
             summary=intent.summary,
             reason=reason,
             project=intent.project,
+            # What a queue was not made of is part of the record, with the reason.
+            **({"detail": left} if (left := _left_out(result)) else {}),
         )
         return Outcome(f"Done: {intent.summary} {_text(result)}")
 
@@ -811,7 +822,17 @@ class Toolbox:
             return [
                 {
                     key: queue[key]
-                    for key in ("id", "name", "project", "state", "proposed_by", "counts")
+                    for key in (
+                        "id",
+                        "name",
+                        "project",
+                        "state",
+                        # What type of work it holds: bugs, enhancements, or both.
+                        "kind",
+                        "holds",
+                        "proposed_by",
+                        "counts",
+                    )
                 }
                 for queue in self._queues().listing(project=arguments.get("project") or None)[
                     "items"
@@ -827,6 +848,8 @@ class Toolbox:
                         "name",
                         "project",
                         "state",
+                        "kind",
+                        "holds",
                         "at_once",
                         "proposed_by",
                         "reason",
@@ -1225,12 +1248,12 @@ class Toolbox:
                 f"Start work on “{_words(item['title'], 120)}” ({item['project']}).",
                 project=item["project"],
             )
-        if name == "propose_queue":
+        if name == "make_queue":
             project = str(arguments.get("project") or "")
             self.sections.of_project(project)  # refuses a project that does not exist
             items = arguments.get("items")
             if not isinstance(items, list) or not 1 <= len(items) <= 50:
-                raise ProjectInvalid("A queue is proposed with between 1 and 50 items")
+                raise ProjectInvalid("A queue is made of between 1 and 50 items")
             queued: list[str] = []
             for entry in items:
                 if not isinstance(entry, dict) or not _words(entry.get("reason")):
@@ -1243,8 +1266,9 @@ class Toolbox:
                 raise ProjectInvalid("Give the queue a name")
             more = f" and {len(queued) - 3} more" if len(queued) > 3 else ""
             return Intent(
-                f"Propose the queue “{_words(arguments.get('name'), 120)}” for {project} with "
-                f"{len(queued)} item{'s' if len(queued) != 1 else ''}: "
+                f"Make the queues “{_words(arguments.get('name'), 100)}” for {project} from "
+                f"{len(queued)} issue{'s' if len(queued) != 1 else ''}, one for each type "
+                "of work among them: "
                 f"{'; '.join(queued[:3])}{more}.",
                 project=project,
             )
@@ -1622,17 +1646,19 @@ class Toolbox:
                 run_id=run_id,
             )
             return {"incident": closed["id"], "state": closed["state"]}
-        if name == "propose_queue":
-            entries = arguments["items"]
-            made = self._queues().create(
+        if name == "make_queue":
+            # The platform's steps of the process: what type each issue is, which may
+            # be worked on, and one queue a type.
+            return queue_making.make(
+                self.sessions,
+                self._queues(),
                 str(arguments["project"]),
                 name=str(arguments["name"]),
-                item_ids=[UUID(str(entry["item"])) for entry in entries],
-                proposed_by="supervisor",
                 reason=str(arguments.get("reason") or ""),
-                reasons={UUID(str(entry["item"])): str(entry["reason"]) for entry in entries},
+                entries=[
+                    (UUID(str(entry["item"])), str(entry["reason"])) for entry in arguments["items"]
+                ],
             )
-            return {"queue": made["id"], "state": made["state"], "items": made["counts"]["total"]}
         if name == "reorder_queue":
             queue = self._queues().reorder(
                 UUID(str(arguments["queue"])), [UUID(str(item)) for item in arguments["items"]]
