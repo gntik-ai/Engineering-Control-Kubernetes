@@ -4,12 +4,13 @@ one question about each; nothing is linked until the administrator approves."""
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
-from engineering_control.dashboard import parent_choice
+from engineering_control.dashboard import parent_choice, review_budget
 from engineering_control.db.models import (
     BacklogItem,
     ChoiceReview,
@@ -275,6 +276,67 @@ def test_run_limits_and_failures(tmp_path: Path) -> None:
             assert not db.scalars(select(ChoiceReview).where(ChoiceReview.state == "queued")).all()
             assert db.get_one(ProjectReviewBudget, pid).reserved == 0
             assert len(db.scalars(select(ChoiceRun)).all()) == 3
+    finally:
+        client.close()
+
+
+def test_a_run_held_for_tokens_says_what_the_rest_of_it_needs(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        data = seed(repo)
+        pid = data["project"]
+        with repo.sessions.begin() as db:
+            db.add(ProjectReviewBudget(project_id=pid, token_limit=10, used=0, reserved=0))
+        model = Model({42: answer("none"), 45: answer("none")})
+        assert start(client).status_code == 200
+        run(repo, model)
+        held = listing(client)["run"]
+        with repo.sessions() as db:
+            needed = db.get_one(ProjectReviewBudget, pid).required
+        assert held["state"] == "held" and model.asked == [] and needed > 10
+        # What is short for the next question, and what both questions would hold: no
+        # answer says yet what one uses.
+        most = review_budget.about(2 * needed)
+        more = review_budget.about(2 * needed - 10)
+        assert held["detail"] == (
+            f"The project's review tokens are used up: 10 are left and the next question "
+            f"holds {needed:,}. Raise the limit by at least {needed - 10:,} tokens under "
+            f"Reviews, Settings. The rest of this run, 2 not asked about, is expected to "
+            f"use at most {most:,} tokens, at what a question holds: raise the limit by "
+            f"about {more:,} to ask them all."
+        )
+        # Raised by that, once, the run asks them all.
+        raised = post(client, "review-budget", expected_limit=10, token_limit=10 + more)
+        assert raised.status_code == 200 and raised.json()["required"] is None
+        resumed = post(client, f"orphans/runs/{held['id']}/control", action="resume")
+        assert resumed.status_code == 200, resumed.text
+        run(repo, model)
+        ended = listing(client)["run"]
+        assert (ended["state"], ended["done"], ended["detail"]) == ("complete", 2, "")
+
+        # Where records were answered, what each used is the measure, and the run's own
+        # limit is named where it comes first.
+        short = review_budget.ReviewBudgetHeld("Short.", required=16_542, room=542)
+        going = SimpleNamespace(total=2003, done=188, failed=2, spent=148_200, token_cap=1_000_000)
+        said = parent_choice.held_for(cast(ChoiceRun, going), 16_542, short)
+        assert said == (
+            "Short. The rest of this run, 1,813 not asked about, is expected to use about "
+            "1,500,000 tokens, at the 780 a record it used so far: raise the limit by about "
+            "1,500,000 to ask them all. The run stops before that at its own limit of "
+            "1,000,000 tokens; run again then for the rest."
+        )
+        # One record left, or a limit in dollars: nothing is added.
+        last = SimpleNamespace(total=5, done=4, failed=0, spent=900, token_cap=50_000)
+        assert parent_choice.held_for(cast(ChoiceRun, last), 400, short) == "Short."
+        dollars = review_budget.ReviewBudgetHeld("Over its dollars.")
+        assert parent_choice.held_for(cast(ChoiceRun, going), 400, dollars) == "Over its dollars."
+        assert [review_budget.about(n) for n in (0, 99, 100, 1_436_011, 15_000)] == [
+            0,
+            99,
+            100,
+            1_500_000,
+            15_000,
+        ]
     finally:
         client.close()
 

@@ -824,7 +824,7 @@ class ConnectionAnalysis:
                 if run is not None:
                     run.state, run.detail = "held", detail[:2000]
 
-    def defer_for_budget(self, key: UUID, token: UUID) -> None:
+    def defer_for_budget(self, key: UUID, token: UUID, why: str = "") -> None:
         with self.sessions.begin() as db:
             row = db.scalar(
                 select(ProjectConnection)
@@ -838,6 +838,7 @@ class ConnectionAnalysis:
                     run.state = "held"
                     run.detail = (
                         review_settings.over(db, row.owner_id)
+                        or why
                         or "The project's review tokens are used up."
                     )
 
@@ -914,8 +915,8 @@ class ConnectionAnalysis:
                     judge=second.model if second is not None else None,
                     used=_used(reply, second),
                 )
-        except review_budget.ReviewBudgetHeld:
-            await asyncio.to_thread(self.defer_for_budget, key, token)
+        except review_budget.ReviewBudgetHeld as held:
+            await asyncio.to_thread(self.defer_for_budget, key, token, str(held))
         except (ValueError, ModelError) as error:
             await asyncio.to_thread(self.failed, key, token, str(error))
         except Exception:  # noqa: BLE001 - keep the durable job available for retry

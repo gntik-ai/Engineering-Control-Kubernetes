@@ -1177,6 +1177,37 @@ def _prepare(sessions: sessionmaker[Session]) -> _Call | str:
         return _Call(run.id, review.id, project.id, asked, needed, first, free, phase)
 
 
+def held_for(run: ChoiceRun, needed: int, held: review_budget.ReviewBudgetHeld) -> str:
+    """Why a run is held, and where the project's tokens are why, what the rest of the
+    run is expected to use: the limit is then raised once, not for one question at a
+    time. A question holds far more than it uses, so what the run used for each record
+    so far is the measure, and what a question holds where none was answered yet."""
+    said = str(held)
+    left = run.total - run.done - run.failed
+    if held.required is None or left <= 1:
+        return said
+    asked = run.done + run.failed
+    measured = bool(asked and run.spent)
+    each = -(-run.spent // asked) if measured else needed
+    rest = left * each + (needed if measured else 0)
+    more = review_budget.about(max(rest - held.room, held.required - held.room, 1))
+    said += (
+        f" The rest of this run, {left:,} not asked about, is expected to use "
+        + (
+            f"about {review_budget.about(rest):,} tokens, at the {each:,} a record it used so far"
+            if measured
+            else f"at most {review_budget.about(rest):,} tokens, at what a question holds"
+        )
+        + f": raise the limit by about {more:,} to ask them all."
+    )
+    if run.spent + rest > run.token_cap:
+        said += (
+            f" The run stops before that at its own limit of {run.token_cap:,} tokens; "
+            "run again then for the rest."
+        )
+    return said
+
+
 def _admit(sessions: sessionmaker[Session], call: _Call) -> bool:
     """Hold the project's review tokens for the call and mark the run as asking."""
     try:
@@ -1185,7 +1216,7 @@ def _admit(sessions: sessionmaker[Session], call: _Call) -> bool:
         with sessions.begin() as db:
             run = _locked(db, call.run)
             if run is not None and run.state in ASKING:
-                run.state, run.detail = "held", str(held_back)
+                run.state, run.detail = "held", held_for(run, call.needed, held_back)
         return False
     with sessions.begin() as db:
         run = _locked(db, call.run)

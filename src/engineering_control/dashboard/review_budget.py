@@ -20,7 +20,20 @@ from engineering_control.models.service import ModelError, Models, Question, Rep
 
 
 class ReviewBudgetHeld(ProjectConflict):
-    """No provider request was admitted."""
+    """No provider request was admitted. Where the project's tokens are why, ``required``
+    is what the refused question holds and ``room`` what the project has left."""
+
+    def __init__(self, message: str, *, required: int | None = None, room: int = 0) -> None:
+        super().__init__(message)
+        self.required, self.room = required, room
+
+
+def about(tokens: int) -> int:
+    """A number of tokens as it is said of an estimate: two figures, rounded up."""
+    if tokens < 100:
+        return max(tokens, 0)
+    unit = int("1" + "0" * (len(str(tokens)) - 2))
+    return -(-tokens // unit) * unit
 
 
 def held_projects() -> Select[tuple[UUID]]:
@@ -122,10 +135,15 @@ def reserve(sessions: sessionmaker[Session], project_id: UUID, needed: int) -> i
             return needed
         row.required = row.required or needed
         required = row.required
+        room = max(row.token_limit - row.used - row.reserved, 0)
     # Commit the hold before reporting it. Every scheduler sees it after a restart.
+    # What is asked for is what is short: the limit is raised by that and the hold ends.
     raise ReviewBudgetHeld(
-        f"The project's review tokens are used up. Raise the limit by at least {required:,} "
-        "tokens under Reviews, Settings."
+        f"The project's review tokens are used up: {room:,} are left and the next question "
+        f"holds {required:,}. Raise the limit by at least {max(required - room, 1):,} tokens "
+        "under Reviews, Settings.",
+        required=required,
+        room=room,
     )
 
 
