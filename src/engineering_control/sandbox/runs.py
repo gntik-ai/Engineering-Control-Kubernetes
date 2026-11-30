@@ -210,6 +210,21 @@ def commands_of_project(project: ProjectRecord, toolchain: dict[str, Any]) -> di
     }
 
 
+def _accounts_of(step: SandboxStep) -> list[str]:
+    """The providers whose accounts a step takes, most wanted first. A step that is
+    paid by an API key takes an account with a key of the company whose client works:
+    Anthropic's for Claude, OpenAI's for ChatGPT."""
+    wanted = [name for name in str(step.provider or "").split(",") if name]
+    paid = (step.input or {}).get("paid")
+    if paid == "openrouter":
+        # Codex works there with a model of another maker, whatever subscription the
+        # step would otherwise have had.
+        return ["openrouter"]
+    if paid == "api":
+        return [API_OF[name] for name in wanted if name in API_OF]
+    return wanted
+
+
 def item_facts(item: BacklogItem) -> dict[str, Any]:
     """What a run carries about the item it works on beyond its text: its labels, where
     it comes from, and what a run made it as."""
@@ -416,6 +431,9 @@ class Runs:
             return {
                 "state": run.state,
                 "outcome": run.outcome,
+                # Whether it was given an account: until then it waits in the line,
+                # and the time it may take has not begun.
+                "sent": step is not None and step.account_id is not None,
                 "detail": (step.detail if step is not None else None) or run.detail,
                 "step_outcome": step.outcome if step is not None else None,
                 "output": dict(step.output) if step is not None and step.output else None,
@@ -1107,19 +1125,8 @@ class Runs:
             calls.quietly(session, calls.step_waits, step, asking, wanted_model)
             # A step may name the providers it accepts, most wanted first, and an account
             # it would rather have.
-            wanted = [name for name in step.provider.split(",") if name]
             preferred = str((step.input or {}).get("prefer_account") or "")
-            # A step that is paid by an API key takes an account with a key of the
-            # company whose client works: Anthropic's for Claude, OpenAI's for ChatGPT.
-            paid = (step.input or {}).get("paid")
-            if paid == "openrouter":
-                # Codex works there with a model of another maker, whatever subscription
-                # the step would otherwise have had.
-                accounts = ["openrouter"]
-            elif paid == "api":
-                accounts = [API_OF[name] for name in wanted if name in API_OF]
-            else:
-                accounts = wanted
+            accounts = _accounts_of(step)
             # An account that is the supervisor's own is given to no other work.
             run = session.get(SandboxRun, step.run_id)
             latest = session.scalar(
@@ -1178,6 +1185,18 @@ class Runs:
                     if account.state not in ("unchecked", "ready", "limited"):
                         continue
                 if running >= account.max_concurrent:
+                    continue
+                # The line: an account that has room goes to the call that joined
+                # first among those that would take it. A step that names its account
+                # is the administrator trying it, and does not wait behind the work.
+                if step.account_id is None and not calls.first_in_line(
+                    session,
+                    step,
+                    lambda other, found=account: (
+                        found.provider in _accounts_of(other)
+                        and other.account_id in (None, found.id)
+                    ),
+                ):
                     continue
                 step.account_id = account.id
                 # The step is the client's, whoever pays: what works in the sandbox is

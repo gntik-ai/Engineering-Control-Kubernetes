@@ -1082,18 +1082,24 @@ def room(db: Session, provider: str) -> int:
     return min(found, AT_ONCE_MOST)
 
 
-def _fits(db: Session, provider: str) -> bool:
+def _fits(db: Session, run: UUID, provider: str) -> bool:
     """Whether a run that has a question out may put another: only to a subscription,
-    whose answers take a minute each, and only while the questions out to it from all
-    runs are fewer than its accounts allow sandboxes at once."""
+    whose answers take a minute each, and only while it has fewer questions out or
+    waiting there than the subscription's accounts take at once. Which of the questions
+    of all runs are sent, and in what order, is the line's to say, where they wait for
+    an account: a run only keeps enough in it to take every turn it is given."""
     if not is_subscription(provider):
         return False
-    out = db.scalar(
+    mine = db.scalar(
         select(func.count())
         .select_from(ChoiceReview)
-        .where(ChoiceReview.claimed_at.is_not(None), ChoiceReview.asking == provider)
+        .where(
+            ChoiceReview.run_id == run,
+            ChoiceReview.claimed_at.is_not(None),
+            ChoiceReview.asking == provider,
+        )
     )
-    return (out or 0) < room(db, provider)
+    return (mine or 0) < room(db, provider)
 
 
 def _release(db: Session, now: datetime) -> None:
@@ -1104,6 +1110,10 @@ def _release(db: Session, now: datetime) -> None:
             ChoiceReview.claimed_at.is_not(None), ChoiceReview.claimed_at < now - LOST
         )
     ).all():
+        if key in _HELD:
+            # Asked by this process and not back yet: it may wait its turn in the line
+            # for longer than a call takes. What is lost is what nobody holds.
+            continue
         run = _locked(db, run_id) if run_id else None
         review = db.get(ChoiceReview, key)
         if review is None or review.claimed_at is None:
@@ -1152,11 +1162,11 @@ def _prepare(sessions: sessionmaker[Session]) -> _Call | str:
             .where(ChoiceRun.state.in_(ASKING), ChoiceRun.id.not_in(waiting_runs))
             .order_by(ChoiceRun.created_at, ChoiceRun.id)
         ).all()
-        # Looked up once: where no subscription has room, a run with a question out is
-        # left alone, without a lock on it.
-        spare = any(_fits(db, provider) for provider in SUBSCRIPTIONS)
+        # Looked up once: a run that has as many questions in the line as any
+        # subscription takes at once is left alone, without a lock on it.
+        most = max((room(db, provider) for provider in SUBSCRIPTIONS), default=0)
         for key in sorted(asking, key=lambda run: out.get(run, 0)):
-            if out.get(key, 0) and not spare:
+            if out.get(key, 0) >= max(most, 1):
                 continue
             found = _next(db, key)
             if found is not None:
@@ -1204,7 +1214,7 @@ def _next(db: Session, key: UUID) -> _Call | str | None:
             return None
         _finish(db, run, "complete")
         return _MOVED
-    if flying and not _fits(db, _asked_next(run, review)):
+    if flying and not _fits(db, run.id, _asked_next(run, review)):
         return None
     scope = spec.scope(db, project)
     child = scope.record(review.child_id)
@@ -1560,6 +1570,8 @@ async def tick(sessions: sessionmaker[Session], models: Models) -> bool:
 
 
 _SLOW: set[asyncio.Task[None]] = set()
+# The records whose question a task of this process is asking now.
+_HELD: set[UUID] = set()
 
 
 def _done(task: asyncio.Task[None]) -> None:
@@ -1570,9 +1582,23 @@ def _done(task: asyncio.Task[None]) -> None:
 
 async def _asked(sessions: sessionmaker[Session], models: Models, call: _Call) -> None:
     """Ask the question and record what came of it."""
+    _HELD.add(call.review)
     try:
+        await _answered(sessions, models, call)
+    finally:
+        _HELD.discard(call.review)
+
+
+async def _answered(sessions: sessionmaker[Session], models: Models, call: _Call) -> None:
+    try:
+        # A run waits in the line for as long as its turn takes: it keeps no claim that
+        # lapses meanwhile.
         with calls.asking(
-            call.workflow, project=call.project, run=call.run, about=call.phase or "answer"
+            call.workflow,
+            project=call.project,
+            run=call.run,
+            about=call.phase or "answer",
+            patient=True,
         ):
             reply = await models.ask(call.asked, retry=False)
     except ModelError as error:

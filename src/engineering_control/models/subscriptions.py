@@ -9,6 +9,7 @@ the same shape as any other; what it cost is nothing beyond the subscription.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from typing import Any, Final, Protocol
 from uuid import UUID
@@ -18,8 +19,15 @@ from engineering_control.models import shape
 # The clients a subscription is used through, as their accounts are called.
 SUBSCRIPTIONS: Final = ("claude", "chatgpt")
 CALLED: Final = {"claude": "Claude subscription", "chatgpt": "ChatGPT subscription"}
-# A review holds a question for eight minutes at most before it takes it for lost.
+# How long a question may take once it is sent: a sandbox starts, and the client answers.
 WAIT_SECONDS: Final = 420
+# How long a question waits in the line for an account, for an asker that keeps a claim
+# of its own that would lapse meanwhile. An asker that says it is patient waits for as
+# long as its turn takes.
+LINE_SECONDS: Final = 600
+# While it waits, how often it is looked whether an account of the subscription is still
+# signed in: one that is not gives no turn at all.
+READY_EVERY: Final = 30.0
 POLL_SECONDS: Final = 2.0
 ENDED: Final = ("succeeded", "failed", "cancelled")
 # What ended a question because of the account, and not because of the question.
@@ -74,35 +82,61 @@ async def ask(
     Returns the answer as data, its text, the account and the tokens it counted."""
     if not await asyncio.to_thread(runs.subscription_ready, provider):
         raise Refused("no_account", f"No {CALLED.get(provider, provider)} is signed in.")
-    started = time.monotonic()
+    began = time.monotonic()
     # Who asks goes with the question: its ticket is written where it takes an account.
     from engineering_control.models import calls
 
     asked = calls.who()
+    called = CALLED.get(provider, provider)
     run = await asyncio.to_thread(
         runs.start_question,
         provider=provider,
         model=model,
         system=system,
         prompt=prompt,
-        title=f"A question to {CALLED.get(provider, provider)}",
+        title=f"A question to {called}",
         **({"who": asked.as_data()} if asked is not None else {}),
     )
+    line = None if asked is not None and asked.patient else float(LINE_SECONDS)
+    # The time it may take is counted from when it is sent, not while it waits its turn.
+    sent: float | None = None
+    looked = began
     try:
         while True:
             found = await asyncio.to_thread(runs.question_state, run)
             if found["state"] in ENDED:
                 break
-            if time.monotonic() - started > wait:
+            now = time.monotonic()
+            # A run that does not say whether it was sent is taken as sent at once.
+            if sent is None and found.get("sent", True):
+                sent = now
+            if sent is not None and now - sent > wait:
                 await asyncio.to_thread(runs.request_cancel, run)
                 raise Refused(
                     "busy",
-                    f"The {CALLED.get(provider, provider)} did not answer within "
-                    f"{int(wait // 60)} minutes: no sandbox or no account was free.",
+                    f"The {called} did not answer within {int(wait // 60)} minutes of being asked.",
                 )
+            if sent is None and line is not None and now - began > line:
+                await asyncio.to_thread(runs.request_cancel, run)
+                raise Refused(
+                    "busy",
+                    f"The {called} had no account free within {int(line // 60)} minutes: "
+                    "other calls were in front. It is asked again later.",
+                )
+            if sent is None and now - looked > READY_EVERY:
+                looked = now
+                if not await asyncio.to_thread(runs.subscription_ready, provider):
+                    await asyncio.to_thread(runs.request_cancel, run)
+                    raise Refused("no_account", f"No {called} is signed in any more.")
             await asyncio.sleep(poll)
+    except asyncio.CancelledError:
+        # Whoever asked gave up: the question leaves the line, or its sandbox is stopped.
+        with contextlib.suppress(Exception):
+            runs.request_cancel(run)
+        raise
     finally:
         await asyncio.to_thread(runs.forget_question, run)
+    started = sent if sent is not None else began
     output = found.get("output") or {}
     text = str(output.get("answer") or "")
     if found["state"] != "succeeded" or not text:

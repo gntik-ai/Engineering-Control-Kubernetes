@@ -88,7 +88,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0107 keeps the question that is out about each record of a run: several at once.
     # 0108 keeps what type of work a queue holds, and who said what type an issue is.
     # 0109 keeps a ticket for every call to a model.
-    assert (head, parent) == ("0109", "0108")
+    # 0110 keeps when a waiting call last asked for its turn.
+    assert (head, parent) == ("0110", "0109")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -212,8 +213,10 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert {"retirement_search", "retirement_accepted"} <= replaced
     assert "project_deployments" in inspect(engine).get_table_names()
     assert "found" in {c["name"] for c in inspect(engine).get_columns("project_services")}
-    assert "model_calls" in inspect(engine).get_table_names()
+    assert "seen_at" in {c["name"] for c in inspect(engine).get_columns("model_calls")}
     command.downgrade(config, parent)
+    assert "seen_at" not in {c["name"] for c in inspect(engine).get_columns("model_calls")}
+    command.downgrade(config, "0108")
     assert "model_calls" not in inspect(engine).get_table_names()
     assert "kind" in {c["name"] for c in inspect(engine).get_columns("work_queues")}
     said = {"type_by", "type_at"}

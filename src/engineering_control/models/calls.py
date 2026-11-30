@@ -33,6 +33,11 @@ LOG = structlog.get_logger(__name__)
 QUESTION: Final = "question"
 STEP: Final = "step"
 OPEN: Final = ("waiting", "out")
+# A call that waits asks for its turn at every pass of the launcher. One that has not
+# asked for this long holds no place in the line: what asked for it is gone.
+ASKS_WITHIN: Final = timedelta(minutes=2)
+# How often the time it last asked is written.
+SEEN_EVERY: Final = timedelta(seconds=20)
 # How long tickets are kept, and how many the page reads at most.
 KEPT: Final = timedelta(days=30)
 READ: Final = 5000
@@ -40,15 +45,20 @@ READ: Final = 5000
 
 @dataclass(frozen=True)
 class Who:
-    """Who asks: the review or kind of run, its project and run, and what for."""
+    """Who asks: the review or kind of run, its project and run, and what for.
+    ``patient`` says the asker waits in the line for as long as its turn takes: a run
+    that keeps no claim that would lapse meanwhile."""
 
     workflow: str
     project: UUID | None = None
     run: UUID | None = None
     about: str = ""
+    patient: bool = False
 
     def as_data(self) -> dict[str, str]:
-        return {key: str(value) for key, value in asdict(self).items() if value}
+        return {
+            key: str(value) for key, value in asdict(self).items() if value and key != "patient"
+        }
 
     @staticmethod
     def of(data: Any) -> Who | None:
@@ -75,14 +85,19 @@ def who() -> Who | None:
 
 @contextlib.contextmanager
 def asking(
-    workflow: str, *, project: UUID | None = None, run: UUID | None = None, about: str = ""
+    workflow: str,
+    *,
+    project: UUID | None = None,
+    run: UUID | None = None,
+    about: str = "",
+    patient: bool = False,
 ) -> Iterator[None]:
     """What is asked inside is asked by this. An asker that is named already, further
     out, keeps its name: it knows better what the call is for."""
     if _WHO.get() is not None:
         yield
         return
-    token = _WHO.set(Who(workflow[:64], project, run, about[:300]))
+    token = _WHO.set(Who(workflow[:64], project, run, about[:300], patient))
     try:
         yield
     finally:
@@ -178,7 +193,44 @@ def step_waits(db: Session, step: SandboxStep, run: Any, model: str) -> ModelCal
             joined_at=datetime.now(UTC),
         )
         db.add(ticket)
+    now = datetime.now(UTC)
+    seen = ticket.seen_at
+    if seen is None or seen.replace(tzinfo=UTC) < now - SEEN_EVERY:
+        ticket.seen_at = now
     return ticket
+
+
+def first_in_line(db: Session, step: SandboxStep, accepts: Any) -> bool:
+    """Whether no call that joined the line before this step's waits for the same
+    account. ``accepts`` says of another step whether it would take the account in
+    question. A call nobody asks for any more, or whose step or run is no longer
+    waiting, holds no place."""
+    mine = db.scalar(
+        select(ModelCall).where(ModelCall.step_id == step.id, ModelCall.state == "waiting")
+    )
+    if mine is None:
+        # Its ticket could not be written: nothing holds it back.
+        return True
+    asked_since = datetime.now(UTC) - ASKS_WITHIN
+    earlier = db.execute(
+        select(ModelCall, SandboxStep)
+        .join(SandboxStep, SandboxStep.id == ModelCall.step_id)
+        .where(
+            ModelCall.door == STEP,
+            ModelCall.state == "waiting",
+            ModelCall.id != mine.id,
+            ModelCall.joined_at <= mine.joined_at,
+            ModelCall.seen_at >= asked_since,
+            SandboxStep.state == "pending",
+        )
+        .order_by(ModelCall.joined_at, ModelCall.id)
+    ).all()
+    for ticket, other in earlier:
+        if ticket.joined_at == mine.joined_at and str(ticket.id) > str(mine.id):
+            continue
+        if accepts(other):
+            return False
+    return True
 
 
 def step_sent(
@@ -380,7 +432,9 @@ def listing(sessions: sessionmaker[Session], *, hours: int = 24) -> dict[str, An
         return {
             "hours": hours,
             "since": _when(since),
-            "holding": False,
+            # Calls to a subscription wait their turn for an account, in the order they
+            # joined. Calls to an API account are not held back yet.
+            "holding": True,
             "lanes": shown,
             "open": open_now,
             "recent": [row(ticket) for ticket in tickets if ticket.state not in OPEN][:100],

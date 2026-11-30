@@ -489,6 +489,13 @@ def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow
             assert out.asking == "chatgpt" and out.held > 0
             out.claimed_at = datetime.now(UTC) - parent_choice.LOST - timedelta(minutes=1)
         used = budget()[0]
+        # While a task of this process still holds it, it is not lost however long it
+        # has been out: it may be waiting its turn in the line.
+        parent_choice._HELD.add(out.id)
+        assert parent_choice._prepare(repo.sessions) == parent_choice._IDLE
+        with repo.sessions() as db:
+            assert db.get_one(ChoiceReview, out.id).claimed_at is not None
+        parent_choice._HELD.discard(out.id)
         model = Waited()
         model.let_go.set()
         asyncio.run(drained(repo, model))

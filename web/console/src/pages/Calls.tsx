@@ -69,7 +69,7 @@ const KIND: Record<Lane['kind'], string> = {
 };
 const STATE: Record<Ticket['state'], { label: string; tone: 'info' | 'warning' | 'success' | 'destructive' | 'neutral' }> = {
   out: { label: 'Out', tone: 'info' },
-  waiting: { label: 'Waiting for an account', tone: 'warning' },
+  waiting: { label: 'Waiting its turn', tone: 'warning' },
   done: { label: 'Came back', tone: 'success' },
   failed: { label: 'Failed', tone: 'destructive' },
   lost: { label: 'Lost', tone: 'neutral' },
@@ -147,8 +147,9 @@ export function CallsPage() {
     <Page title="Calls">
       <p className="text-[13px] text-muted-foreground">
         Every call to a model leaves a ticket here: who asked, which model through which account, when it was sent
-        and when it came back. Nothing is held back yet. From what this page counts, the width of each account’s
-        lane is set: how many calls are out to it at once.
+        and when it came back. A call to a subscription waits its turn: an account takes as many at once as it is
+        set to under Accounts (“Sandboxes at once”), and when one comes back the call that joined first is sent. A
+        call to an API key is not held back yet.
         {data && data.unnamed > 0
           ? ` ${whole(data.unnamed)} of the last day’s ${whole(data.counted)} calls did not say who asked.`
           : ''}

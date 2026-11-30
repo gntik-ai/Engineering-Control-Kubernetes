@@ -584,10 +584,14 @@ def test_an_account_is_leased_only_while_it_is_free_signed_in_and_not_paused(wor
     lease = world.runs.lease(first)
     assert lease is not None and lease.account_id == one and lease.keeps_home is False
     world.runs.step_started(first, "run-x-1-1")
-    assert world.runs.lease(step("claude")) is None, "one is busy, the others cannot be used"
-    assert world.runs.lease(step("chatgpt")) is None, "no account of that provider"
+    second, other = step("claude"), step("chatgpt")
+    assert world.runs.lease(second) is None, "one is busy, the others cannot be used"
+    assert world.runs.lease(other) is None, "no account of that provider"
     world.runs.step_finished(first, state="succeeded", outcome="ok", detail=None)
-    assert world.runs.lease(step("claude")) is not None
+    # The account is free again, and goes to the step that waited first: one that
+    # comes later does not take it from in front of it.
+    assert world.runs.lease(step("claude")) is None
+    assert world.runs.lease(second) is not None
 
     # A step that names its account gets it even when paused, but not without a sign-in.
     named = world.runs.lease(step("claude", two))
@@ -599,7 +603,7 @@ def test_an_account_is_leased_only_while_it_is_free_signed_in_and_not_paused(wor
     ended = world.account(
         "ChatGPT one", "chatgpt", state="limited", limited_until=NOW - timedelta(days=1)
     )
-    lease = world.runs.lease(step("chatgpt"))
+    lease = world.runs.lease(other)
     assert lease is not None and lease.account_id == ended and lease.keeps_home is True
 
 

@@ -13,7 +13,7 @@ import pytest
 
 from engineering_control.dashboard import parent_choice, review_flows
 from engineering_control.db.models import ProviderAccount, SandboxRun, SandboxStep
-from engineering_control.models import subscriptions
+from engineering_control.models import calls, subscriptions
 from engineering_control.models.providers import family_of, maker
 from engineering_control.models.service import ModelError, Models, Question
 from engineering_control.sandbox import question
@@ -158,6 +158,97 @@ def test_the_model_client_asks_a_subscription_through_a_sandbox() -> None:
     with pytest.raises(subscriptions.Refused) as late:
         asyncio.run(ask(slow, wait=0.0))
     assert late.value.label == "busy" and len(slow.cancelled) == 1 and len(slow.forgotten) == 1
+
+
+class Line(Sandboxes):
+    """A question that waits in the line for a while before it is given an account."""
+
+    def __init__(self, answer: str | None, *, sent_after: int, after: int) -> None:
+        super().__init__(answer, after=after)
+        self.sent_after = sent_after
+
+    def question_state(self, run_id: UUID) -> dict[str, Any]:
+        found = super().question_state(run_id)
+        return {**found, "sent": self.looked >= self.sent_after}
+
+
+def test_a_question_waits_its_turn_and_its_time_is_counted_from_when_it_is_sent(
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(subscriptions, "POLL_SECONDS", 0.01)
+
+    def ask(runs: Any, *, wait: float = 0.15, patient: bool = False) -> Any:
+        async def go() -> Any:
+            with calls.asking("coverage", patient=patient):
+                return await subscriptions.ask(
+                    runs,
+                    "claude",
+                    "sonnet",
+                    "You sort.",
+                    "The record.",
+                    SCHEMA,
+                    wait=wait,
+                    poll=0.01,
+                )
+
+        return asyncio.run(go())
+
+    # In the line for longer than a call may take, then answered soon after it is sent:
+    # the wait for its turn is not held against it.
+    waited = Line('{"place": "old"}', sent_after=40, after=45)
+    found = ask(waited, patient=True)
+    assert found["data"] == {"place": "old"} and waited.cancelled == []
+    assert found["seconds"] < 0.15, "counted from when it was sent"
+
+    # Sent, and no answer within the time a call may take: that is the call's failure.
+    slow = Line('{"place": "old"}', sent_after=1, after=10_000)
+    with pytest.raises(subscriptions.Refused) as late:
+        ask(slow, patient=True)
+    assert late.value.label == "busy" and "of being asked" in late.value.detail
+    assert len(slow.cancelled) == 1
+
+    # An asker that keeps a claim of its own waits in the line for a while only, and
+    # is told to ask again; one that is patient is not.
+    monkeypatch.setattr(subscriptions, "LINE_SECONDS", 0.1)
+    never = Line('{"place": "old"}', sent_after=10_000, after=10_000)
+    with pytest.raises(subscriptions.Refused) as full:
+        ask(never)
+    assert full.value.label == "busy" and "other calls were in front" in full.value.detail
+    assert len(never.cancelled) == 1
+    patient = Line('{"place": "old"}', sent_after=30, after=32)
+    assert ask(patient, patient=True)["data"] == {"place": "old"}
+
+    # The subscription is signed out while the question waits: it has no turn to wait for.
+    monkeypatch.setattr(subscriptions, "READY_EVERY", 0.0)
+    signed_out = Line('{"place": "old"}', sent_after=10_000, after=10_000)
+
+    def ready(provider: str) -> bool:
+        return signed_out.looked < 3
+
+    signed_out.subscription_ready = ready  # type: ignore[method-assign]
+    with pytest.raises(subscriptions.Refused) as nobody:
+        ask(signed_out, patient=True)
+    assert nobody.value.label == "no_account" and len(signed_out.cancelled) == 1
+
+    # Whoever asked gives up: the question leaves the line.
+    given_up = Line('{"place": "old"}', sent_after=10_000, after=10_000)
+
+    async def stop() -> None:
+        with calls.asking("coverage", patient=True):
+            task = asyncio.create_task(
+                subscriptions.ask(
+                    given_up, "claude", "sonnet", "You sort.", "The record.", SCHEMA, poll=0.01
+                )
+            )
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(stop())
+    assert len(given_up.cancelled) == 1
+    # Who asked went with every question, for its ticket.
+    assert given_up.started[0]["who"] == {"workflow": "coverage"}
 
 
 def test_a_question_is_a_run_of_its_own_kind_and_no_work(world: Any) -> None:  # noqa: F811

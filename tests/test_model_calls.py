@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from engineering_control.db.models import ModelCall, ProviderAccount
+from engineering_control.db.models import ModelCall, ProviderAccount, SandboxRun, SandboxStep
 from engineering_control.models import calls
 from engineering_control.models.providers import BY_KEY
 from engineering_control.models.service import Models, Question, _Held
@@ -155,7 +155,7 @@ def test_a_step_that_takes_an_account_leaves_a_ticket_and_says_how_long_it_waite
     unsent = next(lane for lane in shown["lanes"] if lane["kind"] == "waiting")
     assert (unsent["provider"], unsent["waiting"]) == ("claude", 1)
     assert [entry["state"] for entry in shown["open"]] == ["out", "waiting"]
-    assert shown["holding"] is False and shown["unnamed"] == 0
+    assert shown["holding"] is True and shown["unnamed"] == 0
 
     # The first comes back: its ticket is closed, and the second is sent.
     world.runs.step_finished(first, state="succeeded", outcome="answered", detail=None)
@@ -173,6 +173,82 @@ def test_a_step_that_takes_an_account_leaves_a_ticket_and_says_how_long_it_waite
     lane = next(lane for lane in shown["lanes"] if lane["id"] == str(account_id))
     assert (lane["calls"], lane["failed"], lane["out"], lane["most_at_once"]) == (2, 1, 0, 1)
     assert shown["open"] == [] and len(shown["recent"]) == 2
+
+
+def test_an_account_with_room_goes_to_the_call_that_joined_the_line_first(
+    world: Any,  # noqa: F811
+) -> None:
+    with world.sessions.begin() as session:
+        account = ProviderAccount(
+            name="claude one",
+            provider="claude",
+            state="ready",
+            credential_generation=1,
+            max_concurrent=1,
+        )
+        other = ProviderAccount(
+            name="codex one", provider="chatgpt", state="ready", credential_generation=1
+        )
+        session.add_all([account, other])
+        session.flush()
+        account_id = account.id
+
+    def question(provider: str = "claude") -> Any:
+        run = world.runs.start_question(
+            provider=provider, model="m", system="s", prompt="p", title="Q"
+        )
+        return world.runs.work_of(run).step_id
+
+    first, second, third, fourth = question(), question(), question(), question()
+    assert world.runs.lease(first) is not None
+    world.runs.step_started(first, None)
+    # Asked for in another order than they came: the line keeps the order they joined.
+    for step in (second, third, fourth):
+        assert world.runs.lease(step) is None
+    world.runs.step_finished(first, state="succeeded", outcome="answered", detail=None)
+    assert world.runs.lease(fourth) is None and world.runs.lease(third) is None
+    assert world.runs.lease(second) is not None
+    world.runs.step_started(second, None)
+    # A call to another subscription is in another lane, and waits behind none of them.
+    assert world.runs.lease(question("chatgpt")) is not None
+    world.runs.step_finished(second, state="succeeded", outcome="answered", detail=None)
+
+    # A call nobody asks for any more holds no place: the next one is not kept waiting.
+    with world.sessions.begin() as session:
+        gone = session.scalars(select(ModelCall).where(ModelCall.step_id == third)).one()
+        gone.seen_at = datetime.now(UTC) - calls.ASKS_WITHIN - timedelta(seconds=5)
+    assert world.runs.lease(fourth) is not None
+    world.runs.step_started(fourth, None)
+    # It is still in the line, and has its turn when it asks again, before one that
+    # joined after it.
+    fifth = question()
+    assert world.runs.lease(third) is None, "the account takes one at a time"
+    world.runs.step_finished(fourth, state="succeeded", outcome="answered", detail=None)
+    assert world.runs.lease(fifth) is None
+    assert world.runs.lease(third) is not None
+    world.runs.step_started(third, None)
+
+    # A step that names its account is the administrator trying it: it waits for the
+    # account to have room, and behind no call of the line.
+    with world.sessions.begin() as session:
+        run = SandboxRun(kind="test", state="running", title="t", cancel_requested=False, data={})
+        session.add(run)
+        session.flush()
+        named = SandboxStep(
+            run_id=run.id,
+            position=1,
+            name="agent",
+            state="pending",
+            provider="claude",
+            account_id=account_id,
+            attempt=0,
+        )
+        session.add(named)
+        session.flush()
+        named_id = named.id
+    assert world.runs.lease(named_id) is None and world.runs.lease(fifth) is None
+    world.runs.step_finished(third, state="succeeded", outcome="answered", detail=None)
+    assert world.runs.lease(named_id) is not None
 
 
 def test_what_is_out_without_anything_behind_it_is_closed_and_old_tickets_go(
@@ -210,7 +286,7 @@ def test_the_calls_are_served_to_the_console(tmp_path: Any) -> None:
         found = client.get("/api/dashboard/calls?hours=1")
         assert found.status_code == 200, found.text
         body = found.json()
-        assert body["lanes"] == [] and body["open"] == [] and body["holding"] is False
+        assert body["lanes"] == [] and body["open"] == [] and body["holding"] is True
         assert client.get("/api/dashboard/calls?hours=100000").json()["hours"] == 168
     finally:
         client.close()

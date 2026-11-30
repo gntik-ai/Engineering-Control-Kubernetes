@@ -393,8 +393,9 @@ export function ReviewSettings({ project }: { project: string }) {
                 A run of a check takes these: it is started from its worklist without choosing anything. A model can be
                 one of an API account, or one a signed-in subscription&rsquo;s client takes (&ldquo;Claude
                 subscription&rdquo;, &ldquo;ChatGPT subscription&rdquo;): a subscription costs nothing a question and
-                answers in a sandbox, which takes about a minute each. A run puts as many questions to a subscription
-                at once as its accounts allow sandboxes (&ldquo;Sandboxes at once&rdquo;, under Accounts). The judge is
+                answers in a sandbox, which takes about a minute each. A subscription&rsquo;s account takes as many
+                questions at once as it is set to (&ldquo;Sandboxes at once&rdquo;, under Accounts); the others wait
+                their turn, in the order they were asked, whichever run they are of (see Calls). The judge is
                 asked the same question without seeing the answer and has to be of another maker than the model that
                 answers. Review evidence asks the model that answers too. The judge is asked in the other reviews as
                 well, wherever it is of another maker than the model that answered: the automatic planning reviews,

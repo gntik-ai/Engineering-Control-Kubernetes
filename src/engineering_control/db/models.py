@@ -1199,6 +1199,9 @@ class ModelCall(UUIDPrimaryKey, Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     outcome: Mapped[str] = mapped_column(String(40), default="", server_default="")
     tokens: Mapped[int | None] = mapped_column(BigInteger)
+    # While it waits: when it last asked for its turn (migration 0110). The line does
+    # not hold a place for a call nobody asks for any more.
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DocFolders(Base):

@@ -1,6 +1,6 @@
 # Queues by type, the bug-fixing flow on staging, a supervisor that follows and changes a run, and one line for the calls to models
 
-A development plan, 30 November 2026, with the line for the calls to models (L0 to L5) added the same day. Q0 and L0 are built; the rest is not. The review Q0 begins with is [flows-and-supervisor-review.md](flows-and-supervisor-review.md).
+A development plan, 30 November 2026, with the line for the calls to models (L0 to L5) added the same day. Q0, L0 and L1 are built; the rest is not. The review Q0 begins with is [flows-and-supervisor-review.md](flows-and-supervisor-review.md).
 
 ## What is asked for
 
@@ -188,6 +188,21 @@ Where it goes wrong today.
 - **What it replaces.** The rule built this morning, by which a run counted the questions out to a subscription itself, goes: a run asks for as many tickets as it has records ready, and the line decides how many are out.
 
 Done when: with Organize, Coverage and a connection's run started together on a copy of a project, no more calls are out to a subscription than its lane is wide, none fails as busy, and all three end.
+
+**L1 as built (1 December 2026).**
+
+- **The order.** An account of a subscription that has room is given to the call that joined the line first, among the calls that would take it (migration 0110). Until now it went to whichever step asked at that moment. Questions of the reviews and the steps of flows wait in the same line, lane by lane: a call to another subscription waits behind none of them.
+- **The width** is the account's "Sandboxes at once", as before: 2 on both accounts on live.
+- **A call nobody asks for any more holds no place.** A waiting call asks for its turn at every pass of the launcher; one that has not asked for two minutes, or whose step is no longer waiting, is passed over, so that the line never stands behind something that is gone.
+- **The time a call may take is counted from when it is sent.** A question waited up to seven minutes in all, most of it for an account, and then failed as busy. It now has seven minutes from the moment it is given an account.
+- **How long it waits its turn.** A run of Organize or Coverage waits for as long as its turn takes: it keeps no claim that lapses meanwhile, and a question that waits is no longer taken for lost after eight minutes. The other reviews (Connections, the planning reviews, the evidence review) each keep a claim of their own that would lapse, so their questions wait ten minutes and are then asked again later, as a busy answer was until now. L2 and L4 lift that.
+- **A run keeps enough in the line to take every turn it is given:** as many questions out or waiting as the subscription takes at once, and no more. The rule of the morning of 30 November, which counted the questions of all runs, is gone: who is sent is the line's to say.
+- **Leaving the line.** A question whose asker gives up, or whose subscription is signed out while it waits, is taken out of the line.
+- **The administrator trying an account** ("Try") does not wait behind the work: it waits only for the account to have room.
+
+**Not built in L1, and where it comes:** turns between runs, so that a long run does not stand in front of a short one (L2); the line for API keys and a lane for one model (L3); tokens held only when a call is sent (L4). A question that a process had in the line when it was restarted is still sent once and answered for nobody: at most as many as an account takes at once for each run, and the run asks them again.
+
+**On the "done when":** tested with calls that wait and come back in every order named above. Three runs together on a copy of a project is not run here: it needs sandboxes and signed-in subscriptions, which only the cluster has. It is read on live when runs are resumed.
 
 ### L2. Whose turn it is
 
