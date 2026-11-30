@@ -7,6 +7,7 @@ import {
   ListOrdered,
   ListTodo,
   LogOut,
+  PhoneCall,
   Sparkles,
 } from '@gntik-ai/icons';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
@@ -17,6 +18,7 @@ import { NotFoundPage } from './pages/NotFound';
 import { ProjectPage } from './pages/Project';
 import { BacklogPage } from './pages/Backlog';
 import { ProjectsPage } from './pages/Projects';
+import { CallsPage } from './pages/Calls';
 import { BudgetsPage, LegacyQueue } from './pages/Queues';
 import { RunPage, RunsPage } from './pages/Runs';
 import { SupervisorPage } from './pages/Supervisor';
@@ -41,6 +43,7 @@ const navigation = (waiting: number): NavGroup[] => [
       { label: 'Projects', href: `${BASE}/projects`, icon: FolderKanban },
       { label: 'Backlog', href: `${BASE}/backlog`, icon: ListTodo },
       { label: 'Budgets', href: `${BASE}/budgets`, icon: ListOrdered },
+      { label: 'Calls', href: `${BASE}/calls`, icon: PhoneCall },
       { label: 'Runs', href: `${BASE}/runs`, icon: Bot },
       { label: 'Supervisor', href: `${BASE}/supervisor`, icon: Sparkles },
     ],
@@ -54,6 +57,7 @@ const ADMIN_VIEWS: Record<string, { title: string; Page: ComponentType }> = {
   [`${BASE}/project`]: { title: 'Project', Page: ProjectPage },
   [`${BASE}/backlog`]: { title: 'Backlog', Page: BacklogPage },
   [`${BASE}/budgets`]: { title: 'Budgets', Page: BudgetsPage },
+  [`${BASE}/calls`]: { title: 'Calls', Page: CallsPage },
   [`${BASE}/runs`]: { title: 'Runs', Page: RunsPage },
   [`${BASE}/run`]: { title: 'Run', Page: RunPage },
   [`${BASE}/supervisor`]: { title: 'Supervisor', Page: SupervisorPage },

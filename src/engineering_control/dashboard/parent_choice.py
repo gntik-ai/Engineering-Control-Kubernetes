@@ -41,6 +41,7 @@ from engineering_control.db.models import (
     ProviderAccount,
     ScorerDecision,
 )
+from engineering_control.models import calls
 from engineering_control.models.providers import family_of, maker
 from engineering_control.models.service import ModelError, Models, Question, Reply
 from engineering_control.models.subscriptions import SUBSCRIPTIONS, is_subscription
@@ -1041,6 +1042,8 @@ class _Call:
     free: bool = False
     # Where the record stands: "" for the answer, "judge", or "back".
     phase: str = ""
+    # What the run's calls are counted under, for the call's ticket.
+    workflow: str = ""
 
 
 # What a tick did when it asked nothing: there was nothing to do, or it moved a run on.
@@ -1281,7 +1284,17 @@ def _next(db: Session, key: UUID) -> _Call | str | None:
             f"Stopped at its limit of ${run.dollar_cap:,.2f} with {left:,} not asked about.",
         )
         return _MOVED
-    return _Call(run.id, review.id, project.id, asked, needed, first, free, phase)
+    return _Call(
+        run.id,
+        review.id,
+        project.id,
+        asked,
+        needed,
+        first,
+        free,
+        phase,
+        str(getattr(spec, "workflow", run.kind)),
+    )
 
 
 def held_for(run: ChoiceRun, needed: int, held: review_budget.ReviewBudgetHeld) -> str:
@@ -1558,7 +1571,10 @@ def _done(task: asyncio.Task[None]) -> None:
 async def _asked(sessions: sessionmaker[Session], models: Models, call: _Call) -> None:
     """Ask the question and record what came of it."""
     try:
-        reply = await models.ask(call.asked, retry=False)
+        with calls.asking(
+            call.workflow, project=call.project, run=call.run, about=call.phase or "answer"
+        ):
+            reply = await models.ask(call.asked, retry=False)
     except ModelError as error:
         await asyncio.to_thread(_settle, sessions, call, error.metered, error.label, error.detail)
     except Exception:

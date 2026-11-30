@@ -47,7 +47,7 @@ from engineering_control.db.models import (
 from engineering_control.engine import reviews
 from engineering_control.engine.document import Document, FlowInvalid, parse
 from engineering_control.engine.validate import errors
-from engineering_control.models import decisions, openrouter
+from engineering_control.models import calls, decisions, openrouter
 from engineering_control.models.providers import maker
 from engineering_control.models.service import ModelError, Models, Question, Reply
 from engineering_control.table_sort import Direction, ordered
@@ -1274,7 +1274,8 @@ async def tick(
     _TROUBLE.pop(key, None)
     if call:
         try:
-            reply = await models.ask(call.question, retry=False)
+            with calls.asking("review_evidence", run=call.run, about=call.arm):
+                reply = await models.ask(call.question, retry=False)
         except ModelError as exc:
             await asyncio.to_thread(
                 settle, sessions, call, exc.metered, exc.label, rates, exc.provider_ref

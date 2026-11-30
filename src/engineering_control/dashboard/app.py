@@ -248,6 +248,7 @@ CONSOLE_VIEWS = frozenset(
         "supervisor",
         "queues",
         "budgets",
+        "calls",
         "queue",
         "flows",
         "flow",
@@ -5481,6 +5482,15 @@ def create_app(
         if isinstance(authenticated, Response):
             return authenticated
         return JSONResponse(await service(request).usage(max(1, min(days, 365))))
+
+    @app.get("/api/dashboard/calls")
+    async def calls_api(request: Request, hours: int = 24) -> Response:
+        """The calls to models: what is out and what waits now, account by account, and
+        what the last hours were like."""
+        authenticated = await require_session(request, api=True)
+        if isinstance(authenticated, Response):
+            return authenticated
+        return JSONResponse(await service(request).calls(max(1, min(hours, 168))))
 
     @app.get("/api/dashboard/runs")
     async def runs_api(request: Request, project: str | None = None) -> Response:

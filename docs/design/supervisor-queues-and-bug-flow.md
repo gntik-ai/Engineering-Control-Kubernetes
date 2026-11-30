@@ -1,6 +1,6 @@
 # Queues by type, the bug-fixing flow on staging, a supervisor that follows and changes a run, and one line for the calls to models
 
-A development plan, 30 November 2026, with the line for the calls to models (L0 to L5) added the same day. Q0 is built; the rest is not. The review Q0 begins with is [flows-and-supervisor-review.md](flows-and-supervisor-review.md).
+A development plan, 30 November 2026, with the line for the calls to models (L0 to L5) added the same day. Q0 and L0 are built; the rest is not. The review Q0 begins with is [flows-and-supervisor-review.md](flows-and-supervisor-review.md).
 
 ## What is asked for
 
@@ -169,11 +169,17 @@ Nothing is held back yet. What is asked is written down.
 
 Done when: every call on live for a day has a ticket, the counts agree with the usage the platform already keeps, and the page shows what is out.
 
+**L0 as built (30 November 2026).** A ticket is written at the two doors (migration 0109). A question to an API account: when the request goes out, and when it comes back, with what it used and how it ended. A step in a sandbox, which a question to a subscription is: from the first time it asks for an account, so that how long it waited is known, when it is given one, and when the step ends. Who asked is said around the call by the reviews, the runs of Organize and Coverage, the evidence review and the model tasks of a flow, and travels with a subscription's question into its sandbox. The page "Calls" shows, account by account: how many at once it is set to, what is out and waits now, and for the last day the calls, the most at once, how long a call takes, the longest wait and what failed. Below it, what is out and waiting, and what came back last. A ticket that cannot be written never stops its call; one whose step is gone, or that never came back, is closed as lost; tickets are kept for 30 days.
+
+**Not in the line, and said so:** questions handed to a provider as a batch are answered within hours at the provider and occupy no lane; they have no ticket. A call that does not say who asked is counted on the page as such.
+
+**What "done" still waits for.** A day of real calls on live. Falcone's runs are held and its review tokens are used up, so there will be calls to count when a run is resumed.
+
 ### L1. The line for subscriptions
 
 Where it goes wrong today.
 
-- **A lane for each account of a subscription,** as wide as its "Sandboxes at once" (decision L-1 for what a new account starts with).
+- **A lane for each account of a subscription,** as wide as its "Sandboxes at once": 2 for a new account, 1 where the administrator sets it.
 - **Tickets wait; the line sends.** In the order they joined. A question is not started as a sandbox before its turn, so it no longer waits in one for an account, and no longer fails as busy after seven minutes: the time a call may take is counted from when it is sent.
 - **An agent's step waits in the same lane.** A flow that delivers work and a review that asks a question are the same to a subscription. The step's sandbox starts when its ticket is sent.
 - **What is out is given back for certain:** when it answers, fails or runs out of time, and after a restart by a limit of time on the ticket, as the questions of a run are today.
@@ -194,7 +200,7 @@ Done when: a run of 20 started after a run of 2,000 ends first; a question to th
 
 ### L3. The line for API accounts, and a lane for a model
 
-- **An API account is a lane too,** wide by default (decision L-2), because an API takes calls side by side and a narrow lane would only slow it.
+- **An API account is a lane too,** 4 wide unless set otherwise, because an API takes calls side by side and a narrow lane would only slow it.
 - **A lane for one model** of an account, narrower than the account's: the option to say "this model, one at a time". Set on the account's page beside its models. A call waits for the model's lane and the account's.
 - **A provider that says it is busy, or a subscription that says until when it is limited, closes the lane until then.** Today every caller waits and asks again for itself, and each asking is one more call to a provider that asked for fewer. The ticket that was refused goes back to the front.
 - **More than one account of a provider:** a ticket takes the first lane with room, the least used first, as accounts are chosen today.
@@ -234,9 +240,9 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 | Q6 | The limit of supervisor turns an hour | The supervisor's turns |
 | Q7 | The bounds of what the supervisor may change at once | Nothing beyond the runs |
 | L0 | Nothing | Nothing |
-| L1 | Decision L-1 | Nothing: the same calls, in order |
-| L2 | The order of the four classes, if another is wanted | Nothing |
-| L3 | Decision L-2, and which models get a lane of their own | Nothing |
+| L1 | Nothing | Nothing: the same calls, in order |
+| L2 | Nothing | Nothing |
+| L3 | Which models get a lane of their own | Nothing |
 | L4 | Nothing | Nothing |
 | L5 | The bounds of what the supervisor may move in the line | Nothing |
 
@@ -266,11 +272,11 @@ Q1 can be built while the access for Q2 is being arranged. Q3 does not depend on
 3. **The platform's own access to Argo CD** for `falcone-staging`: a token that reads that application and may sync it. Needed for Q2 (reading) and Q5 (syncing).
 4. **How a merge in `gntik-ai/falcone` reaches the chart:** who builds the image and who writes its tag to `falcone-charts`. If nothing does today, Q5 has to, and that is a write to a second repository.
 
-**For the line.**
+**For the line, answered on 30 November 2026.**
 
-- **L-1. How wide a subscription's lane is to begin with.** One or two at a time was said. An account has "Sandboxes at once" already, 2 unless changed, and the lane takes that number. Assumed: 2 stays what a new account starts with, and 1 is set on the account where 2 proves too many.
-- **L-2. API accounts.** Assumed: in the line too, 4 at once unless set otherwise, since an API takes calls side by side.
-- **L-3. The order of the classes** in L2: what you wait for, then work on items, then runs you started, then what runs by itself. Assumed as written.
+- **A subscription's lane** takes the account's "Sandboxes at once": 2 for a new account, and 1 is set on the account where 2 proves too many.
+- **API accounts** are in the line too, 4 at once unless set otherwise.
+- **The classes**, the higher first: what the administrator waits for, work on items, runs the administrator started, what runs by itself.
 
 ## Not in this plan
 

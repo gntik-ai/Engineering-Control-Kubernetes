@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from engineering_control.db.models import ProviderAccount
 from engineering_control.models import (
     anthropic_api,
+    calls,
     decisions,
     openai_style,
     openrouter,
@@ -453,6 +454,33 @@ class Models:
         )
 
     async def _patient(
+        self, held: _Held, model: str, question: Question, prompt: str, *, retry: bool = True
+    ) -> Wire:
+        """One call to an account, with its ticket: when it was sent, when it came back
+        and how. Nothing waits for the ticket."""
+        ticket = await asyncio.to_thread(
+            calls.sent, self.sessions, provider=held.provider.key, model=model, account=held.id
+        )
+        try:
+            wire = await self._waited(held, model, question, prompt, retry=retry)
+        except WireError as error:
+            used = error.metered
+            await asyncio.to_thread(
+                calls.ended,
+                self.sessions,
+                ticket,
+                outcome=error.kind or "failed",
+                tokens=used.read + used.written if used is not None else None,
+            )
+            raise
+        except BaseException:
+            # Given up from outside: a limit of time, or the asker was stopped.
+            calls.ended(self.sessions, ticket, outcome="interrupted", tokens=None)
+            raise
+        await asyncio.to_thread(calls.ended, self.sessions, ticket, tokens=wire.read + wire.written)
+        return wire
+
+    async def _waited(
         self, held: _Held, model: str, question: Question, prompt: str, *, retry: bool = True
     ) -> Wire:
         """One call, waiting and asking again while the provider is only busy."""

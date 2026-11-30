@@ -1168,6 +1168,39 @@ class ChoiceReview(UUIDPrimaryKey, Timestamps, Base):
     )
 
 
+class ModelCall(UUIDPrimaryKey, Base):
+    """A ticket for one call to a model (migration 0109): who asked, whom, when it
+    joined, when it was sent and when it came back. Written at the two doors every call
+    goes through: a question to a model, and the account an agent's step takes in a
+    sandbox. It is the ground of the line the calls wait in; until that is built,
+    nothing is held back by it."""
+
+    __tablename__ = "model_calls"
+    # ``question`` for a question to an API account, ``step`` for a step in a sandbox
+    # (a subscription's question is one of those).
+    door: Mapped[str] = mapped_column(String(12))
+    provider: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # The account it was sent to: none while it waits for one.
+    account_id: Mapped[UUID | None] = mapped_column(Uuid)
+    # waiting for an account; out; done or failed; lost where what asked is gone.
+    state: Mapped[str] = mapped_column(String(12), index=True)
+    # Whose turn comes first, once the line has classes.
+    klass: Mapped[str | None] = mapped_column(String(12))
+    # Who asked: the review or kind of run, its project, its run and step, and in words
+    # what the call is for.
+    workflow: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    project_id: Mapped[UUID | None] = mapped_column(Uuid)
+    run_id: Mapped[UUID | None] = mapped_column(Uuid, index=True)
+    step_id: Mapped[UUID | None] = mapped_column(Uuid, index=True)
+    about: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    tokens: Mapped[int | None] = mapped_column(BigInteger)
+
+
 class DocFolders(Base):
     """Which folders of a project's repository hold its documentation (migration 0074).
     A project without a row uses the platform's own list."""

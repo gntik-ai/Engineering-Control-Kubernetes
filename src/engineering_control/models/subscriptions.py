@@ -30,7 +30,14 @@ class QuestionRuns(Protocol):
     def subscription_ready(self, provider: str) -> bool: ...
 
     def start_question(
-        self, *, provider: str, model: str, system: str, prompt: str, title: str
+        self,
+        *,
+        provider: str,
+        model: str,
+        system: str,
+        prompt: str,
+        title: str,
+        who: dict[str, str] | None = None,
     ) -> UUID: ...
 
     def question_state(self, run_id: UUID) -> dict[str, Any]: ...
@@ -68,6 +75,10 @@ async def ask(
     if not await asyncio.to_thread(runs.subscription_ready, provider):
         raise Refused("no_account", f"No {CALLED.get(provider, provider)} is signed in.")
     started = time.monotonic()
+    # Who asks goes with the question: its ticket is written where it takes an account.
+    from engineering_control.models import calls
+
+    asked = calls.who()
     run = await asyncio.to_thread(
         runs.start_question,
         provider=provider,
@@ -75,6 +86,7 @@ async def ask(
         system=system,
         prompt=prompt,
         title=f"A question to {CALLED.get(provider, provider)}",
+        **({"who": asked.as_data()} if asked is not None else {}),
     )
     try:
         while True:

@@ -38,6 +38,7 @@ from engineering_control.engine.records import described
 from engineering_control.engine.simulate import recorded, simulate
 from engineering_control.flow_library import flow_catalogue as library
 from engineering_control.github_app import GitHubApp, GitHubAppError
+from engineering_control.models import calls as model_calls
 from engineering_control.models.batches import Batches
 from engineering_control.models.batches import listing as batches_listing
 from engineering_control.models.batches import remove as remove_batch
@@ -403,6 +404,12 @@ class DashboardService:
         return {"items": entries, "total": len(entries)}
 
     # --- queues and budgets --------------------------------------------------------------
+
+    async def calls(self, hours: int) -> dict[str, object]:
+        """The tickets of the calls to models, lane by lane."""
+        return await asyncio.to_thread(
+            lambda: model_calls.listing(self.repository.sessions, hours=hours)
+        )
 
     async def queues(self, *, project: str | None = None) -> dict[str, object]:
         return await asyncio.to_thread(lambda: self.repository.queues.listing(project=project))

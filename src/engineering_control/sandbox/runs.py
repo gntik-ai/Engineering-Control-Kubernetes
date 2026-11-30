@@ -59,6 +59,7 @@ from engineering_control.engine.library import (
 )
 from engineering_control.engine.records import in_force
 from engineering_control.flow_library import EVALUATION, FLOW, WORK_KINDS
+from engineering_control.models import calls
 from engineering_control.models.providers import API_KEYS, FAMILY_OF, cost_of
 from engineering_control.sandbox import deliver
 from engineering_control.sandbox.execution_order import eligible, reserve_dispatch
@@ -353,7 +354,14 @@ class Runs:
             )
 
     def start_question(
-        self, *, provider: str, model: str, system: str, prompt: str, title: str
+        self,
+        *,
+        provider: str,
+        model: str,
+        system: str,
+        prompt: str,
+        title: str,
+        who: dict[str, str] | None = None,
     ) -> UUID:
         """A run with one step: the client of a subscription of that provider is given
         the question, with no tool and nothing to work on, and what it says is kept."""
@@ -363,7 +371,14 @@ class Runs:
                 state="queued",
                 title=title[:300],
                 cancel_requested=False,
-                data={"provider": provider, "model": model, "system": system, "prompt": prompt},
+                data={
+                    "provider": provider,
+                    "model": model,
+                    "system": system,
+                    "prompt": prompt,
+                    # Who asked, for the ticket of the call.
+                    **({"who": who} if who else {}),
+                },
             )
             session.add(run)
             session.flush()
@@ -1082,6 +1097,14 @@ class Runs:
             step = session.get(SandboxStep, step_id)
             if step is None or step.provider is None:
                 return None
+            # Its ticket: it waits for an account from the first time it asks for one.
+            asking = session.get(SandboxRun, step.run_id)
+            wanted_model = str(
+                (step.input or {}).get("model")
+                or ((asking.data or {}) if asking else {}).get("model")
+                or ""
+            )
+            calls.quietly(session, calls.step_waits, step, asking, wanted_model)
             # A step may name the providers it accepts, most wanted first, and an account
             # it would rather have.
             wanted = [name for name in step.provider.split(",") if name]
@@ -1164,6 +1187,7 @@ class Runs:
                 )
                 step.provider = client
                 account.last_used_at = now
+                calls.quietly(session, calls.step_sent, step, asking, wanted_model, account)
                 session.flush()
                 return Lease(
                     account.id,
@@ -1267,6 +1291,7 @@ class Runs:
             if log is not None:
                 step.log = log[-MAX_LOG_CHARACTERS:]
             step.finished_at = datetime.now(UTC)
+            calls.quietly(session, calls.step_ended, step, state, outcome)
             if not keep_account:
                 step.account_id = None
 

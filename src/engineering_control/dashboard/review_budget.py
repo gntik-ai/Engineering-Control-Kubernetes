@@ -15,7 +15,7 @@ from engineering_control.dashboard import review_flows
 from engineering_control.dashboard.project_records import ProjectConflict, active_project
 from engineering_control.dashboard.workspace_costs import record_project_usage
 from engineering_control.db.models import ProjectReviewBudget
-from engineering_control.models import shape
+from engineering_control.models import calls, shape
 from engineering_control.models.service import ModelError, Models, Question, Reply, with_shape
 
 
@@ -174,7 +174,8 @@ async def ask_review(
     )
     reply = None
     try:
-        reply = await models.ask(question, retry=retry and not reserved)
+        with calls.asking(workflow, project=project_id, run=run_id):
+            reply = await models.ask(question, retry=retry and not reserved)
         return reply
     except ModelError as exc:
         reply = exc.metered

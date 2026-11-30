@@ -40,7 +40,7 @@ from engineering_control.gateway.grants import issue as issue_grant
 from engineering_control.github_app import GitHubApp, GitHubAppError
 from engineering_control.health import Health, listen
 from engineering_control.logging import configure_logging
-from engineering_control.models import shape
+from engineering_control.models import calls, shape
 from engineering_control.models.batches import Batches, Followed, plus
 from engineering_control.models.sealing import read_sealing_key
 from engineering_control.models.service import ModelError, Models, Question, Reply
@@ -496,9 +496,13 @@ class Launcher:
         does not wait for ever."""
         assert self.models is not None  # noqa: S101 - a step that asks has them
         limit = question.seconds * 4 + 300
-        self._calls[item.step_id] = asyncio.create_task(
-            asyncio.wait_for(self.models.ask(question, earlier), timeout=limit)
-        )
+        flow = item.run_data.get("flow") if isinstance(item.run_data, dict) else None
+        key = flow.get("key") if isinstance(flow, dict) else None
+        # The task takes who asks with it: the call's ticket says which run and step.
+        with calls.asking(str(key or item.run_kind), run=item.run_id, about=item.name):
+            self._calls[item.step_id] = asyncio.create_task(
+                asyncio.wait_for(self.models.ask(question, earlier), timeout=limit)
+            )
         self._questions[item.step_id] = question
 
     async def _not_asked(self, item: StepWork, error: ModelError) -> None:

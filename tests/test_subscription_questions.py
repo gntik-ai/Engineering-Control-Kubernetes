@@ -233,8 +233,7 @@ def test_a_slow_question_does_not_hold_the_other_runs_up(monkeypatch: Any) -> No
             await release.wait()
             raise ModelError("refused", "No answer.")
 
-    call = parent_choice._Call.__new__(parent_choice._Call)
-    object.__setattr__(call, "asked", ASKED)
+    call = parent_choice._Call(uuid4(), uuid4(), uuid4(), ASKED, 0)
     monkeypatch.setattr(parent_choice, "_prepare", lambda sessions: call)
     monkeypatch.setattr(parent_choice, "_admit", lambda sessions, call: True)
     monkeypatch.setattr(

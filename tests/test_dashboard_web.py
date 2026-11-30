@@ -118,6 +118,7 @@ def test_dashboard_apis_require_session_and_return_empty_states(tmp_path: Path) 
             "flows",
             "accounts",
             "budgets",
+            "calls",
             "usage",
             "supervisor",
         )
