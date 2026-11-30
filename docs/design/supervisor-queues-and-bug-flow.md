@@ -173,6 +173,8 @@ Done when: every call on live for a day has a ticket, the counts agree with the 
 
 **Not in the line, and said so:** questions handed to a provider as a batch are answered within hours at the provider and occupy no lane; they have no ticket. A call that does not say who asked is counted on the page as such.
 
+**Read on live after the deploy (image 65bbf47c, migration 0109), nothing pressed.** The page "Calls" is in the navigation and lists the six accounts: the two subscriptions, "claude one" and "codex one", each set to 2 at once, and four API keys (Anthropic, OpenAI, OpenRouter, Google) with no limit. No call is out and none has been made since the deploy.
+
 **What "done" still waits for.** A day of real calls on live. Falcone's runs are held and its review tokens are used up, so there will be calls to count when a run is resumed.
 
 ### L1. The line for subscriptions
