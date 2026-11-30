@@ -112,6 +112,8 @@ Reported by the administrator on the list "Every link and proposal of this conne
 
 **What limits it besides.** The sandboxes of the cluster: 6 pods at once by its quota, shared with the runs that deliver work. With one account of each subscription at 2 sandboxes, a run that answers with one and judges with the other has up to four questions out, where it had one.
 
+**Read on live after the deploy (30 November 2026, image 9457387d, migration 0107), nothing pressed.** The list of falcone and falcone-serverless says: "haiku, asked the same without seeing the answers, made 300 of 454 links, 11 of 85 changes to a text and 1 of 43 new records too." The lines that wait were written before and say only that the judge did not suggest them. The pages of the runs answer and show no question out. The two held runs of falcone still carry what was written when they were held; the new wording of a hold, and several questions out at once, show when a run asks again, which is the administrator's to start.
+
 ## The plans
 
 | Plan | About | Built |
