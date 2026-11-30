@@ -574,7 +574,8 @@ function ConnectionDetail({
           <ConnectionPlan path={path} connection={c} models={models} reload={reload} />
           <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
             <summary className="cursor-pointer font-medium">
-              Every link and proposal of this connection ({c.total_findings})
+              Every link and proposal of this connection ({c.total_findings}
+              {status ? '' : c.pending.count ? ', of which ' + some(c.pending.count, 'waits', 'wait') + ' for you' : ', none waiting for you'})
             </summary>
             <div ref={list} className="grid scroll-mt-4 gap-3 pt-3">
           <div className="flex flex-wrap items-center gap-2">

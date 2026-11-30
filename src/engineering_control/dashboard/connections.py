@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -435,24 +435,16 @@ class Connections:
             total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
             pages = max(1, (total + 24) // 25)
             page = min(page, pages)
+            # Only what waits is read whole: of the rest, the page that is shown.
+            waiting = db.scalars(_pending(key)).all()
             # What a judge did not suggest too comes first: it is in doubt.
-            ordered = sorted(
-                db.scalars(
-                    query.order_by(ConnectionFinding.created_at.desc(), ConnectionFinding.id)
-                ).all(),
-                key=lambda f: (
-                    0
-                    if f.status == "pending"
-                    and ((f.evidence or {}).get("judge") or {}).get("agreed") is False
-                    else 1
-                ),
-            )
-            findings = ordered[(page - 1) * 25 : page * 25]
-            waiting = (
-                [f for f in ordered if f.status == "pending"]
-                if status in ("", "pending")
-                else db.scalars(_pending(key)).all()
-            )
+            doubted = [f.id for f in waiting if _doubted(f)]
+            first = [case((ConnectionFinding.id.in_(doubted), 0), else_=1)] if doubted else []
+            findings = db.scalars(
+                query.order_by(*first, ConnectionFinding.created_at.desc(), ConnectionFinding.id)
+                .limit(25)
+                .offset((page - 1) * 25)
+            ).all()
             projects = {p.id: p, peer.id: peer}
             # The button covers all pages. Its cutoff keeps later or revised suggestions
             # pending, including when the same request is retried after a lost response.

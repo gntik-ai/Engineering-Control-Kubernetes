@@ -687,6 +687,9 @@ def test_accept_all_takes_everything_that_waits_and_leaves_what_is_in_doubt_or_c
             "texts": 2,
             "doubted": 1,
         }
+        # What is in doubt is first in the list, whatever came after it.
+        assert client.get(path).json()["findings"][0]["action"] == "link"
+        assert client.get(path + "?status=pending").json()["findings"][0]["action"] == "link"
         # The count does not follow the filter of the list.
         assert client.get(path + "?status=approved").json()["pending"] == waits
         with repo.sessions.begin() as db:

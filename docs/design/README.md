@@ -62,7 +62,13 @@ Reported by the administrator on the list "Every link and proposal of this conne
 
 "Connect all issue links" stays beside it, for the links of Issues alone.
 
-**Not built.** No "dismiss all", which was not asked for. The list is still read whole by the server for every page (25 are sent); with 1,200 lines that is quick, and it is the next thing to change if a connection grows much larger.
+**The heading says how many wait.** The number in the heading is every line the connection has had, decided or not. It now also says how many of them wait for the administrator, which is what the button takes.
+
+**A page is read, not the list.** The server read every line of the connection for each page, and again every four seconds while the page was open: on live, 0.6 to 1.6 seconds a page for 1,215 lines. It now reads the 25 that are shown and what waits.
+
+**Not built.** No "dismiss all", which was not asked for.
+
+**Read on live (30 November 2026), nothing pressed.** The connection of falcone and falcone-serverless has 1,215 lines in 49 pages: 866 approved, 284 outdated and 65 waiting (28 links, 37 proposals of a new record and 8 changes to a text when first counted, 73 in all; the number fell while it was read, as lines were being decided). None is in doubt. Three pages were turned: the list stayed open, the browser loaded no document, and the top of the list was brought into view. The question of "Accept all pending" was read and closed with "Not now"; no change was sent.
 
 ## The plans
 
