@@ -84,6 +84,34 @@ Reported by the administrator on the list "Every link and proposal of this conne
 
 **Not done on live.** The held run was not resumed: that is the administrator's word. The three answers that were thrown away stand as failed and are asked again by the next run.
 
+## A run held for tokens says what the rest of it needs (30 November 2026)
+
+**What it said.** "The project's review tokens are used up. Raise the limit by at least 16,542 tokens." The number was what the next question holds while it is asked, not what was short, and it said nothing of the rest of the run: the limit was raised by it, one question was asked, and the run was held again. A question holds far more than it uses (its whole text in bytes and the longest answer it may give), so the number was no measure of the run either.
+
+**What it says now.** How many tokens are left, what the next question holds, and by how much the limit is short for it. For a run, it adds what its remaining records are expected to use, at what each record used so far (or, where none was answered yet, at most what a question holds), and by about how much to raise the limit to ask them all. Where the run's own limit of tokens comes first, it says that the run stops there and is run again for the rest. A connection's run, which said only that the tokens are used up, carries the same wording.
+
+**On live.** The coverage run of falcone was held at 190 of 2,003 with 148,718 tokens used: about 780 a record, so about 1.5 million for the rest, against a run limit of 1,000,000.
+
+## What a connection's judge agreed with, and what it suggested instead (30 November 2026)
+
+**What was seen.** Of 241 lines that waited on falcone and falcone-serverless, 231 were in doubt: the judge, asked the same without seeing the answer, had not made them too. That read as a judge that agrees with almost nothing.
+
+**What it was.** A link both models make is recorded without the administrator. So what waits is what is left. Counted over every line a judge was asked about: 300 of 454 links were made by both (66%), 11 of 85 changes to a text (13%) and 1 of 43 new records (2%). The judge works as measured for links. For a change to a text or a new record, two models asked separately seldom propose the same thing, whatever its worth: there "in doubt" says little.
+
+**What the list says now.** Above the list: how often the judge made a suggestion too, by links, changes to a text and new records, and that the links both made were recorded already. On a line the judge did not make: what it suggested for the same record instead (a link to another record, a change, a new record, by title), or that it suggested nothing for it. Lines written before this say only that it did not suggest them.
+
+**Not built: a check of what was written.** For new records and changes to a text the fitting second look is the one Organize uses for what it writes: the judge is shown the suggestion and the records and says whether they support it. It costs one more call of the judge for each batch that has such suggestions (with a subscription, about a minute and the batch's tokens again). That is a change to what a run spends, and waits for the administrator's word.
+
+## Several questions to a subscription at once (30 November 2026)
+
+**What it was.** A run had one question out at a time. A subscription answers in a sandbox, which takes about a minute, and with a judge every record is asked about twice: a run of 2,000 records took more than a day. Several runs were already asked side by side; one run was not.
+
+**What it is.** The question that is out is kept with the record it asks about (migration 0107), not with the run. A run with nothing out may always ask, as before. A run that has a question out may put another only to a subscription, and only while the questions out to that subscription from all runs are fewer than its accounts allow sandboxes at once: the number set on each account under Accounts ("Sandboxes at once", 2 unless changed), counted over the accounts that are signed in, not paused and not refused for now, and never more than 8. Runs with nothing out come first, so what room there is beyond one question a run is shared. A model of an API account is asked one question at a time, as before.
+
+**What stays true.** Every question holds its tokens until it reports what it used. A run at its limit of tokens or dollars waits for what it has out and stops then. A run that is ended with questions out counts what they used when they come back and keeps no answer of them. A question that never comes back is given up after eight minutes: what it held goes back, and its record is asked again when the run is resumed. The page of a run says how many questions are out.
+
+**What limits it besides.** The sandboxes of the cluster: 6 pods at once by its quota, shared with the runs that deliver work. With one account of each subscription at 2 sandboxes, a run that answers with one and judges with the other has up to four questions out, where it had one.
+
 ## The plans
 
 | Plan | About | Built |

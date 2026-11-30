@@ -14,6 +14,8 @@ export interface Run {
   done: number;
   failed: number;
   uncounted: number;
+  /** How many questions are out now: a subscription is asked several at once. */
+  out?: number;
   detail: string;
   started_at: string;
   ended_at: string | null;
@@ -252,6 +254,7 @@ export function RunPanel({
               {whole(run.done)} of {whole(run.total)} answered
               {run.failed ? `, ${whole(run.failed)} without a usable answer` : ''} · {whole(run.spent)} of{' '}
               {whole(run.token_cap)} tokens · {run.model}
+              {(run.out ?? 0) > 1 ? ` · ${run.out} questions out at once` : ''}
             </span>
           </div>
           {run.first ? (

@@ -24,7 +24,7 @@ export interface Run {
   cost: number;
   started_at: string | null;
   ended_at: string | null;
-  asking: { about?: string; done: number; total: number; state: string } | null;
+  asking: { about?: string; done: number; total: number; state: string; out?: number } | null;
   stages: Stage[];
 }
 interface Lines<T> {
@@ -142,7 +142,7 @@ export function RunSection({
           {run.started_at ? `Started ${new Date(run.started_at).toLocaleString('en')}` : ''}
           {run.ended_at ? `, ended ${new Date(run.ended_at).toLocaleString('en')}` : ''}
           {live && run.asking
-            ? `. Asked about ${whole(run.asking.done)} of ${whole(run.asking.total)}${run.asking.about ? ` (${run.asking.about})` : ''}`
+            ? `. Asked about ${whole(run.asking.done)} of ${whole(run.asking.total)}${run.asking.about ? ` (${run.asking.about})` : ''}${(run.asking.out ?? 0) > 1 ? `, ${run.asking.out} questions out at once` : ''}`
             : ''}
           . It cost {dollars(run.cost)}.
         </span>

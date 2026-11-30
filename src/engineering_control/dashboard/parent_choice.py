@@ -21,8 +21,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Protocol
 from uuid import NAMESPACE_OID, UUID, uuid5
 
-from sqlalchemy import delete, select, update
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session, object_session, sessionmaker
 
 from engineering_control.dashboard import review_budget, review_flows, review_settings
 from engineering_control.dashboard.project_records import (
@@ -38,11 +38,12 @@ from engineering_control.db.models import (
     ModelTrialLine,
     ProjectRecord,
     ProjectReviewBudget,
+    ProviderAccount,
     ScorerDecision,
 )
 from engineering_control.models.providers import family_of, maker
 from engineering_control.models.service import ModelError, Models, Question, Reply
-from engineering_control.models.subscriptions import is_subscription
+from engineering_control.models.subscriptions import SUBSCRIPTIONS, is_subscription
 
 log = logging.getLogger(__name__)
 
@@ -507,8 +508,14 @@ def _give_back(db: Session, project: UUID, held: int) -> None:
 def _finish(db: Session, run: ChoiceRun, state: str, detail: str = "") -> None:
     """End the run. What it had not asked yet is no longer waiting to be asked."""
     run.state, run.detail, run.ended_at = state, detail, datetime.now(UTC)
+    # A question that is out still reports what it used when it comes back: its record
+    # stays until then, with what the question holds.
     db.execute(
-        delete(ChoiceReview).where(ChoiceReview.run_id == run.id, ChoiceReview.state == "queued")
+        delete(ChoiceReview).where(
+            ChoiceReview.run_id == run.id,
+            ChoiceReview.state == "queued",
+            ChoiceReview.claimed_at.is_(None),
+        )
     )
 
 
@@ -519,6 +526,21 @@ def _locked(db: Session, run_id: UUID) -> ChoiceRun | None:
         .where(ChoiceRun.id == run_id)
         .values(updated_at=ChoiceRun.updated_at)
         .returning(ChoiceRun)
+    )
+
+
+def out_of(run: ChoiceRun) -> int:
+    """How many questions of the run are out now."""
+    db = object_session(run)
+    if db is None or run.state not in LIVE:
+        return 0
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(ChoiceReview)
+            .where(ChoiceReview.run_id == run.id, ChoiceReview.claimed_at.is_not(None))
+        )
+        or 0
     )
 
 
@@ -537,7 +559,9 @@ def shown_run(run: ChoiceRun) -> dict[str, Any]:
         "failed": run.failed,
         "uncounted": run.uncounted,
         "detail": run.detail,
-        "asking": run.claimed_at is not None,
+        "asking": bool(out_of(run)),
+        # How many questions are out now: a subscription is asked several at once.
+        "out": out_of(run),
         # With a first model: what it was asked and settled, what the run cost, and
         # what it would have cost had the run's own model answered all of it, from
         # what that model's calls cost.
@@ -1028,153 +1052,236 @@ _TROUBLE: dict[UUID, int] = {}
 _WAIT: dict[UUID, float] = {}
 
 
-def _lost(db: Session, run: ChoiceRun) -> None:
-    """A call that never reported back: what it held is given back, and the record it
-    asked about is marked. What the call used is unknown and is not counted."""
-    _give_back(db, run.project_id, run.reserved)
-    review = db.scalar(
-        select(ChoiceReview).where(
-            ChoiceReview.run_id == run.id,
-            ChoiceReview.child_id == run.current_child,
-            ChoiceReview.state == "queued",
+# However many sandboxes its accounts allow, no more questions than this are out to one
+# subscription at once.
+AT_ONCE_MOST: Final = 8
+
+
+def room(db: Session, provider: str) -> int:
+    """How many sandboxes the accounts of a subscription allow at once: of those that
+    are signed in, not paused and not refused for now. It is the administrator's own
+    number, set on each account."""
+    now = datetime.now(UTC)
+    found = 0
+    for account in db.scalars(
+        select(ProviderAccount).where(
+            ProviderAccount.provider == provider,
+            ProviderAccount.archived_at.is_(None),
+            ProviderAccount.credential_generation > 0,
+            ProviderAccount.paused.is_(False),
+            ProviderAccount.state.in_(("unchecked", "ready", "limited")),
         )
+    ):
+        limited = account.state == "limited" and (
+            account.limited_until is None or account.limited_until.replace(tzinfo=UTC) > now
+        )
+        found += 0 if limited else account.max_concurrent
+    return min(found, AT_ONCE_MOST)
+
+
+def _fits(db: Session, provider: str) -> bool:
+    """Whether a run that has a question out may put another: only to a subscription,
+    whose answers take a minute each, and only while the questions out to it from all
+    runs are fewer than its accounts allow sandboxes at once."""
+    if not is_subscription(provider):
+        return False
+    out = db.scalar(
+        select(func.count())
+        .select_from(ChoiceReview)
+        .where(ChoiceReview.claimed_at.is_not(None), ChoiceReview.asking == provider)
     )
-    if review is not None:
-        review.state = "failed"
-        review.detail = "The call was interrupted before it answered. Run again to ask."
-        run.failed += 1
-    run.uncounted += 1
-    run.claimed_at, run.current_child, run.reserved = None, None, 0
+    return (out or 0) < room(db, provider)
+
+
+def _release(db: Session, now: datetime) -> None:
+    """Questions that never reported back: what each held is given back, and the record
+    it asked about is marked. What the call used is unknown and is not counted."""
+    for key, run_id in db.execute(
+        select(ChoiceReview.id, ChoiceReview.run_id).where(
+            ChoiceReview.claimed_at.is_not(None), ChoiceReview.claimed_at < now - LOST
+        )
+    ).all():
+        run = _locked(db, run_id) if run_id else None
+        review = db.get(ChoiceReview, key)
+        if review is None or review.claimed_at is None:
+            continue
+        _give_back(db, review.project_id, review.held)
+        review.claimed_at, review.held, review.asking = None, 0, None
+        if run is not None and run.state not in LIVE:
+            # Of a run that was ended: nothing is left to ask about it.
+            if review.state == "queued":
+                db.delete(review)
+            run.uncounted += 1
+            continue
+        if review.state == "queued":
+            review.state = "failed"
+            review.detail = "The call was interrupted before it answered. Run again to ask."
+            if run is not None:
+                run.failed += 1
+        if run is not None:
+            run.uncounted += 1
+    # A call kept with its run, from before a record kept its own: the process that
+    # made it is gone. What it held goes back and its record is asked again.
+    for old in db.scalars(select(ChoiceRun.id).where(ChoiceRun.claimed_at.is_not(None))).all():
+        run = _locked(db, old)
+        if run is not None and run.claimed_at is not None:
+            _give_back(db, run.project_id, run.reserved)
+            run.claimed_at, run.current_child, run.reserved = None, None, 0
 
 
 def _prepare(sessions: sessionmaker[Session]) -> _Call | str:
-    """The next question of the oldest run that is asking, or what was done instead."""
+    """The next question of a run that is asking, or what was done instead. A run with
+    nothing out comes before one that has: what room a subscription has beyond one
+    question a run is shared, oldest run first."""
     with sessions.begin() as db:
-        now = datetime.now(UTC)
-        for stale in db.scalars(
-            select(ChoiceRun.id).where(
-                ChoiceRun.claimed_at.is_not(None), ChoiceRun.claimed_at < now - LOST
-            )
-        ).all():
-            run = _locked(db, stale)
-            if (
-                run is not None
-                and run.claimed_at
-                and run.claimed_at.replace(tzinfo=UTC) < now - LOST
-            ):
-                _lost(db, run)
+        _release(db, datetime.now(UTC))
         waiting_runs = [key for key, until in _WAIT.items() if until > time.monotonic()]
-        found = db.scalar(
+        out = {
+            key: count
+            for key, count in db.execute(
+                select(ChoiceReview.run_id, func.count())
+                .where(ChoiceReview.claimed_at.is_not(None))
+                .group_by(ChoiceReview.run_id)
+            )
+        }
+        asking = db.scalars(
             select(ChoiceRun.id)
-            .where(
-                ChoiceRun.state.in_(ASKING),
-                ChoiceRun.claimed_at.is_(None),
-                ChoiceRun.id.not_in(waiting_runs),
-            )
+            .where(ChoiceRun.state.in_(ASKING), ChoiceRun.id.not_in(waiting_runs))
             .order_by(ChoiceRun.created_at, ChoiceRun.id)
-            .limit(1)
+        ).all()
+        # Looked up once: where no subscription has room, a run with a question out is
+        # left alone, without a lock on it.
+        spare = any(_fits(db, provider) for provider in SUBSCRIPTIONS)
+        for key in sorted(asking, key=lambda run: out.get(run, 0)):
+            if out.get(key, 0) and not spare:
+                continue
+            found = _next(db, key)
+            if found is not None:
+                return found
+        return _IDLE
+
+
+def _paid(run: ChoiceRun) -> float:
+    return (
+        (run.cost or 0.0)
+        + (run.first_cost or 0.0)
+        + (run.judge_cost or 0.0)
+        + (run.third_cost or 0.0)
+    )
+
+
+def _next(db: Session, key: UUID) -> _Call | str | None:
+    """The next question of the run, what was done instead, or nothing where the run
+    waits for what it has out."""
+    run = _locked(db, key)
+    if run is None or run.state not in ASKING:
+        return None
+    project = db.get(ProjectRecord, run.project_id)
+    if project is None or project.archived_at is not None:
+        _finish(db, run, "cancelled", "The project was archived.")
+        return _MOVED
+    spec = KINDS.get(run.kind)
+    if spec is None:
+        _finish(db, run, "failed", "This kind of run is no longer known.")
+        return _MOVED
+    flying = out_of(run)
+    review = db.scalar(
+        select(ChoiceReview)
+        .where(
+            ChoiceReview.run_id == run.id,
+            ChoiceReview.state == "queued",
+            ChoiceReview.claimed_at.is_(None),
         )
-        run = _locked(db, found) if found else None
-        if run is None or run.state not in ASKING or run.claimed_at is not None:
-            return _IDLE
-        project = db.get(ProjectRecord, run.project_id)
-        if project is None or project.archived_at is not None:
-            _finish(db, run, "cancelled", "The project was archived.")
-            return _MOVED
-        spec = KINDS.get(run.kind)
-        if spec is None:
-            _finish(db, run, "failed", "This kind of run is no longer known.")
-            return _MOVED
-        review = db.scalar(
-            select(ChoiceReview)
-            .where(ChoiceReview.run_id == run.id, ChoiceReview.state == "queued")
-            .order_by(ChoiceReview.created_at, ChoiceReview.id)
-            .limit(1)
+        .order_by(ChoiceReview.created_at, ChoiceReview.id)
+        .limit(1)
+    )
+    if review is None:
+        if flying:
+            # Everything left is out: it ends when that comes back.
+            return None
+        _finish(db, run, "complete")
+        return _MOVED
+    if flying and not _fits(db, _asked_next(run, review)):
+        return None
+    scope = spec.scope(db, project)
+    child = scope.record(review.child_id)
+    if child is None:
+        # Decided since the run began: nothing is left to ask about it.
+        db.delete(review)
+        run.total = max(run.done + run.failed, run.total - 1)
+        return _MOVED
+    listed = scope.shortlist(child)
+    review.shortlist, review.revision = listed, scope.revision(child, listed)
+    # The first model is asked about what it has not passed on yet.
+    first = bool(run.first_model) and not review.passed
+    asker = (
+        ChoiceRun(provider=run.first_provider or "", model=run.first_model or "") if first else run
+    )
+    phase = review.phase if run.judge_model else ""
+    if phase == "judge":
+        # The judge is asked the same question and is not shown the answer.
+        first = False
+        asker = ChoiceRun(provider=run.judge_provider or "", model=run.judge_model or "")
+    if phase == "third":
+        # So is the third model, about what the two did not agree on.
+        first = False
+        asker = ChoiceRun(provider=run.third_provider or "", model=run.third_model or "")
+    # A kind whose answers are written, not chosen, has its judge check what was
+    # written against the records, instead of writing it again.
+    checking = getattr(scope, "judge_question", None) if phase == "judge" else None
+    asked = (
+        checking(asker, child, listed, review)
+        if checking is not None
+        else scope.question(asker, child, listed)
+    )
+    # The makers may have changed since the run began.
+    named = asked.choices[0]
+    if getattr(spec, "more_choices", None) is None and not review_settings.permits(
+        db, project.id, *named
+    ):
+        run.state = "held"
+        run.detail = (
+            f"This project's texts are not sent to {maker(*named)}. Allow the maker "
+            "under Reviews, Settings, and resume, or end the run."
         )
-        if review is None:
-            _finish(db, run, "complete")
-            return _MOVED
-        scope = spec.scope(db, project)
-        child = scope.record(review.child_id)
-        if child is None:
-            # Decided since the run began: nothing is left to ask about it.
-            db.delete(review)
-            run.total = max(run.done + run.failed, run.total - 1)
-            return _MOVED
-        listed = scope.shortlist(child)
-        review.shortlist, review.revision = listed, scope.revision(child, listed)
-        # The first model is asked about what it has not passed on yet.
-        first = bool(run.first_model) and not review.passed
-        asker = (
-            ChoiceRun(provider=run.first_provider or "", model=run.first_model or "")
-            if first
-            else run
+        return _MOVED
+    if phase == "back":
+        # A kind whose answers say more than one thing tells in its own words what
+        # the other reader said.
+        told = getattr(scope, "sent_back", None)
+        asked = replace(
+            asked,
+            system=asked.system
+            + (told(review, listed) if told is not None else _sent_back(review, listed)),
         )
-        phase = review.phase if run.judge_model else ""
-        if phase == "judge":
-            # The judge is asked the same question and is not shown the answer.
-            first = False
-            asker = ChoiceRun(provider=run.judge_provider or "", model=run.judge_model or "")
-        if phase == "third":
-            # So is the third model, about what the two did not agree on.
-            first = False
-            asker = ChoiceRun(provider=run.third_provider or "", model=run.third_model or "")
-        # A kind whose answers are written, not chosen, has its judge check what was
-        # written against the records, instead of writing it again.
-        checking = getattr(scope, "judge_question", None) if phase == "judge" else None
-        asked = (
-            checking(asker, child, listed, review)
-            if checking is not None
-            else scope.question(asker, child, listed)
+    needed = review_budget.reservation_size(asked)
+    if flying and (
+        run.spent + needed > run.token_cap
+        or (in_dollars(spec) and run.dollar_cap is not None and _paid(run) >= run.dollar_cap)
+    ):
+        # At a limit with questions out: it stops when they are back and counted.
+        return None
+    if run.spent + needed > run.token_cap:
+        left = run.total - run.done - run.failed
+        _finish(
+            db,
+            run,
+            "complete",
+            f"Stopped at its limit of {run.token_cap:,} tokens with {left:,} "
+            f"not asked about. Run again to ask the rest.",
         )
-        # The makers may have changed since the run began.
-        named = asked.choices[0]
-        if getattr(spec, "more_choices", None) is None and not review_settings.permits(
-            db, project.id, *named
-        ):
-            run.state = "held"
-            run.detail = (
-                f"This project's texts are not sent to {maker(*named)}. Allow the maker "
-                "under Reviews, Settings, and resume, or end the run."
-            )
-            return _MOVED
-        if phase == "back":
-            # A kind whose answers say more than one thing tells in its own words what
-            # the other reader said.
-            told = getattr(scope, "sent_back", None)
-            asked = replace(
-                asked,
-                system=asked.system
-                + (told(review, listed) if told is not None else _sent_back(review, listed)),
-            )
-        needed = review_budget.reservation_size(asked)
-        if run.spent + needed > run.token_cap:
-            left = run.total - run.done - run.failed
-            _finish(
-                db,
-                run,
-                "complete",
-                f"Stopped at its limit of {run.token_cap:,} tokens with {left:,} "
-                f"not asked about. Run again to ask the rest.",
-            )
-            return _MOVED
-        free = in_dollars(spec)
-        paid = (
-            (run.cost or 0.0)
-            + (run.first_cost or 0.0)
-            + (run.judge_cost or 0.0)
-            + (run.third_cost or 0.0)
+        return _MOVED
+    free = in_dollars(spec)
+    if free and run.dollar_cap is not None and _paid(run) >= run.dollar_cap:
+        left = run.total - run.done - run.failed
+        _finish(
+            db,
+            run,
+            "complete",
+            f"Stopped at its limit of ${run.dollar_cap:,.2f} with {left:,} not asked about.",
         )
-        if free and run.dollar_cap is not None and paid >= run.dollar_cap:
-            left = run.total - run.done - run.failed
-            _finish(
-                db,
-                run,
-                "complete",
-                f"Stopped at its limit of ${run.dollar_cap:,.2f} with {left:,} not asked about.",
-            )
-            return _MOVED
-        return _Call(run.id, review.id, project.id, asked, needed, first, free, phase)
+        return _MOVED
+    return _Call(run.id, review.id, project.id, asked, needed, first, free, phase)
 
 
 def held_for(run: ChoiceRun, needed: int, held: review_budget.ReviewBudgetHeld) -> str:
@@ -1208,6 +1315,20 @@ def held_for(run: ChoiceRun, needed: int, held: review_budget.ReviewBudgetHeld) 
     return said
 
 
+def _asked_next(run: ChoiceRun, review: ChoiceReview) -> str:
+    """Whose model the next question about the record goes to: the judge's or the third
+    model's where the record stands there, the run's first model where it has one that
+    has not passed the record on, and the run's own otherwise."""
+    phase = review.phase if run.judge_model else ""
+    if phase == "judge":
+        return run.judge_provider or ""
+    if phase == "third":
+        return run.third_provider or ""
+    if run.first_model and not review.passed:
+        return run.first_provider or ""
+    return run.provider
+
+
 def _admit(sessions: sessionmaker[Session], call: _Call) -> bool:
     """Hold the project's review tokens for the call and mark the run as asking."""
     try:
@@ -1220,15 +1341,16 @@ def _admit(sessions: sessionmaker[Session], call: _Call) -> bool:
         return False
     with sessions.begin() as db:
         run = _locked(db, call.run)
-        if run is None or run.state not in ASKING or run.claimed_at is not None:
+        if run is None or run.state not in ASKING:
             _give_back(db, call.project, held)
             return False
         review = db.get(ChoiceReview, call.review)
-        if review is None or review.state != "queued":
+        if review is None or review.state != "queued" or review.claimed_at is not None:
             _give_back(db, call.project, held)
             return False
         run.state, run.detail = "running", ""
-        run.claimed_at, run.current_child, run.reserved = datetime.now(UTC), review.child_id, held
+        review.claimed_at, review.held = datetime.now(UTC), held
+        review.asking = call.asked.choices[0][0] if call.asked.choices else None
         return True
 
 
@@ -1241,9 +1363,18 @@ def _settle(
         if run is None:
             return
         spec = KINDS[run.kind]
-        held = run.reserved
-        run.claimed_at, run.current_child, run.reserved = None, None, 0
         review = db.get(ChoiceReview, call.review)
+        # What the question held is with its record.
+        held = 0
+        if review is not None and review.claimed_at is not None:
+            held = review.held
+            review.claimed_at, review.held, review.asking = None, 0, None
+        if review is not None and (review.run_id != run.id or run.state not in LIVE):
+            # The run was ended while the question was out: what it used is counted, and
+            # its answer is not kept. A record another run took over is that run's.
+            if review.run_id == run.id and review.state == "queued":
+                db.delete(review)
+            review = None
         tokens = tokens_of(reply) if reply is not None else None
         if reply is not None:
             add_project_usage(

@@ -458,6 +458,8 @@ class CoverageRun:
                 "done": asking.done,
                 "total": asking.total,
                 "state": asking.state,
+                # How many questions are out now: a subscription is asked several.
+                "out": parent_choice.out_of(asking),
             }
             if asking is not None and run.state in LIVE
             else None,

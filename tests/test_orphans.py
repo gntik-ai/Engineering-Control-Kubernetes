@@ -3,6 +3,7 @@ one question about each; nothing is linked until the administrator approves."""
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -10,7 +11,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
-from engineering_control.dashboard import parent_choice, review_budget
+from engineering_control.dashboard import parent_choice, review_budget, review_flows
 from engineering_control.db.models import (
     BacklogItem,
     ChoiceReview,
@@ -18,6 +19,7 @@ from engineering_control.db.models import (
     PlanningLink,
     ProjectIssueStory,
     ProjectReviewBudget,
+    ProviderAccount,
     WorkspaceModelUsage,
 )
 from engineering_control.models.service import ModelError, Question, Reply
@@ -337,6 +339,162 @@ def test_a_run_held_for_tokens_says_what_the_rest_of_it_needs(tmp_path: Path) ->
             1_500_000,
             15_000,
         ]
+    finally:
+        client.close()
+
+
+# A model the client of a ChatGPT subscription takes.
+GPT = str(review_flows.MODELS["chatgpt"][0]["name"])
+
+
+class Waited:
+    """A subscription: every answer waits until it is let go, and how many questions
+    were out at once is kept."""
+
+    def __init__(self) -> None:
+        self.let_go = asyncio.Event()
+        self.out = self.most = 0
+
+    async def ask(self, question: Question, *, retry: bool) -> Reply:
+        ((provider, model),) = question.choices
+        self.out += 1
+        self.most = max(self.most, self.out)
+        await self.let_go.wait()
+        self.out -= 1
+        return Reply(answer("none"), "", provider, model, uuid4(), "Test", {"tokens": 40}, 0.2, 1)
+
+
+async def drained(repo: Any, model: Any) -> None:
+    """Everything a run asks is answered, those out at once together, until it ends."""
+    for _ in range(25):
+        asked = await parent_choice.tick(repo.sessions, model)
+        await asyncio.gather(*parent_choice._SLOW)
+        if not asked and not await parent_choice.tick(repo.sessions, model):
+            return
+    raise AssertionError("The run did not finish")
+
+
+def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow(
+    tmp_path: Path,
+) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        data = seed(repo)
+        pid = data["project"]
+        with repo.sessions.begin() as db:
+            db.add(ProjectReviewBudget(project_id=pid, token_limit=100_000, used=0, reserved=0))
+            db.add(
+                ProviderAccount(
+                    name="one", provider="chatgpt", state="ready", credential_generation=1
+                )
+            )
+            # Paused, signed out, refused for now and of another client: none gives room.
+            db.add(
+                ProviderAccount(
+                    name="two",
+                    provider="chatgpt",
+                    state="ready",
+                    credential_generation=1,
+                    paused=True,
+                )
+            )
+            db.add(ProviderAccount(name="three", provider="chatgpt", state="ready"))
+            db.add(
+                ProviderAccount(
+                    name="four",
+                    provider="chatgpt",
+                    state="limited",
+                    credential_generation=1,
+                    limited_until=datetime.now(UTC) + timedelta(hours=1),
+                )
+            )
+            db.add(
+                ProviderAccount(
+                    name="five", provider="claude", state="ready", credential_generation=1
+                )
+            )
+        with repo.sessions() as db:
+            assert parent_choice.room(db, "chatgpt") == 2 and parent_choice.room(db, "fixture") == 0
+
+        def budget() -> tuple[int, int]:
+            with repo.sessions() as db:
+                row = db.get_one(ProjectReviewBudget, pid)
+                return row.used, row.reserved
+
+        async def both_at_once() -> None:
+            model = Waited()
+            began = start(client, provider="chatgpt", model=GPT)
+            assert began.status_code == 200, began.text
+            # Two accounts' worth of sandboxes: both questions go out, one after the other.
+            assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
+            assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
+            await asyncio.sleep(0.05)
+            current = listing(client)["run"]
+            assert (model.out, current["out"], current["state"]) == (2, 2, "running")
+            assert current["asking"] and budget()[1] > 0
+            # Nothing more to put, and the run is not over while they are out.
+            assert not await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
+            assert listing(client)["run"]["state"] == "running"
+            model.let_go.set()
+            await drained(repo, model)
+            ended = listing(client)["run"]
+            assert (ended["state"], ended["done"], ended["out"]) == ("complete", 2, 0)
+            assert budget() == (80, 0) and model.most == 2
+
+        asyncio.run(both_at_once())
+
+        async def one_at_a_time() -> None:
+            # An account that allows one sandbox: the second question waits for the first.
+            with repo.sessions.begin() as db:
+                account = db.scalars(
+                    select(ProviderAccount).where(ProviderAccount.name == "one")
+                ).one()
+                account.max_concurrent = 1
+            model = Waited()
+            assert start(client, provider="chatgpt", model=GPT, again=True).status_code == 200
+            assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
+            assert not await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
+            await asyncio.sleep(0.05)
+            current = listing(client)["run"]
+            assert (model.out, current["out"]) == (1, 1)
+            # Ended with a question out: what the answer used is counted when it comes,
+            # the answer is not kept, and nothing stays held.
+            used = budget()[0]
+            ended = post(client, f"orphans/runs/{current['id']}/control", action="end")
+            assert ended.json()["state"] == "cancelled" and budget()[1] > 0
+            model.let_go.set()
+            await asyncio.gather(*parent_choice._SLOW)
+            assert budget() == (used + 40, 0) and model.most == 1
+            with repo.sessions() as db:
+                assert not db.scalars(
+                    select(ChoiceReview).where(ChoiceReview.state == "queued")
+                ).all()
+
+        asyncio.run(one_at_a_time())
+
+        # A question that never came back is given up after a while: what it held goes
+        # back, and its record is asked again when the run is resumed.
+        async def lost() -> None:
+            model = Waited()
+            assert start(client, provider="chatgpt", model=GPT, again=True).status_code == 200
+            assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
+            await asyncio.sleep(0.05)
+            for task in list(parent_choice._SLOW):
+                task.cancel()
+            await asyncio.gather(*parent_choice._SLOW, return_exceptions=True)
+
+        asyncio.run(lost())
+        with repo.sessions.begin() as db:
+            out = db.scalars(select(ChoiceReview).where(ChoiceReview.claimed_at.is_not(None))).one()
+            assert out.asking == "chatgpt" and out.held > 0
+            out.claimed_at = datetime.now(UTC) - parent_choice.LOST - timedelta(minutes=1)
+        used = budget()[0]
+        model = Waited()
+        model.let_go.set()
+        asyncio.run(drained(repo, model))
+        ended = listing(client)["run"]
+        assert (ended["state"], ended["done"], ended["failed"]) == ("complete", 1, 1)
+        assert ended["uncounted"] == 1 and budget() == (used + 40, 0)
     finally:
         client.close()
 

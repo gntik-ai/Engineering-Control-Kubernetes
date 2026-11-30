@@ -1067,8 +1067,8 @@ class ChoiceRun(UUIDPrimaryKey, Timestamps, Base):
     # Calls that ended without saying what they used: their tokens are not counted.
     uncounted: Mapped[int] = mapped_column(Integer, default=0)
     detail: Mapped[str] = mapped_column(Text, default="")
-    # The call under way: when it began, for which record, and what it holds of the
-    # project's review tokens until it reports what it used.
+    # Before migration 0107 the one call under way was kept here. It is kept with the
+    # record it asks about since; these are read only to give back what an old call held.
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     current_child: Mapped[UUID | None] = mapped_column(Uuid)
     reserved: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -1157,6 +1157,12 @@ class ChoiceReview(UUIDPrimaryKey, Timestamps, Base):
     judge: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     agreed: Mapped[bool | None] = mapped_column(Boolean)
     rounds: Mapped[int] = mapped_column(Integer, default=0)
+    # The question that is out about it (migration 0107): since when, what it holds of
+    # the project's review tokens until it reports what it used, and who is asked. A run
+    # may have several out at once where a subscription's accounts allow it.
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    held: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    asking: Mapped[str | None] = mapped_column(String(32))
     __table_args__ = (
         UniqueConstraint("project_id", "kind", "child_id", name="uq_choice_reviews_child"),
     )
