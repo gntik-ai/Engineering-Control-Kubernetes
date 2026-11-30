@@ -126,3 +126,4 @@ Reported by the administrator on the list "Every link and proposal of this conne
 | [bugs-section.md](bugs-section.md) | Bugs, apart from the plan (B1 to B5) | All of it |
 | [inkling-models.md](inkling-models.md) | Inkling for writing code; a cheaper model first in reviews (M0 to M2) | M0 to M2, C1 and C2; C3 waits for delivered items |
 | [replaced-services.md](replaced-services.md) | A connected project that replaces a service (S0 to S6) | S0 to S6, but a service replaced inside one project |
+| [supervisor-queues-and-bug-flow.md](supervisor-queues-and-bug-flow.md) | Queues by type made by the supervisor, the bug-fixing flow on staging through Argo CD, a supervisor that follows and changes a run (Q0 to Q7) | Nothing yet: a plan with eight decisions for the administrator |
