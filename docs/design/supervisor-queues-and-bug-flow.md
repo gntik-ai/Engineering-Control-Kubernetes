@@ -1,6 +1,6 @@
-# Queues by type, the bug-fixing flow on staging, and a supervisor that follows and changes a run
+# Queues by type, the bug-fixing flow on staging, a supervisor that follows and changes a run, and one line for the calls to models
 
-A development plan, 30 November 2026. Q0 is built; the rest is not. The review Q0 begins with is [flows-and-supervisor-review.md](flows-and-supervisor-review.md).
+A development plan, 30 November 2026, with the line for the calls to models (L0 to L5) added the same day. Q0 is built; the rest is not. The review Q0 begins with is [flows-and-supervisor-review.md](flows-and-supervisor-review.md).
 
 ## What is asked for
 
@@ -12,6 +12,7 @@ A development plan, 30 November 2026. Q0 is built; the rest is not. The review Q
    - D. Deployment through Argo CD, and then a last check that the bug no longer shows.
 3. **The supervisor as judge.** It is told of every change and of how far a flow is, all the time, and may step in and propose changes at any moment.
 4. **Changes while a flow runs.** Where it sees trouble during a run, the supervisor changes the flow as it runs, and adds or takes away information and parameters.
+5. **A line for the calls to models** (added 30 November). Organize, Coverage and Connections can be started side by side, and each then asks its models at the same time as the others, which goes wrong above all with subscriptions. Calls are to be queued for each model: sent one or two at a time, and the next only when one before it has come back.
 
 Other flows and further changes to the supervisor come later.
 
@@ -29,6 +30,7 @@ Other flows and further changes to the supervisor come later.
 | Supervisor is told all the time | It reads runs when asked (`get_run`), and is asked in a turn of its own when the platform notices trouble: a failed run, no progress, a queue that paused itself | It is told of trouble only, after the fact. It does not follow a run that goes well |
 | Steps in at any moment | Retry, skip, requeue, cancel, pause a queue or a project, extend a correction | Nothing short of stopping: it cannot tell the next step something, or change what the run will do |
 | Changes a running flow | A run follows the version of the flow it started with, to its end | No change to a run that is under way, by anyone |
+| Calls to models queued | Every call goes through one of two doors: a question (`Models.ask`, from the reviews, the runs of Organize and Coverage, Connections, and the model tasks of a flow) or an agent's step in a sandbox. An account of a subscription takes as many sandboxes at once as it is set to (2 unless changed). Since today a run of Organize or Coverage puts several questions to a subscription at once, up to that number | No order between runs: each asks when it is ready, and whoever is first is served. A question to a subscription that finds no account free waits up to seven minutes and then fails as busy. An API account has no limit of calls at once. A provider that says it is busy is asked again by each caller for itself. Nothing shows what is waiting, for whom, or for how long |
 
 ## Where the request meets a standing rule
 
@@ -51,7 +53,7 @@ These were said earlier and the request reads differently. Each is a decision; t
 
 ## The phases
 
-Seven phases. Each is finished, tested, deployed and read on live before the next begins. The first project is Falcone; the others come after.
+Eight phases for the queues, the flow and the supervisor (Q0 to Q7), and six for the line of calls (L0 to L5), which follow them below and are built in between: the order is under "Order". Each is finished, tested, deployed and read on live before the next begins. The first project is Falcone; the others come after.
 
 ### Q0. The review, and the ground
 
@@ -72,7 +74,7 @@ Done when: the review is in `docs/design`, a queue shows its type in the console
 
 - **`make_queue`** in place of proposing one: the supervisor is given a request in words ("fix the open bugs of the console", "the next enhancements of Epic X") and makes the queue or the two queues it calls for. It chooses the type by what the request asks and by what the issues are; a request that covers both makes one queue of each.
 - **Classifying, in three steps.** (1) A tag decides: the `bug` label, GitHub's issue type, the platform's own bug record. (2) Where there is none, a rule: the report's form, words of the title, a failing behaviour described against an expected one. (3) Where no rule decides, a decision model answers `bug`, `enhancement` or `cannot tell`, and the project's judge is asked the same without seeing it. Agreed: kept. Not agreed, or `cannot tell`: the issue is left out of the queue and waits for the administrator in "Needs you", with what each said.
-- **Measured before it is trusted.** The classifier is tried on the issues that carry a tag already (the tag hidden), per project. Below the error rate the administrator accepts (5% was said for the Reviews), every classification waits for approval instead.
+- **Measured before it is trusted.** The classifier is tried on the issues that carry a tag already (the tag hidden), per project. Its calls wait in the line (L0 to L2) like any other run's. Below the error rate the administrator accepts (5% was said for the Reviews), every classification waits for approval instead.
 - **The label on GitHub** follows in a batch the administrator approves (default 2 above).
 - **Keeping to the process.** `make_queue` refuses what the process does not allow, and says why: an issue with no type, a bug in a queue of enhancements, an item whose prerequisite is open, a closed issue, a project that is paused, a service being replaced. Each refusal is a line of the supervisor's record. A set of written cases (requests, and what must come of each) is run against the supervisor with every change to its prompt, skills or tools, and a change that breaks one is not put in force.
 - **Starting** stays as today unless switched on for the project (default 3).
@@ -130,7 +132,7 @@ The one that stands above a run, sees all of it, and can change what happens whe
 
 - **A feed, not a poll.** Every change of a run is an event the supervisor's record receives as it happens: a step began or ended and how, a round was used, a check turned red, a deployment waits, a budget is near. The events exist in the run's history today; they are not sent anywhere.
 - **Told all the time, asked at the moments that matter.** A model's turn for every event of every run would cost more than the runs. The supervisor is given a turn at the end of each stage (A, B, C, D), at every answer that is not the expected one, and whenever a rule says a run looks wrong: more rounds than runs of this flow use, a step far longer than usual, the same file changed back and forth, a repair of a check that touches what the bug did not. The limit of turns an hour that the operations role has applies.
-- **What it reads in a turn:** the run so far in a fixed, short form (stages, answers, what each rested on, what it cost), the same for the queue, and what it said about this run before.
+- **What it reads in a turn:** the run so far in a fixed, short form (stages, answers, what each rested on, what it cost), the same for the queue, where the run stands in the line for its models (L5), and what it said about this run before.
 - **What it may do,** by the classes its tools have today: at once, what adds and can be undone (a note to the next step, a question to the administrator, holding the next item of the queue); with a recorded reason, pausing the run at the end of its step; on the administrator's word, anything that stops work that holds a change, or that goes past a limit. It never approves, merges or deploys.
 - **A proposal is a record:** what it would change, why, and what it rests on, in the run's page and the inbox, accepted or dismissed in one press.
 - **The run's page** shows the supervisor's notes beside the steps they were about.
@@ -149,6 +151,76 @@ Done when: a run that goes wrong in each of the four stages is noticed, the supe
 
 Done when: in a run of each type, a note, a changed parameter and a skipped step are made while it runs, are seen on its page, and one that breaks a rule of every flow is refused with the rule named.
 
+## The line for the calls to models (L0 to L5)
+
+Six phases of their own, because every phase from Q1 on asks models, most of them through a subscription: the classifier's trial, the reproduction on staging, the maker and the checker, the repairs of a red check, the supervisor's turns. They are built before those spend.
+
+**What a line is.** A model is asked through an account: a subscription's, or an API key's. Each account is a lane, and a model of an account can be given a lane of its own. A lane has a width: how many calls are out at once. A call that wants a lane takes a ticket and waits; it is sent when the lane has room, and the room comes back only when a call that was out has answered, failed or run out of time. Nothing is sent around the line.
+
+**Where it lives.** In the database. Questions are asked by the console's process and by the launcher's; an agent's step takes its account in the launcher. A line kept in one process's memory would not be one line.
+
+### L0. One door, and a record of every call
+
+Nothing is held back yet. What is asked is written down.
+
+- **A ticket for every call** (migration): who asks (the run or the review, its project, what the call is for), whom (the account and the model), when it joined, when it was sent, when it came back and how, and what it used. Written at the two doors: `Models.ask`, and the lease an agent's step takes.
+- **Read first.** From a week of tickets: how many calls were out at once on each account and model, how long a call takes, how long a call waited for an account, and how many failed as busy. The widths of L1 and L3 are set from that, not guessed.
+- **A page "Calls"** in the console: what is out now, lane by lane, and the last hour.
+
+Done when: every call on live for a day has a ticket, the counts agree with the usage the platform already keeps, and the page shows what is out.
+
+### L1. The line for subscriptions
+
+Where it goes wrong today.
+
+- **A lane for each account of a subscription,** as wide as its "Sandboxes at once" (decision L-1 for what a new account starts with).
+- **Tickets wait; the line sends.** In the order they joined. A question is not started as a sandbox before its turn, so it no longer waits in one for an account, and no longer fails as busy after seven minutes: the time a call may take is counted from when it is sent.
+- **An agent's step waits in the same lane.** A flow that delivers work and a review that asks a question are the same to a subscription. The step's sandbox starts when its ticket is sent.
+- **What is out is given back for certain:** when it answers, fails or runs out of time, and after a restart by a limit of time on the ticket, as the questions of a run are today.
+- **What it replaces.** The rule built this morning, by which a run counted the questions out to a subscription itself, goes: a run asks for as many tickets as it has records ready, and the line decides how many are out.
+
+Done when: with Organize, Coverage and a connection's run started together on a copy of a project, no more calls are out to a subscription than its lane is wide, none fails as busy, and all three end.
+
+### L2. Whose turn it is
+
+A line that is only first come, first served lets a run of 2,000 questions stand in front of a run of 20.
+
+- **Turns between runs.** Within a lane the runs that wait are served in turn, one ticket each, the oldest run first: three runs share a lane of two, and a short run is not behind a long one.
+- **Four classes, the higher first:** what the administrator asks for at this moment and waits for (a question to the supervisor, "Try" on an account, a single check); work on items (the steps of a flow); runs the administrator started (Organize, Coverage, Connections, a trial); what runs by itself (the automatic checks, summaries, the Lab's repeats). A lower class is served when no higher one waits, and one call in every ten goes to the lowest class that waits, so that nothing waits for ever.
+- **By hand:** a run is moved to the front, held, or its waiting tickets are taken away. From its own page and from "Calls".
+- **A queue of work and the line.** A work queue (Q0, Q1) says which item is next; the line says when its steps are sent. An item of a queue that runs is work on items, whatever started the queue.
+
+Done when: a run of 20 started after a run of 2,000 ends first; a question to the supervisor is answered while both run; a held run sends nothing and what it had out comes back.
+
+### L3. The line for API accounts, and a lane for a model
+
+- **An API account is a lane too,** wide by default (decision L-2), because an API takes calls side by side and a narrow lane would only slow it.
+- **A lane for one model** of an account, narrower than the account's: the option to say "this model, one at a time". Set on the account's page beside its models. A call waits for the model's lane and the account's.
+- **A provider that says it is busy, or a subscription that says until when it is limited, closes the lane until then.** Today every caller waits and asks again for itself, and each asking is one more call to a provider that asked for fewer. The ticket that was refused goes back to the front.
+- **More than one account of a provider:** a ticket takes the first lane with room, the least used first, as accounts are chosen today.
+- **The models a run asks one after the other** (a first model, the run's own, the judge, a third) each wait in their own lane: the judge's lane being full does not hold the answers back.
+
+Done when: a model set to one at a time has never two calls out; a lane that was told to wait sends nothing until the time it was given, and then goes on by itself.
+
+### L4. Tokens, limits and time
+
+- **Tokens are held when a call is sent, not when it joins.** Today a question holds its share of the project's review tokens from the moment it is prepared. In a line, a hundred waiting calls would hold what they do not use and stop the project at its limit for nothing.
+- **A run at a limit leaves the line:** of tokens, of dollars, or stopped by the administrator. What it has out comes back and is counted; what waits is taken away, and is asked again when the run is resumed.
+- **How long.** Every run that waits says how many calls are in front of it and about how long that is, from how long calls of that lane take. A run of Organize or Coverage says when it is expected to end.
+- **Emptying the line.** One switch: nothing new is sent, what is out comes back. It is what a deployment needs, and replaces looking by hand whether a run is asking.
+
+Done when: a project at its token limit with fifty calls waiting is held with what the rest needs, not for the calls that wait; "about how long" is within a third of what it then took; a deployment made with the switch loses no call.
+
+### L5. Seen, steered, and nothing beside it
+
+- **The page "Calls" in full:** every lane with its width, what is out, what waits by run and class, when it was last told to wait and until when; widening or narrowing a lane, closing one, in place.
+- **On every run:** where it stands in the line.
+- **The supervisor reads the line** as part of what it sees of a run (Q6), and may move a run forward or hold it within the bounds the administrator sets (Q7).
+- **Told when a lane stands still:** a call out for longer than calls of that lane take, a lane closed for more than an hour, a line that only grows.
+- **What goes:** each caller's own waiting for a busy provider, the run's own count of questions out, the seven minutes a question waits for an account. One mechanism is left.
+
+Done when: nothing in the code asks a model without a ticket (a test fails if something does), and the page says of every call that is out who it is for.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
@@ -161,6 +233,18 @@ Done when: in a run of each type, a note, a changed parameter and a skipped step
 | Q5 | Open decisions 3 and 4: the token may sync, and how a merge reaches the chart | Nothing beyond the runs |
 | Q6 | The limit of supervisor turns an hour | The supervisor's turns |
 | Q7 | The bounds of what the supervisor may change at once | Nothing beyond the runs |
+| L0 | Nothing | Nothing |
+| L1 | Decision L-1 | Nothing: the same calls, in order |
+| L2 | The order of the four classes, if another is wanted | Nothing |
+| L3 | Decision L-2, and which models get a lane of their own | Nothing |
+| L4 | Nothing | Nothing |
+| L5 | The bounds of what the supervisor may move in the line | Nothing |
+
+**The order, with the line in it:** Q0 (done), then L0, L1 and L2, then Q1 and Q2, then L3 and L4, then Q3 to Q5, then L5 with Q6, then Q7.
+
+- L0 to L2 come first because Q1's trial of the classifier and everything after it asks subscriptions, and Falcone's runs of Organize and Coverage wait to be resumed into the same accounts.
+- L3 and L4 come before Q3, whose comparison on closed bugs is many calls to API models and is where tokens held by waiting calls would stop a project.
+- L5 goes with Q6 because the supervisor's view of a run and its view of the line are one view.
 
 Q1 can be built while the access for Q2 is being arranged. Q3 does not depend on Q2 and can be tried in the Lab at once. Q6 and Q7 depend on nothing in Q2 to Q5 and can be brought forward; they are last because they are worth most once the flow they watch is the new one.
 
@@ -181,6 +265,12 @@ Q1 can be built while the access for Q2 is being arranged. Q3 does not depend on
 2. **A bug that is "New":** may the supervisor queue it, with showing it on staging as what confirms it? Falcone's 7 open bugs are all New, and a queue of bugs takes confirmed ones today. Assumed: yes, from Q2 on; its severity stays the administrator's.
 3. **The platform's own access to Argo CD** for `falcone-staging`: a token that reads that application and may sync it. Needed for Q2 (reading) and Q5 (syncing).
 4. **How a merge in `gntik-ai/falcone` reaches the chart:** who builds the image and who writes its tag to `falcone-charts`. If nothing does today, Q5 has to, and that is a write to a second repository.
+
+**For the line.**
+
+- **L-1. How wide a subscription's lane is to begin with.** One or two at a time was said. An account has "Sandboxes at once" already, 2 unless changed, and the lane takes that number. Assumed: 2 stays what a new account starts with, and 1 is set on the account where 2 proves too many.
+- **L-2. API accounts.** Assumed: in the line too, 4 at once unless set otherwise, since an API takes calls side by side.
+- **L-3. The order of the classes** in L2: what you wait for, then work on items, then runs you started, then what runs by itself. Assumed as written.
 
 ## Not in this plan
 
