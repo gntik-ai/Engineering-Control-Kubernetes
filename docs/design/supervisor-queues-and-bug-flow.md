@@ -202,6 +202,8 @@ Done when: with Organize, Coverage and a connection's run started together on a 
 
 **Not built in L1, and where it comes:** turns between runs, so that a long run does not stand in front of a short one (L2); the line for API keys and a lane for one model (L3); tokens held only when a call is sent (L4). A question that a process had in the line when it was restarted is still sent once and answered for nobody: at most as many as an account takes at once for each run, and the run asks them again.
 
+**Read on live after the deploy (image 0a8a2bc6, migration 0110), nothing pressed.** The page "Calls" says that calls to a subscription wait their turn. Both subscriptions are set to 2 at once. No call has been made since: the line has had nothing to order yet.
+
 **On the "done when":** tested with calls that wait and come back in every order named above. Three runs together on a copy of a project is not run here: it needs sandboxes and signed-in subscriptions, which only the cluster has. It is read on live when runs are resumed.
 
 ### L2. Whose turn it is
