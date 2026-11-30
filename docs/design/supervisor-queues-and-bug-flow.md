@@ -224,6 +224,8 @@ Done when: a run of 20 started after a run of 2,000 ends first; a question to th
 - **What the administrator says of a run** (migration 0111), from the page "Calls", which now lists the runs that have calls in the line: **Put in front**, and its calls go before every class; **Hold**, and none of its calls is sent, while what it has out still comes back; **Let it go**, and it takes its turn again.
 - **An account that was just given to a call is taken** before its sandbox has started. Until now a second call could be given the same account in the same pass. Found by the tests of this phase.
 
+**Read on live after the deploy (image 3f1095c2, migration 0111), nothing pressed.** The page "Calls" answers and lists the six accounts. No run has a call in the line, so the list of runs and its buttons are not shown yet: they appear with the first call that waits.
+
 **Not as planned.**
 
 - "Its waiting tickets are taken away" is not a button of its own. Holding a run does what it was for: nothing of the run is sent. Taking its tickets away as well would only make the run ask them again a minute later.
