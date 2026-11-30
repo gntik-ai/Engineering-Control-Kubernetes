@@ -11,7 +11,12 @@ from sqlalchemy import select
 
 from engineering_control.dashboard import issue_types, issue_typing
 from engineering_control.dashboard.workspace_issues import import_issues
-from engineering_control.db.models import BacklogItem, ProjectRecord, WorkspaceAction
+from engineering_control.db.models import (
+    BacklogItem,
+    ProjectIssueStory,
+    ProjectRecord,
+    WorkspaceAction,
+)
 from engineering_control.models.service import Question, Reply
 from tests.test_bug_section import post
 from tests.test_dashboard_web import _authenticated_client
@@ -143,6 +148,15 @@ def test_answers_wait_until_a_trial_trusts_the_two_and_labels_wait_for_a_batch(
         # No tag of these says what they are; the eight tagged ones are not among them.
         base = before["untyped"]
         assert base >= 3 and before["needs_you"] == [] and before["labels"] == []
+        # One open issue stands under a User Story: the plan says it is an enhancement,
+        # and no model is asked about it.
+        assert before["by_story"] == 1 and before["plan_rule"] == {"tagged": 0, "bugs": 0}
+        locked = item_of(repo, 44)
+        with repo.sessions() as db:
+            assert issue_types.said(db, locked.project_id, [locked])[locked.id] == (
+                "enhancement",
+                "user story",
+            )
         # Two models are needed: without them nothing can be started, and it says why.
         assert (
             not before["plan"]["can_start"]
@@ -308,6 +322,45 @@ def test_a_trial_that_misses_too_often_keeps_every_answer_for_the_administrator(
         assert row["why"] == "unchecked" and not row["quote"]["found"]
         assert post(client, P, "issue-types/agreed").json()["kept"] >= 1
         assert item_of(repo, 305).type_by == "models" and not item_of(repo, 306).type_confirmed
+    finally:
+        client.close()
+
+
+def test_the_plan_says_the_type_unless_a_tag_says_bug(tmp_path: Path, monkeypatch: Any) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        ready(repo, monkeypatch)
+        locked = item_of(repo, 44)
+        with repo.sessions.begin() as db:
+            story = db.scalars(
+                select(ProjectIssueStory.story_id).where(ProjectIssueStory.item_id == locked.id)
+            ).one()
+            # A second issue under the same User Story carries the bug label.
+            other = db.get_one(BacklogItem, item_of(repo, 45).id)
+            other.issue_labels = ["bug"]
+            db.add(ProjectIssueStory(project_id=other.project_id, item_id=other.id, story_id=story))
+        with repo.sessions() as db:
+            found = issue_types.said(db, locked.project_id, [locked, item_of(repo, 45)])
+        # The tag goes before the plan: a bug that still carries a link is a bug.
+        assert found[locked.id] == ("enhancement", "user story")
+        assert found[item_of(repo, 45).id] == ("bug", "label")
+        seen = shown(client)
+        assert seen["by_story"] == 1 and seen["plan_rule"] == {"tagged": 1, "bugs": 1}
+        # The administrator's word goes before both.
+        token = client.get("/api/dashboard/session").json()["csrf_token"]
+        assert (
+            client.post(
+                f"/api/dashboard/projects/{P}/issue-types/{locked.id}",
+                json={"choice": "bug", "csrf_token": token},
+            ).status_code
+            == 200
+        )
+        with repo.sessions() as db:
+            assert issue_types.said(db, locked.project_id, [item_of(repo, 44)])[locked.id] == (
+                "bug",
+                "administrator",
+            )
+        assert shown(client)["by_story"] == 0
     finally:
         client.close()
 

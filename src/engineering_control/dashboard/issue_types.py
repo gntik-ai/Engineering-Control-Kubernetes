@@ -26,7 +26,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Exists
 
-from engineering_control.db.models import BacklogItem, ProjectRecord, WorkspaceSource
+from engineering_control.db.models import (
+    BacklogItem,
+    ProjectIssueStory,
+    ProjectRecord,
+    WorkspaceSource,
+)
 
 # How a title calls its issue a bug, as it starts once blanks are taken off and in lower case.
 TITLE_STARTS: tuple[str, ...] = ("[bug]", "bug:", "bug :", "bug(", "bugfix:", "bug report:")
@@ -46,7 +51,12 @@ SAID_BY: Final = {
     "github type": "its type on GitHub",
     "label": "a label",
     "title": "its title",
+    # No tag, but a place in the plan: a bug stands apart from the plan, so what stands
+    # under a User Story is not one.
+    "user story": "it stands under a User Story",
 }
+# What says so on the issue itself, and can be hidden to try a reader on it.
+TAGS: Final = ("github type", "label", "title")
 _PREFIXES: Final = ("", "type:", "type/", "kind:", "kind/")
 
 
@@ -63,12 +73,28 @@ def _labelled(names: set[str], what: str) -> bool:
     return any(prefix + what in names for prefix in _PREFIXES)
 
 
+def storied(db: Session, project: UUID) -> set[UUID]:
+    """The issues of the project that stand under a User Story."""
+    return set(
+        db.scalars(
+            select(ProjectIssueStory.item_id)
+            .where(ProjectIssueStory.project_id == project)
+            .distinct()
+        )
+    )
+
+
 def said(
     db: Session, project: UUID, items: Sequence[BacklogItem]
 ) -> dict[UUID, tuple[str | None, str | None]]:
-    """For each issue, what type it is and what says so, or nothing where no tag says:
+    """For each issue, what type it is and what says so, or nothing where nothing says:
     the same rule as ``bugs_with_optional_stories``, read record by record and for both
-    types. A type a model proposed and nobody confirmed says nothing."""
+    types. A type a model proposed and nobody confirmed says nothing.
+
+    Where no tag says, the plan does: a bug belongs to no User Story, so an issue that
+    stands under one is an enhancement. A tag goes before that: an issue tagged a bug
+    that still carries a link is a bug, and the link is what is wrong."""
+    planned = storied(db, project) if items else set()
     numbers = {str(item.issue_number) for item in items if item.issue_number is not None}
     # What GitHub calls each issue of the project's own repository, by its number.
     github: dict[str, str] = {}
@@ -114,6 +140,8 @@ def said(
             found[item.id] = ("bug", "label")
         elif start.startswith(TITLE_STARTS):
             found[item.id] = ("bug", "title")
+        elif item.id in planned:
+            found[item.id] = ("enhancement", "user story")
         else:
             found[item.id] = (None, None)
     return found

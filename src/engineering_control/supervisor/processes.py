@@ -69,8 +69,10 @@ MAKE_QUEUE: Final = Process(
             ("issues",),
             ("types",),
             "A tag decides: the administrator's word, the type on GitHub, a label, the "
-            "title. Where none does, a decision model and the project's judge are asked; "
-            "what they do not agree on waits for the administrator and is left out.",
+            "title. Then the plan: an issue under a User Story that no tag calls a bug is "
+            "an enhancement. Where neither says, a decision model and the project's judge "
+            "are asked; what they do not agree on waits for the administrator and is left "
+            "out.",
         ),
         Step(
             "admit",

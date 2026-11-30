@@ -57,6 +57,10 @@ interface Trial {
 }
 interface Shown {
   untyped: number;
+  /** Open issues that are enhancements because they stand under a User Story. */
+  by_story: number;
+  /** Of the tagged issues under a User Story, how many their tag calls a bug. */
+  plan_rule: { tagged: number; bugs: number };
   waiting: number;
   needs_you: Waiting[];
   kept: number;
@@ -236,13 +240,27 @@ export function IssueTypes({ project }: { project: string }) {
       <CardBody className="grid gap-3 text-sm">
         <p className="text-muted-foreground">
           A queue holds one type of work, so an issue has to be a bug or an enhancement before it can be queued. A tag
-          decides first: your word, the type on GitHub, a label, the title. For the issues that carry none, on your
-          word a model reads the issue and says which it is, with the passage that shows it, and a second model of
-          another maker answers the same without seeing the first. The models are those of{' '}
+          decides first: your word, the type on GitHub, a label, the title. Then the plan: a bug belongs to no User
+          Story, so an issue that stands under one is an enhancement, and no model is asked. For the issues that
+          neither says, on your word a model reads the issue and says which it is, with the passage that shows it, and
+          a second model of another maker answers the same without seeing the first. The models are those of{' '}
           <Link render={<RouterLink href={settings} />}>Reviews, Settings</Link>, and a run counts toward what this
           project&rsquo;s reviews may cost.
         </p>
         <LoadError resource={shown} />
+        {data.by_story ? (
+          <p className="text-foreground">
+            {some(data.by_story, 'open issue is an enhancement', 'open issues are enhancements')} because{' '}
+            {data.by_story === 1 ? 'it stands' : 'they stand'} under a User Story and no tag calls{' '}
+            {data.by_story === 1 ? 'it' : 'them'} a bug.{' '}
+            <span className="text-muted-foreground">
+              {data.plan_rule.tagged
+                ? `Of the ${some(data.plan_rule.tagged, 'issue that carries a tag and stands', 'issues that carry a tag and stand')} under a User Story, ${some(data.plan_rule.bugs, 'is', 'are')} tagged a bug.`
+                : 'No issue that carries a tag stands under a User Story, so this cannot be checked against tags here.'}{' '}
+              Say on an issue that it is a bug, and it is one.
+            </span>
+          </p>
+        ) : null}
         <p className="text-foreground">
           {some(data.untyped, 'open issue carries', 'open issues carry')} no type.{' '}
           {plan.to_ask ? `A run would ask about ${plan.to_ask === 1 ? 'one' : whole(plan.to_ask)}. ${cost(plan)}` : ''}

@@ -98,7 +98,8 @@ Done when: on a copy of a project's backlog, the supervisor makes a queue of eac
 
 **Q1, second part, as built (1 December 2026): bug or enhancement, where no tag says so.**
 
-- **Where:** the card "Bug or enhancement" on a project's Queue page. It says how many open issues carry no type, what a run would ask and cost, what the trial found, the answers that wait, and the labels to approve.
+- **Where:** the card "Bug or enhancement" on a project's Queue page. It says how many open issues the plan gives a type, how many carry none, what a run would ask and cost, what the trial found, the answers that wait, and the labels to approve.
+- **The rule between the tag and the models: the plan.** A bug stands apart from the plan and belongs to no User Story (the rule of 24 November). So an open issue that stands under a User Story, and that no tag calls a bug, is an enhancement, and no model is asked. A tag goes before the rule: an issue tagged a bug that still carries a link is a bug, and Reviews, Needs you tells of the link. The administrator's word goes before both. The card shows the rule's measure: of the issues that carry a tag and stand under a User Story, how many their tag calls a bug.
 - **The question.** One model reads the issue's title, text and labels and answers bug, enhancement or that it cannot tell, with one passage of the issue copied word for word and one sentence of reason. The project's judge, of another maker, is asked the same without seeing the answer. The models are those of Reviews, Settings; the run counts toward the project's review limits and its calls wait in the line like any other run's (class "a run you started").
 - **What becomes of an answer.**
   - Both say the same type, and the passage is in the issue: kept by itself, as said by "two models", **only if the trial says the two can be trusted**. Otherwise it waits.
@@ -111,7 +112,7 @@ Done when: on a copy of a project's backlog, the supervisor makes a queue of eac
 
 **Left out, and why.**
 
-- *A rule between the tag and the models* (the plan's step 2: the report's form, a failing behaviour described against an expected one). The title's words are a tag already. A rule on the form of the text was not built: it would type issues with no measure of how often it is wrong, and the models read the same form with a passage to show for it and a trial behind them. If the trial shows the models cost too much for what a rule would settle, the rule can be measured on the same tagged issues.
+- *A rule on the form of the text* (the plan's step 2 named the report's form, and a failing behaviour described against an expected one). The title's words are a tag already, and the plan is the rule that was built. A rule on the form of the text was not: it would type issues with no measure of how often it is wrong, and the models read the same form with a passage to show for it and a trial behind them.
 - *A third model where the two differ.* The question has two answers; a third opinion would decide by majority what the administrator decides in one click.
 
 **Still to build in Q1.** The written cases the supervisor is tried against with every change to its prompt, skills or tools.

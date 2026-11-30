@@ -1,7 +1,9 @@
 """Saying whether an issue is a bug or an enhancement, where no tag of it says so.
 
 A tag decides first: the administrator's word, the type on GitHub, a label, the title
-(see ``issue_types.py``). An issue that carries none is asked about here. One model reads
+(see ``issue_types.py``). Then the plan: a bug belongs to no User Story, so an issue that
+stands under one is an enhancement, and no model is asked. An issue that neither a tag
+nor the plan gives a type is asked about here. One model reads
 its title and text and answers bug, enhancement, or that it cannot tell, with a passage
 of the issue that shows it. The project's judge, of another maker, is asked the same
 without seeing the answer.
@@ -75,7 +77,7 @@ TEXT: Final = 6000
 TRIAL_MOST: Final = 120
 TRIAL_LEAST: Final = 40
 # What says an issue's type and can be hidden from a model: a tag of the issue itself.
-TAGGED_BY: Final = ("github type", "label", "title")
+TAGGED_BY: Final = issue_types.TAGS
 # Kept by two models, and after the administrator approved its label for GitHub.
 BY_MODELS: Final = "models"
 LABELLED: Final = "models_labelled"
@@ -242,6 +244,20 @@ class _Tagged(_Scope):
         bugs = [item for item in tagged if self.said[item.id][0] == "bug"][:half]
         rest = [item for item in tagged if self.said[item.id][0] != "bug"][:half]
         return sorted([*bugs, *rest], key=lambda item: hashlib.sha256(item.id.bytes).hexdigest())
+
+
+def by_plan(db: Session, project: ProjectRecord) -> dict[str, int]:
+    """How well the plan says the type: of the issues that carry a tag and stand under
+    a User Story, how many the tag calls a bug. Each is one the rule "what stands under
+    a User Story is an enhancement" would have typed wrongly, had it carried no tag."""
+    scope = _Tagged(db, project)
+    scope.children()
+    under = issue_types.storied(db, project.id)
+    tagged = [key for key, (_kind, by) in scope.said.items() if by in TAGGED_BY and key in under]
+    return {
+        "tagged": len(tagged),
+        "bugs": sum(1 for key in tagged if scope.said[key][0] == "bug"),
+    }
 
 
 def trial(db: Session, project: ProjectRecord) -> dict[str, Any]:
@@ -542,6 +558,11 @@ class IssueTyping:
             return {
                 "project": project.name,
                 "untyped": len(children),
+                # Open issues no tag gives a type and the plan does: they stand under a
+                # User Story, where a bug never stands. And how that holds on the issues
+                # that carry a tag.
+                "by_story": sum(1 for _kind, by in scope.said.values() if by == "user story"),
+                "plan_rule": by_plan(db, project),
                 "needs_you": waiting[:200],
                 "waiting": len(waiting),
                 # Kept by two models; the ones whose label you have not approved yet are
