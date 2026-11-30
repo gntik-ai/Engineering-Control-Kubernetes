@@ -69,12 +69,31 @@ export function progress(counts: Queue['counts']): string {
   return parts.join(', ');
 }
 
-export function QueueState({ queue }: { queue: Pick<Queue, 'state' | 'proposed_by'> }) {
+/** What type of work a queue holds, as a word and as a sentence for where it is not one type. */
+const HOLDS: Record<NonNullable<Queue['holds']>, { label: string; title: string }> = {
+  bugs: { label: 'Bug fixing', title: 'Every item of this queue is a bug.' },
+  enhancements: { label: 'Enhancement development', title: 'Every item of this queue is an enhancement.' },
+  mixed: {
+    label: 'Bugs and other work',
+    title: 'This queue was made for no type and holds bugs beside other work. A bug is handled on its own: split it into a queue of bugs and one of the rest.',
+  },
+  untyped: {
+    label: 'No type yet',
+    title: 'Nobody has said yet whether the items of this queue are bugs or enhancements.',
+  },
+};
+
+export function QueueState({ queue }: { queue: Pick<Queue, 'state' | 'proposed_by' | 'holds'> }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       <Badge tone={QUEUE_STATES[queue.state].tone} size="sm">
         {QUEUE_STATES[queue.state].label}
       </Badge>
+      {queue.holds ? (
+        <Badge tone={queue.holds === 'mixed' ? 'warning' : 'neutral'} size="sm" title={HOLDS[queue.holds].title}>
+          {HOLDS[queue.holds].label}
+        </Badge>
+      ) : null}
       {queue.proposed_by === 'supervisor' && queue.state === 'draft' ? (
         <Badge tone="info" size="sm">
           Proposed by the supervisor

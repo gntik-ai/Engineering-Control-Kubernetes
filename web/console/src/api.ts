@@ -776,6 +776,10 @@ export interface Queue {
   /** How many of its items run at the same time. */
   at_once: number;
   proposed_by: 'supervisor' | null;
+  /** The type of work it was made for, and what it holds by its items where it was made for none. */
+  kind?: 'bugs' | 'enhancements' | null;
+  holds?: 'bugs' | 'enhancements' | 'mixed' | 'untyped';
+  types?: { bugs: number; enhancements: number; untyped: number };
   reason: string | null;
   pause_reason: string | null;
   counts: Record<QueueEntry['state'] | 'total', number>;

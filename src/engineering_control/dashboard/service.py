@@ -49,6 +49,7 @@ from engineering_control.models.service import ModelError, Models, Question
 from engineering_control.sandbox.deliver import PROVIDERS as AGENT_PROVIDERS
 from engineering_control.sandbox.deliver import toolchain_for
 from engineering_control.sandbox.pods import identity_secret
+from engineering_control.supervisor import processes
 from engineering_control.supervisor.definition import PROVIDERS as SUPERVISOR_PROVIDERS
 from engineering_control.supervisor.definition import catalogue as tool_catalogue
 from engineering_control.table_sort import Direction
@@ -349,6 +350,7 @@ class DashboardService:
                 name=f"Bugs by severity, {datetime.now(UTC):%-d %B}",
                 item_ids=items,
                 at_once=1,
+                kind="bugs",
             )
 
         return await asyncio.to_thread(make)
@@ -409,11 +411,17 @@ class DashboardService:
         return await asyncio.to_thread(self.repository.queues.get, queue_id)
 
     async def create_queue(
-        self, project: str, *, name: str, items: list[UUID], at_once: int
+        self,
+        project: str,
+        *,
+        name: str,
+        items: list[UUID],
+        at_once: int,
+        kind: str | None = None,
     ) -> dict[str, object]:
         return await asyncio.to_thread(
             lambda: self.repository.queues.create(
-                project, name=name, item_ids=items, at_once=at_once
+                project, name=name, item_ids=items, at_once=at_once, kind=kind
             )
         )
 
@@ -521,6 +529,8 @@ class DashboardService:
                 "providers": list(SUPERVISOR_PROVIDERS),
                 "accounts": accounts,
                 "choices": model_choices(),
+                # The processes it keeps to, as records: what each step needs and leaves.
+                "processes": processes.shown(),
             }
 
         return await asyncio.to_thread(read)

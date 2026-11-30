@@ -6,7 +6,8 @@ administrator's word; else by its GitHub type; else by a bug label or a title th
 it one (``[Bug] …``, ``bug: …``, ``bug(scope): …``), unless it carries an enhancement label.
 """
 
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Final
 from uuid import UUID
 
 from sqlalchemy import (
@@ -35,6 +36,85 @@ def titled_bug(title: Any) -> ColumnElement[bool]:
     """Whether the title in that column calls its record a bug."""
     start = func.lower(func.ltrim(func.coalesce(title, "")))
     return or_(*(start.like(marker.replace("%", "") + "%") for marker in TITLE_STARTS))
+
+
+# The two types of work an issue is, and what says so, the strongest first.
+TYPES: Final = ("bug", "enhancement")
+SAID_BY: Final = {
+    "administrator": "you said so",
+    "models": "two models agreed",
+    "github type": "its type on GitHub",
+    "label": "a label",
+    "title": "its title",
+}
+_PREFIXES: Final = ("", "type:", "type/", "kind:", "kind/")
+
+
+def _label_names(item: BacklogItem) -> set[str]:
+    found = set()
+    for entry in item.issue_labels if isinstance(item.issue_labels, list) else []:
+        name = entry.get("name") if isinstance(entry, dict) else entry
+        if isinstance(name, str):
+            found.add(name.strip().replace(" ", "").lower())
+    return found
+
+
+def _labelled(names: set[str], what: str) -> bool:
+    return any(prefix + what in names for prefix in _PREFIXES)
+
+
+def said(
+    db: Session, project: UUID, items: Sequence[BacklogItem]
+) -> dict[UUID, tuple[str | None, str | None]]:
+    """For each issue, what type it is and what says so, or nothing where no tag says:
+    the same rule as ``bugs_with_optional_stories``, read record by record and for both
+    types. A type a model proposed and nobody confirmed says nothing."""
+    numbers = {str(item.issue_number) for item in items if item.issue_number is not None}
+    # What GitHub calls each issue of the project's own repository, by its number.
+    github: dict[str, str] = {}
+    repository = ""
+    if numbers:
+        repository = str(
+            db.scalar(select(ProjectRecord.source_repository).where(ProjectRecord.id == project))
+            or ""
+        ).lower()
+        for key, evidence in db.execute(
+            select(WorkspaceSource.key, WorkspaceSource.evidence).where(
+                WorkspaceSource.project_id == project,
+                WorkspaceSource.key.in_(["issue:" + number for number in numbers]),
+            )
+        ):
+            given = evidence if isinstance(evidence, dict) else {}
+            named = given.get("issue_type")
+            if not isinstance(named, str):
+                kind = given.get("type")
+                named = kind.get("name") if isinstance(kind, dict) else None
+            if isinstance(named, str):
+                github[key] = named.lower()
+    found: dict[UUID, tuple[str | None, str | None]] = {}
+    for item in items:
+        if item.type_confirmed and item.execution_type in TYPES:
+            found[item.id] = (item.execution_type, item.type_by or "administrator")
+            continue
+        own = item.repository.lower() == repository if item.repository else item.source == "github"
+        typed = github.get(f"issue:{item.issue_number}") if own else None
+        if typed == "bug":
+            found[item.id] = ("bug", "github type")
+            continue
+        if typed in ("enhancement", "feature"):
+            found[item.id] = ("enhancement", "github type")
+            continue
+        names = _label_names(item)
+        start = (item.title or "").lstrip().lower()
+        if _labelled(names, "enhancement"):
+            found[item.id] = ("enhancement", "label")
+        elif _labelled(names, "bug"):
+            found[item.id] = ("bug", "label")
+        elif start.startswith(TITLE_STARTS):
+            found[item.id] = ("bug", "title")
+        else:
+            found[item.id] = (None, None)
+    return found
 
 
 def is_bug(db: Session, project: UUID, item: UUID) -> bool:

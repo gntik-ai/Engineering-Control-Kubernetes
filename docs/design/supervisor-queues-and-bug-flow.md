@@ -1,6 +1,6 @@
 # Queues by type, the bug-fixing flow on staging, and a supervisor that follows and changes a run
 
-A development plan, 30 November 2026. Nothing in it is built yet.
+A development plan, 30 November 2026. Q0 is built; the rest is not. The review Q0 begins with is [flows-and-supervisor-review.md](flows-and-supervisor-review.md).
 
 ## What is asked for
 
@@ -51,7 +51,7 @@ These were said earlier and the request reads differently. Each is a decision; t
 
 ## The phases
 
-Seven phases. Each is finished, tested, deployed and read on live before the next begins. The first project is the administrator's choice (decision 1 below); the plan assumes one project first and the others after.
+Seven phases. Each is finished, tested, deployed and read on live before the next begins. The first project is Falcone; the others come after.
 
 ### Q0. The review, and the ground
 
@@ -63,6 +63,8 @@ The review the request begins with, written down, and what every later phase sta
 - **Processes as records.** The two processes of this plan (make a queue; follow a run) written as steps with what each needs before it and what it leaves, in a form a tool reads.
 
 Done when: the review is in `docs/design`, a queue shows its type in the console and the API, and existing queues carry the type their items say (mixed ones are shown as mixed and are not started until split).
+
+**Q0 as built (30 November 2026).** The review is written: there is almost no history of runs to judge by (41 runs, 2 of Deliver issue, none of Fix a bug, no queue ever), so it is a reading with examples, and Q3's comparison has to be made on closed bugs with a known fix. Queues have a type (migration 0108); an issue's type says who said it; the two processes are records served with the supervisor's settings. One thing is not as planned: a queue of both types is shown as such and can still be started, because refusing would stop the queues made before types existed and those of an Epic's plan.
 
 ### Q1. The supervisor makes queues, and says what each issue is
 
@@ -95,7 +97,7 @@ What the Reviews taught, applied to a change of code.
 - **A plan before the change.** The maker says in a fixed shape what the cause is and what it will change, before it changes it. A checker of the other maker reads that against the report and the ranked files. A cause the checker does not accept goes back once, before any code is written: the cheapest round.
 - **The checker's word in a fixed shape.** Today a review is free text that ends in pass or changes. It becomes answers to named questions: does the change remove the cause or hide the symptom; is the test the bug's; does it change more than the fix needs; what could it break. Each with a passage of the change it rests on, checked to be in the change, as quotes are checked in the Reviews.
 - **A decision model on the verdict.** Where the project names one, a decision model gives a calibrated number for "this change fixes this bug and breaks nothing" from the report, the change and the tests' results. It does not approve by itself. It decides how far the change goes without a third reader: high and the checker passes, on; low or the two differ, a third model of the stronger kind reads it, and what stays in doubt waits for the administrator.
-- **Tried first.** The revised stage runs in the Lab on the past runs of `fix-bug` and `deliver-issue` beside the stage as it is: rounds, cost, and how often the change that was merged in the end is what it would have passed.
+- **Tried first.** There are no past runs to try it on (the review of Q0). The material is Falcone's closed bugs whose fix is known, 269 of them: for the rerank, how often a file the fix changed is among the ten; for the checker and the decision model, the fix that was merged against changes that were not. And the first runs of the new flow on the open bugs, beside the flow as it is.
 
 Done when: the Lab's comparison is written down and the administrator has said, from it, which parts are put in force.
 
@@ -105,7 +107,7 @@ Done when: the Lab's comparison is written down and the administrator has said, 
 - **Following the checks.** `github.checks` as today, with two more outcomes read from GitHub: which jobs failed, and whether the same jobs fail on the default branch (a failure that is not the change's).
 - **Task "Read a failed check"** (the platform's own): the failing job's log, cut to the failure, and the files it names.
 - **The repair loop.** Red: one re-run of the failed jobs first, since a check that passes the second time was not a failure of the change. Still red: the maker is given the log and repairs it, the checker reads the repair, it is pushed to the same pull request, and the checks are followed again. A failure that is not the change's is repaired too, as the request says, in a commit of its own that says so, so that it can be told apart in the history. As many rounds as the flow allows; then the run stops and says what is still red.
-- **What "the user must investigate" is taken to mean:** the flow does, not the administrator. Said here because the sentence can be read both ways (decision 3 below).
+- **What "the user must investigate" is taken to mean:** the flow does, not the administrator. The administrator confirmed this reading.
 - **Green:** the merge, on the administrator's word or by itself (default 4), then on to D.
 
 Done when: a pull request with a failing test of its own, one with a flaky job and one with a job that is red on the default branch each end green, and the history says which commit repaired what.
@@ -122,7 +124,7 @@ Done when: one bug of the first project goes from the queue to "Fixed and verifi
 
 ### Q6. The supervisor follows every run
 
-The request calls this role the judge. In the Reviews "the judge" is the second model that is asked the same question; the console will need two words, and this plan says "the supervisor's oversight" until one is chosen (decision 6).
+The one that stands above a run, sees all of it, and can change what happens where that is needed. Not the judge of the Reviews, which is the second model that is asked the same question: this is the supervisor's oversight.
 
 - **A feed, not a poll.** Every change of a run is an event the supervisor's record receives as it happens: a step began or ended and how, a round was used, a check turned red, a deployment waits, a budget is near. The events exist in the run's history today; they are not sent anywhere.
 - **Told all the time, asked at the moments that matter.** A model's turn for every event of every run would cost more than the runs. The supervisor is given a turn at the end of each stage (A, B, C, D), at every answer that is not the expected one, and whenever a rule says a run looks wrong: more rounds than runs of this flow use, a step far longer than usual, the same file changed back and forth, a repair of a check that touches what the bug did not. The limit of turns an hour that the operations role has applies.
@@ -149,27 +151,34 @@ Done when: in a run of each type, a note, a changed parameter and a skipped step
 
 | Phase | Needs before it starts | Spends |
 | --- | --- | --- |
-| Q0 | The first project (decision 1) | Nothing |
-| Q1 | The answers to decisions 2 and 4 | The trial of the classifier on tagged issues: a few thousand tokens an issue, within the project's review limit |
-| Q2 | Staging's Argo CD application and addresses; a token for the platform that reads that application; a test user on staging (decision 5) | One agent step a bug |
-| Q3 | Which decision model and which third model, under Reviews, Settings | The Lab's comparison on past runs |
-| Q4 | Decisions 3 and 7 | The repair rounds of real pull requests |
-| Q5 | Whether the platform may ask Argo CD to sync, or only waits | Nothing beyond the runs |
+| Q0 | The first project: Falcone | Nothing |
+| Q1 | Nothing: the defaults stand | The trial of the classifier on tagged issues: a few thousand tokens an issue, within the project's review limit |
+| Q2 | A token for the platform that reads `falcone-staging` in Argo CD, and a test user on staging (open decision 3). The application and its addresses are known | One agent step a bug |
+| Q3 | Which decision model and which third model, under Reviews, Settings | The comparison on closed bugs with a known fix |
+| Q4 | Open decision 1 | The repair rounds of real pull requests |
+| Q5 | Open decisions 3 and 4: the token may sync, and how a merge reaches the chart | Nothing beyond the runs |
 | Q6 | The limit of supervisor turns an hour | The supervisor's turns |
 | Q7 | The bounds of what the supervisor may change at once | Nothing beyond the runs |
 
 Q1 can be built while the access for Q2 is being arranged. Q3 does not depend on Q2 and can be tried in the Lab at once. Q6 and Q7 depend on nothing in Q2 to Q5 and can be brought forward; they are last because they are worth most once the flow they watch is the new one.
 
-## Decisions needed
+## Decisions
 
-1. **Which project first,** and so whose staging. Falcone is assumed.
-2. **The pull request without the administrator's approval** (C): for both flows, for bugs only, or not yet. Assumed: both, per project, off until switched on.
-3. **"The user must investigate the failure":** read here as the flow repairs it. If the administrator is meant, the flow stops at a red check and tells them instead.
-4. **Queues made directly: are they also started directly?** Assumed: no; started on the administrator's word, or by the supervisor within the budgets where switched on.
-5. **How the platform reaches staging:** a token for the project's Argo CD application (read, and sync if allowed), the addresses of staging, and a test user. Whether staging is in the same cluster as this platform changes how the sandbox's network is opened.
-6. **The word "judge"** for the supervisor's role, beside the judge of the Reviews.
-7. **Merging by itself when the checks are green,** per project. Assumed: off.
-8. **A red check that is not the change's:** repaired in the same pull request (assumed, as the request says) or in one of its own.
+**Answered by the administrator on 30 November 2026.**
+
+- **The first project is Falcone.**
+- **"The user must investigate the failure" means the flow:** a red check is read and repaired by the flow, also where it is not the change's.
+- **Staging is the cluster this platform is installed in.** There is no production environment and nobody uses what is installed: everything is staging. For Falcone that is the Argo CD application `falcone-staging` (namespace `in-falcone-staging`), deployed from `gntik-ai/falcone-charts` and synced by hand. Nothing is lost if staging is disturbed for a while; a reproduction may write to it.
+- **The supervisor's role during a run is not "the judge".** The judge exists already: the second model of the Reviews. What is meant is the one that stands above a run, sees all of it and has the control: it can change what happens where that is needed. The plan calls this **the supervisor's oversight**, and the console says "the supervisor" for who did something to a run.
+
+**Not answered, and built with the default named above** (each a setting of the project that can be turned): the pull request at the checker's approval is off until switched on; a queue the supervisor makes is not started by it; the labels of a classification go to GitHub in a batch the administrator approves; merging waits for the administrator.
+
+**Still open.**
+
+1. **A red check that is not the change's:** repaired in the same pull request (assumed) or in one of its own.
+2. **A bug that is "New":** may the supervisor queue it, with showing it on staging as what confirms it? Falcone's 7 open bugs are all New, and a queue of bugs takes confirmed ones today. Assumed: yes, from Q2 on; its severity stays the administrator's.
+3. **The platform's own access to Argo CD** for `falcone-staging`: a token that reads that application and may sync it. Needed for Q2 (reading) and Q5 (syncing).
+4. **How a merge in `gntik-ai/falcone` reaches the chart:** who builds the image and who writes its tag to `falcone-charts`. If nothing does today, Q5 has to, and that is a write to a second repository.
 
 ## Not in this plan
 

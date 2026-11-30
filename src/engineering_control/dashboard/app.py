@@ -4495,7 +4495,7 @@ def create_app(
             request,
             QueueCreateInput,
             lambda body: service(request).create_queue(
-                name, name=body.name, items=body.items, at_once=body.at_once
+                name, name=body.name, items=body.items, at_once=body.at_once, kind=body.kind
             ),
             event="dashboard.queue_created",
             status_code=201,

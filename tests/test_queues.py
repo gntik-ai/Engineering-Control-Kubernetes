@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from engineering_control.dashboard import issue_types
 from engineering_control.dashboard.accounts import Accounts
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.project_records import (
@@ -23,6 +24,7 @@ from engineering_control.dashboard.project_records import (
     ProjectRecords,
 )
 from engineering_control.dashboard.project_sections import SectionRecords
+from engineering_control.dashboard.workspace_publishing import confirm_classification
 from engineering_control.db.base import Base
 from engineering_control.db.models import (
     BacklogItem,
@@ -30,6 +32,7 @@ from engineering_control.db.models import (
     ProjectSection,
     SandboxRun,
     SandboxStep,
+    WorkspaceSource,
 )
 from engineering_control.sandbox.queues import Budgets, Queues
 from engineering_control.sandbox.runs import Runs
@@ -192,6 +195,83 @@ def test_a_queue_is_a_draft_of_open_items_of_one_project_in_order(world: Any) ->
     assert world.queues.for_items([str(world.items[0]), str(world.items[1])]) == {
         str(world.items[0]): {"id": queue["id"], "name": "Next up", "state": "draft"}
     }
+
+
+def test_a_queue_is_for_one_type_of_work_and_says_what_it_holds(world: Any) -> None:
+    project = world.project_id
+
+    def said() -> list[tuple[str | None, str | None]]:
+        with world.sessions() as session:
+            rows = session.scalars(
+                select(BacklogItem).where(BacklogItem.project_id == project)
+            ).all()
+            found = issue_types.said(session, project, rows)
+            # The rule that finds the bugs of a project says the same of each.
+            bugs = set(session.scalars(issue_types.bugs_with_optional_stories(session, project)))
+            assert bugs == {key for key, (kind, _by) in found.items() if kind == "bug"}
+            return [found[key] for key in world.items]
+
+    with world.sessions.begin() as session:
+        one, two, three, four = (session.get_one(BacklogItem, key) for key in world.items)
+        # A label, a title, the administrator's word, and what a model proposed and
+        # nobody confirmed, which says nothing.
+        one.issue_labels = [{"name": "Type: Bug"}]
+        two.title = "[Bug] " + two.title
+        three.execution_type, three.type_confirmed = "enhancement", True
+        four.execution_type = "bug"
+    assert said() == [
+        ("bug", "label"),
+        ("bug", "title"),
+        ("enhancement", "administrator"),
+        (None, None),
+    ]
+
+    # A queue for bugs takes bugs, and nothing else and nothing of no type.
+    bugs_queue = world.queue(0, 1, name="Bugs", kind="bugs")
+    assert (bugs_queue["kind"], bugs_queue["holds"]) == ("bugs", "bugs")
+    assert bugs_queue["types"] == {"bugs": 2, "enhancements": 0, "untyped": 0}
+    with pytest.raises(ProjectInvalid, match="is an enhancement: this queue is for bug fixing"):
+        world.queues.add_items(UUID(bugs_queue["id"]), [world.items[2]])
+    with pytest.raises(ProjectInvalid, match="has no type yet"):
+        world.queues.add_items(UUID(bugs_queue["id"]), [world.items[3]])
+    with pytest.raises(ProjectInvalid, match="is a bug: this queue is for enhancement"):
+        world.queues.create(
+            "falcone-workflow", name="Work", item_ids=[world.items[0]], kind="enhancements"
+        )
+    with pytest.raises(ProjectInvalid, match="for bug fixing or for enhancement development"):
+        world.queue(3, name="Other", kind="audits")
+    world.queues.discard(UUID(bugs_queue["id"]))
+    # A queue made for no type holds what it is given, and says what that is.
+    mixed = world.queue(0, 2, name="Both")
+    assert (mixed["kind"], mixed["holds"]) == (None, "mixed")
+    assert mixed["types"] == {"bugs": 1, "enhancements": 1, "untyped": 0}
+    world.queues.discard(UUID(mixed["id"]))
+    unsaid = world.queue(3, name="Unsaid")
+    assert unsaid["holds"] == "untyped"
+    world.queues.discard(UUID(unsaid["id"]))
+
+    # What GitHub calls the issue says its type where nobody else has.
+    with world.sessions.begin() as session:
+        session.add(
+            WorkspaceSource(
+                project_id=project,
+                key="issue:14",
+                kind="issue",
+                evidence={"issue_type": "Feature"},
+            )
+        )
+    assert said()[3] == ("enhancement", "github type")
+    work = world.queue(2, 3, name="Work", kind="enhancements")
+    assert (work["kind"], work["holds"]) == ("enhancements", "enhancements")
+    world.queues.discard(UUID(work["id"]))
+
+    # Who said a type is kept with it.
+    with world.sessions.begin() as session:
+        item = session.get_one(BacklogItem, world.items[3])
+        record = session.get_one(ProjectRecord, project)
+        confirm_classification(session, record, item, "bug", by="models")
+        assert (item.type_by, item.type_at is not None) == ("models", True)
+        assert issue_types.said(session, project, [item])[item.id] == ("bug", "models")
 
 
 def test_the_waiting_items_are_reordered_extended_and_taken_out(world: Any) -> None:

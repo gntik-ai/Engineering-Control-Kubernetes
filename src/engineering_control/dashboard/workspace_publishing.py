@@ -79,14 +79,20 @@ def enqueue(
 
 
 def confirm_classification(
-    db: Session, project: ProjectRecord, item: BacklogItem, category: str
+    db: Session,
+    project: ProjectRecord,
+    item: BacklogItem,
+    category: str,
+    by: str = "administrator",
 ) -> None:
+    """The issue is of that type from now on, and who said so is kept with it."""
     if category not in ("bug", "enhancement"):
         raise ProjectInvalid("Choose Bug or Enhancement for this Issue")
-    if category != item.execution_type:
+    if category != item.execution_type and by == "administrator":
         item.classification_reason = "Classification selected by the administrator."
     if category != item.execution_type or not item.type_confirmed:
         item.execution_type, item.type_confirmed = category, True
+        item.type_by, item.type_at = by, datetime.now(UTC)
         schedule_classification(db, project, item)
         if (
             item.issue_number

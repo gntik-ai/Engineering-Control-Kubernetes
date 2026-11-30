@@ -217,6 +217,8 @@ class QueueCreateInput(DashboardModel):
     name: str = Field(min_length=1, max_length=200)
     items: list[UUID] = Field(min_length=1, max_length=200)
     at_once: int = Field(default=1, ge=1, le=4)
+    # What type of work it is for; none, and it holds what it is given.
+    kind: Literal["bugs", "enhancements"] | None = None
 
 
 class QueueItemsInput(DashboardModel):

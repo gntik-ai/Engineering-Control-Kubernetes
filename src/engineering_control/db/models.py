@@ -1896,6 +1896,11 @@ class BacklogItem(UUIDPrimaryKey, Timestamps, Base):
     execution_type: Mapped[str | None] = mapped_column(String(16))
     classification_reason: Mapped[str | None] = mapped_column(Text)
     type_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Who said what type it is, and since when (migration 0108): the administrator, or
+    # the models where they agreed. Empty for a type said before, which is taken to be
+    # the administrator's, and for one a tag of the issue says.
+    type_by: Mapped[str | None] = mapped_column(String(16))
+    type_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     issue_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # When the item was done (migration 0047): merged by a run, closed on GitHub or marked
     # by the administrator. Empty for as long as it is not, and again if it is reopened.
@@ -3029,6 +3034,10 @@ class WorkQueue(UUIDPrimaryKey, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(120))
     state: Mapped[str] = mapped_column(String(16), index=True)
     at_once: Mapped[int] = mapped_column(Integer, default=1)
+    # What type of work it holds (migration 0108): ``bugs`` or ``enhancements``, and then
+    # nothing of the other type is taken into it. Empty for a queue that was given none:
+    # what it holds is then read from its items.
+    kind: Mapped[str | None] = mapped_column(String(16))
     # Who made it (nobody named: the administrator) and, for the supervisor, why this order.
     proposed_by: Mapped[str | None] = mapped_column(String(16))
     reason: Mapped[str | None] = mapped_column(String(600))

@@ -23,6 +23,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from engineering_control.dashboard import issue_types
 from engineering_control.dashboard.backlog_items import OPEN_STATES
 from engineering_control.dashboard.project_records import (
     ProjectConflict,
@@ -49,6 +50,9 @@ from engineering_control.sandbox.execution_order import QueueChanged
 from engineering_control.sandbox.runs import Runs
 
 UNDER_WAY: Final = ("draft", "running", "paused")
+# The types of work a queue is made for, and what an issue of each is called.
+KINDS: Final = {"bugs": "bug", "enhancements": "enhancement"}
+KIND_SAYS: Final = {"bugs": "Bug fixing", "enhancements": "Enhancement development"}
 MAX_ITEMS: Final = 200
 # After this many items in a row failed, the queue stops and waits for the administrator.
 FAILURES_IN_A_ROW: Final = 2
@@ -268,10 +272,42 @@ class Queues:
         counts["total"] = sum(counts.values())
         return counts
 
+    @staticmethod
+    def _types(session: Session, queue: WorkQueue) -> dict[str, int]:
+        """How many of the queue's items are bugs, enhancements, or of no type yet."""
+        items = session.scalars(
+            select(BacklogItem)
+            .join(WorkQueueEntry, WorkQueueEntry.item_id == BacklogItem.id)
+            .where(WorkQueueEntry.queue_id == queue.id)
+        ).all()
+        found = {"bugs": 0, "enhancements": 0, "untyped": 0}
+        for kind, _by in issue_types.said(session, queue.project_id, items).values():
+            found["bugs" if kind == "bug" else "enhancements" if kind else "untyped"] += 1
+        return found
+
+    @staticmethod
+    def _holds(kind: str | None, types: dict[str, int]) -> str:
+        """What the queue holds, in a word: its type, or what its items say."""
+        if kind:
+            return kind
+        if types["bugs"] and not types["enhancements"] and not types["untyped"]:
+            return "bugs"
+        if types["enhancements"] and not types["bugs"] and not types["untyped"]:
+            return "enhancements"
+        if types["bugs"] and (types["enhancements"] or types["untyped"]):
+            return "mixed"
+        return "untyped"
+
     def _row(self, session: Session, queue: WorkQueue, project: ProjectRecord) -> dict[str, Any]:
+        types = self._types(session, queue)
         return {
             "id": str(queue.id),
             "name": queue.name,
+            # The type it was made for, and what it holds by its items where it was
+            # made for none: bugs, enhancements, both (mixed), or issues of no type.
+            "kind": queue.kind,
+            "holds": self._holds(queue.kind, types),
+            "types": types,
             "project": project.name,
             "project_name": project.display_name,
             "state": queue.state,
@@ -461,10 +497,28 @@ class Queues:
             select(func.max(WorkQueueEntry.position)).where(WorkQueueEntry.queue_id == queue.id)
         )
         position = last or 0
+        typed = (
+            issue_types.said(session, queue.project_id, list(items.values())) if queue.kind else {}
+        )
         for item_id in wanted:
             item = items.get(item_id)
             if item is None or item.project_id != queue.project_id:
                 raise ProjectInvalid("A queue holds items of its own project only")
+            if queue.kind:
+                # A queue made for one type of work takes nothing of the other, and
+                # nothing whose type nobody has said.
+                kind, _by = typed[item_id]
+                if kind is None:
+                    raise ProjectInvalid(
+                        f"“{item.title[:80]}” has no type yet: say whether it is a bug or "
+                        f"an enhancement before it goes into a queue for "
+                        f"{KIND_SAYS[queue.kind].lower()}"
+                    )
+                if kind != KINDS[queue.kind]:
+                    raise ProjectInvalid(
+                        f"“{item.title[:80]}” is {'a bug' if kind == 'bug' else 'an enhancement'}"
+                        f": this queue is for {KIND_SAYS[queue.kind].lower()}"
+                    )
             if item.workspace_review not in (None, "approved"):
                 raise ProjectConflict(
                     "This workspace issue is awaiting approval or synchronization"
@@ -502,9 +556,12 @@ class Queues:
         proposed_by: str | None = None,
         reason: str | None = None,
         reasons: dict[UUID, str] | None = None,
+        kind: str | None = None,
     ) -> dict[str, Any]:
         if not item_ids:
             raise ProjectInvalid("A queue needs at least one item")
+        if kind is not None and kind not in KINDS:
+            raise ProjectInvalid("A queue is for bug fixing or for enhancement development")
         with self.sessions.begin() as session:
             record = session.scalar(
                 select(ProjectRecord)
@@ -518,6 +575,7 @@ class Queues:
                 name=self._name(name),
                 state="draft",
                 at_once=self._at_once(at_once),
+                kind=kind,
                 proposed_by=proposed_by,
                 reason=_words(reason, 600),
             )

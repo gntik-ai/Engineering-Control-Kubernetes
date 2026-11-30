@@ -86,7 +86,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0105 keeps the search that proves a service is gone, and what was accepted.
     # 0106 keeps where a project's services were read from, and what says each is there.
     # 0107 keeps the question that is out about each record of a run: several at once.
-    assert (head, parent) == ("0107", "0106")
+    # 0108 keeps what type of work a queue holds, and who said what type an issue is.
+    assert (head, parent) == ("0108", "0107")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -210,9 +211,15 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert {"retirement_search", "retirement_accepted"} <= replaced
     assert "project_deployments" in inspect(engine).get_table_names()
     assert "found" in {c["name"] for c in inspect(engine).get_columns("project_services")}
+    assert "kind" in {c["name"] for c in inspect(engine).get_columns("work_queues")}
+    said = {"type_by", "type_at"}
+    assert said <= {c["name"] for c in inspect(engine).get_columns("backlog_items")}
+    command.downgrade(config, parent)
+    assert "kind" not in {c["name"] for c in inspect(engine).get_columns("work_queues")}
+    assert not said & {c["name"] for c in inspect(engine).get_columns("backlog_items")}
     out = {"claimed_at", "held", "asking"}
     assert out <= {c["name"] for c in inspect(engine).get_columns("choice_reviews")}
-    command.downgrade(config, parent)
+    command.downgrade(config, "0106")
     assert not out & {c["name"] for c in inspect(engine).get_columns("choice_reviews")}
     command.downgrade(config, "0105")
     assert "project_deployments" not in inspect(engine).get_table_names()
