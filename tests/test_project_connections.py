@@ -651,6 +651,9 @@ def test_accept_all_takes_everything_that_waits_and_leaves_what_is_in_doubt_or_c
         check(repo, Model())
         assert write(client, path + "/carry-out").status_code == 200
         check(repo, Model())
+        # No judge was asked: nothing is said of one.
+        assert client.get(path).json()["judged"] is None
+        instead = [{"action": "link", "kind": "epics", "title": "Execution"}]
         with repo.sessions.begin() as db:
             found = {
                 f.action: f
@@ -659,8 +662,16 @@ def test_accept_all_takes_everything_that_waits_and_leaves_what_is_in_doubt_or_c
                 )
             }
             assert set(found) == {"create", "edit", "link"}
-            # The judge did not suggest the link too: it is in doubt.
-            found["link"].evidence = {**found["link"].evidence, "judge": {"agreed": False}}
+            # The judge did not suggest the link too: it is in doubt. It made the
+            # proposal of a new record too.
+            found["link"].evidence = {
+                **found["link"].evidence,
+                "judge": {"model": "other", "agreed": False, "instead": instead},
+            }
+            found["create"].evidence = {
+                **found["create"].evidence,
+                "judge": {"model": "other", "agreed": True},
+            }
             # A second change to the same text, proposed about the text as it stands.
             edit = found["edit"]
             db.add(
@@ -687,8 +698,17 @@ def test_accept_all_takes_everything_that_waits_and_leaves_what_is_in_doubt_or_c
             "texts": 2,
             "doubted": 1,
         }
-        # What is in doubt is first in the list, whatever came after it.
-        assert client.get(path).json()["findings"][0]["action"] == "link"
+        # What is in doubt is first in the list, whatever came after it, and says what
+        # the judge suggested for the record instead.
+        first = client.get(path).json()["findings"][0]
+        assert first["action"] == "link" and first["evidence"]["judge"]["instead"] == instead
+        # How often the judge made a suggestion too, by what was suggested.
+        assert client.get(path).json()["judged"] == {
+            "model": "other",
+            "links": {"asked": 1, "agreed": 0},
+            "proposals": {"asked": 1, "agreed": 1},
+            "texts": {"asked": 0, "agreed": 0},
+        }
         assert client.get(path + "?status=pending").json()["findings"][0]["action"] == "link"
         # The count does not follow the filter of the list.
         assert client.get(path + "?status=approved").json()["pending"] == waits

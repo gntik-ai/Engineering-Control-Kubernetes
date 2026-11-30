@@ -203,6 +203,39 @@ def _doubted(f: ConnectionFinding) -> bool:
     return ((f.evidence or {}).get("judge") or {}).get("agreed") is False
 
 
+def _judged(db: Session, key: UUID) -> dict[str, Any] | None:
+    """How often the judge of the connection's runs made a suggestion too, by what was
+    suggested: what waits is what is left once the links both made were recorded, and
+    reads as all doubt without this. Lines that are outdated are not counted."""
+    said = ConnectionFinding.evidence["judge"]
+    agreed = said["agreed"].as_boolean()
+    # Grouped by the column alone: a path into the evidence is a parameter, and
+    # PostgreSQL does not take two of them for the same expression.
+    rows = db.execute(
+        select(
+            ConnectionFinding.action,
+            func.count(),
+            func.sum(case((agreed.is_(True), 1), else_=0)),
+            func.max(said["model"].as_string()),
+        )
+        .where(
+            ConnectionFinding.connection_id == key,
+            ConnectionFinding.origin == "model",
+            ConnectionFinding.status != "outdated",
+            agreed.is_not(None),
+        )
+        .group_by(ConnectionFinding.action)
+    ).all()
+    if not rows:
+        return None
+    found: dict[str, Any] = {name: {"asked": 0, "agreed": 0} for name in ACCEPTED.values()}
+    for action, count, same, _model in rows:
+        mine = found[ACCEPTED.get(action, "links")]
+        mine["asked"] += int(count)
+        mine["agreed"] += int(same or 0)
+    return {"model": max(str(row[3] or "") for row in rows), **found}
+
+
 def _waiting(pending: Sequence[ConnectionFinding]) -> dict[str, Any]:
     """What waits for the administrator's word on a connection, by what accepting it
     does, with the time of the newest: one word for all of it reaches that far."""
@@ -468,6 +501,7 @@ class Connections:
                 "total_findings": total,
                 "pending_issue_links": {"count": link_count, "through": instant(through)},
                 "pending": _waiting(waiting),
+                "judged": _judged(db, key),
                 "history": [{"at": instant(e.recorded_at), "message": e.message} for e in events],
             }
 

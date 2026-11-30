@@ -49,8 +49,9 @@ type Finding = {
     title?: string;
     description?: string;
     source_excerpt?: string;
-    /** With a judge: its model, and whether it made the suggestion too. */
-    judge?: { model: string; agreed: boolean };
+    /** With a judge: its model, whether it made the suggestion too, and where it did
+     * not, what it suggested for the same record instead. */
+    judge?: { model: string; agreed: boolean; instead?: { action: string; kind: string; title: string }[] };
   };
   proposal: string | null;
 };
@@ -82,6 +83,8 @@ type Detail = Connection & {
   total_findings: number;
   pending_issue_links: { count: number; through: string | null };
   pending: { count: number; links: number; proposals: number; texts: number; doubted: number; through: string | null };
+  /** How often the judge of the runs made a suggestion too, by what was suggested. */
+  judged: (Record<'links' | 'proposals' | 'texts', { asked: number; agreed: number }> & { model: string }) | null;
   history: { at: string; message: string }[];
 };
 type Listing = { items: Connection[]; models: Model[] };
@@ -98,6 +101,42 @@ const waits = (p: { links: number; proposals: number; texts: number }) =>
       p.texts ? some(p.texts, 'change to a text', 'changes to a text') : '',
     ].filter(Boolean),
   );
+/** What the judge suggested for a record in place of the suggestion it did not make. */
+const instead = (given: { action: string; kind: string; title: string }[]) =>
+  given.length
+    ? ' For this record it suggested instead: ' +
+      given
+        .map((entry) => {
+          const kind = kinds[entry.kind as keyof typeof kinds];
+          const named = entry.title ? ` “${entry.title}”` : '';
+          return entry.action === 'create'
+            ? `a new ${kind ?? 'record'}${named}`
+            : entry.action === 'edit'
+              ? `a change to${named || ' another record'}`
+              : `a link to${named || ' another record'}`;
+        })
+        .join('; ') +
+      '.'
+    : ' It suggested nothing for this record.';
+/** The judge's agreement, as one sentence: what waits is what is left of it. */
+const judgedSaid = (j: NonNullable<Detail['judged']>) => {
+  const part = (of: { asked: number; agreed: number }, one: string, many: string) =>
+    of.asked ? `${of.agreed} of ${some(of.asked, one, many)}` : '';
+  const parts = [
+    part(j.links, 'link', 'links'),
+    part(j.texts, 'change to a text', 'changes to a text'),
+    part(j.proposals, 'new record', 'new records'),
+  ].filter(Boolean);
+  return (
+    `${j.model || 'The judge'}, asked the same without seeing the answers, made ${listed(parts)} too.` +
+    (j.links.agreed
+      ? ` The ${j.links.agreed === 1 ? 'link' : 'links'} both made ${j.links.agreed === 1 ? 'was' : 'were'} recorded without you, so what waits is mostly what it did not make.`
+      : '') +
+    (j.texts.asked + j.proposals.asked
+      ? ' Two models seldom propose the same new record or the same change to a text: for those, “in doubt” says little.'
+      : '')
+  );
+};
 const accepted = (r: AllResult) =>
   r.links + r.proposals + r.texts ? 'Accepted ' + waits(r) + '.' : 'Nothing was accepted.';
 const relations: Record<string, string> = {
@@ -419,7 +458,8 @@ function FindingRow({
         <p className="text-sm">
           {f.evidence.judge.agreed
             ? `${f.evidence.judge.model}, asked the same without seeing this, suggested it too.`
-            : `In doubt: ${f.evidence.judge.model}, asked the same without seeing this, did not suggest it.`}
+            : `In doubt: ${f.evidence.judge.model}, asked the same without seeing this, did not suggest it.` +
+              (f.evidence.judge.instead ? instead(f.evidence.judge.instead) : '')}
         </p>
       )}
       <p className="break-words">{f.evidence.reason}</p>
@@ -623,6 +663,7 @@ function ConnectionDetail({
               </Button>
             )}
           </div>
+          {c.judged && <p className="text-sm text-muted-foreground">{judgedSaid(c.judged)}</p>}
           {connectAll.problem && <Alert tone="destructive" title={connectAll.problem} />}
           {linkResult && (
             <p role="status" className="text-sm">

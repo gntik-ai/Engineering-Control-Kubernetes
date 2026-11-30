@@ -165,9 +165,23 @@ def test_each_review_keeps_only_what_the_judge_says_too() -> None:
             },
         ]
     }
-    said = connection_analysis.judged(suggestions, judge, "other")
+    said = connection_analysis.judged(suggestions, judge, "other", {"t1": "Queue jobs"})
     assert [entry["judge"]["agreed"] for entry in said] == [True, False, True]
-    assert said[0]["judge"]["model"] == "other"
+    assert said[0]["judge"] == {"model": "other", "agreed": True}
+    # What it did not make says what the judge suggested for the same record instead,
+    # by the title of the record it named.
+    assert said[1]["judge"]["instead"] == [{"action": "link", "kind": "", "title": "Queue jobs"}]
+    alone = connection_analysis.judged(suggestions[:1], {"suggestions": []}, "other")
+    assert alone[0]["judge"] == {"model": "other", "agreed": False, "instead": []}
+    many = {
+        "suggestions": [
+            {"source": "x", "action": "create", "kind": "issues", "title": f"New {n}"}
+            for n in range(5)
+        ]
+        + [{"source": "x", "action": "remove", "title": "Not an action"}]
+    }
+    kept = connection_analysis.judged(suggestions[:1], many, "other")[0]["judge"]["instead"]
+    assert [entry["title"] for entry in kept] == ["New 0", "New 1", "New 2"]
 
     # Discovery: an issue that is there keeps its judge's word on its parents; a record
     # proposed anew, on whether the judge proposed one like it.

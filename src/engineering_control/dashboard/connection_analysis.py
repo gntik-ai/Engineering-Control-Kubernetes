@@ -66,6 +66,8 @@ from engineering_control.db.models import (
 from engineering_control.models.service import ModelError, Models, Question
 
 WORD = re.compile(r"[\w-]{3,}", re.UNICODE)
+# How much of what a judge suggested instead is kept with a suggestion it did not make.
+INSTEAD = 3
 TEXT = {"type": "string"}
 FINDINGS = shape(
     {
@@ -193,10 +195,17 @@ def _words(text: Any) -> set[str]:
     return {word for word in "".join(c if c.isalnum() else " " for c in str(text).lower()).split()}
 
 
-def judged(suggestions: list[dict[str, Any]], second: Any, model: str) -> list[dict[str, Any]]:
+def judged(
+    suggestions: list[dict[str, Any]],
+    second: Any,
+    model: str,
+    titles: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Each suggestion with whether a judge, asked the same without seeing it, made it
     too: the same link, an edit of the same record, or a new record of the same kind
-    for the same source whose title shares half its words."""
+    for the same source whose title shares half its words. Where it did not, what it
+    suggested for the same record instead is kept, by the titles of the records it
+    named: the administrator reads what the two differ in."""
     given = second.get("suggestions") if isinstance(second, dict) else None
     theirs = [
         entry for entry in (given if isinstance(given, list) else []) if isinstance(entry, dict)
@@ -215,7 +224,28 @@ def judged(suggestions: list[dict[str, Any]], second: Any, model: str) -> list[d
                 return True
         return False
 
-    return [{**mine, "judge": {"model": model, "agreed": also(mine)}} for mine in suggestions]
+    def instead(mine: dict[str, Any]) -> list[dict[str, str]]:
+        found = []
+        for other in theirs:
+            action = other.get("action")
+            if other.get("source") != mine["source"] or action not in ("link", "edit", "create"):
+                continue
+            named = (titles or {}).get(str(other.get("target") or ""))
+            title = named if action != "create" and named else str(other.get("title") or "")
+            found.append(
+                {"action": action, "kind": str(other.get("kind") or ""), "title": title[:200]}
+            )
+        return found[:INSTEAD]
+
+    return [
+        {
+            **mine,
+            "judge": {"model": model, "agreed": True}
+            if also(mine)
+            else {"model": model, "agreed": False, "instead": instead(mine)},
+        }
+        for mine in suggestions
+    ]
 
 
 def asking(
@@ -907,7 +937,8 @@ class ConnectionAnalysis:
                 )
                 suggestions = reply.data["suggestions"]
                 if second is not None:
-                    suggestions = judged(suggestions, second.data, second.model)
+                    titles = {n.key: n.title for _, near, _ in b.rows for n in near}
+                    suggestions = judged(suggestions, second.data, second.model, titles)
                 await asyncio.to_thread(
                     self.apply,
                     b,
