@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -50,6 +51,8 @@ from engineering_control.db.models import (
 Relation = Literal["depends_on", "used_by", "related"]
 # For how long what a run applied can be undone.
 UNDO = timedelta(days=30)
+# What accepting a finding does, as it is counted.
+ACCEPTED = {"link": "links", "create": "proposals", "edit": "texts"}
 LISTS = {"needs_you": "Needs you", "done": "Done", "created": "Created"}
 STAGES = {"read": "Read", "match": "Match", "verify": "Verify", "create": "Create", "done": "Done"}
 
@@ -187,6 +190,29 @@ def _pending_issue_links(key: UUID) -> Select[tuple[ConnectionFinding]]:
         | (f.target_kind == "issues")
         | (f.target_kind.is_(None) & f.target_number.is_not(None)),
     )
+
+
+def _pending(key: UUID) -> Select[tuple[ConnectionFinding]]:
+    return select(ConnectionFinding).where(
+        ConnectionFinding.connection_id == key, ConnectionFinding.status == "pending"
+    )
+
+
+def _doubted(f: ConnectionFinding) -> bool:
+    """Whether a judge was asked about the finding and did not suggest it too."""
+    return ((f.evidence or {}).get("judge") or {}).get("agreed") is False
+
+
+def _waiting(pending: Sequence[ConnectionFinding]) -> dict[str, Any]:
+    """What waits for the administrator's word on a connection, by what accepting it
+    does, with the time of the newest: one word for all of it reaches that far."""
+    through = max((f.updated_at for f in pending), default=None)
+    return {
+        "count": len(pending),
+        **{name: sum(f.action == action for f in pending) for action, name in ACCEPTED.items()},
+        "doubted": sum(_doubted(f) for f in pending),
+        "through": instant(through) if through else None,
+    }
 
 
 def _reviewed_endpoints(
@@ -422,6 +448,11 @@ class Connections:
                 ),
             )
             findings = ordered[(page - 1) * 25 : page * 25]
+            waiting = (
+                [f for f in ordered if f.status == "pending"]
+                if status in ("", "pending")
+                else db.scalars(_pending(key)).all()
+            )
             projects = {p.id: p, peer.id: peer}
             # The button covers all pages. Its cutoff keeps later or revised suggestions
             # pending, including when the same request is retried after a lost response.
@@ -444,6 +475,7 @@ class Connections:
                 "pages": pages,
                 "total_findings": total,
                 "pending_issue_links": {"count": link_count, "through": instant(through)},
+                "pending": _waiting(waiting),
                 "history": [{"at": instant(e.recorded_at), "message": e.message} for e in events],
             }
 
@@ -602,6 +634,60 @@ class Connections:
                 connection_lines.decided(db, f, "approved", None)
                 connected += 1
             return {"connected": connected, "stale": stale, "newer": newer}
+
+    def accept_all(self, name: str, key: UUID, through: datetime, doubted: bool) -> dict[str, int]:
+        """Everything that waits on the connection, accepted at one word, on every page:
+        the links are recorded, the proposals go to the other project's planning tables,
+        the changed texts are written. Each is checked as it is when accepted alone:
+        what changed since it was proposed is left waiting and counted, and so is what
+        arrived after the count the administrator saw. Without ``doubted``, what a judge
+        did not suggest too is left for them to read."""
+        through = through.astimezone(UTC)
+        if through > datetime.now(UTC):
+            raise ProjectInvalid("Use the review time returned by this connection")
+        with self.sessions.begin() as db:
+            p = active_project(db, name)
+            row = _get(db, p.id, key, lock=True)
+            peer = _peer(db, row, p.id)
+            pending = _pending(key)
+            result = {
+                **dict.fromkeys(ACCEPTED.values(), 0),
+                "stale": 0,
+                "left": 0,
+                "newer": db.scalar(
+                    pending.with_only_columns(func.count(ConnectionFinding.id)).where(
+                        ConnectionFinding.updated_at > through
+                    )
+                )
+                or 0,
+            }
+            waiting = db.scalars(
+                pending.where(ConnectionFinding.updated_at <= through)
+                .order_by(ConnectionFinding.created_at, ConnectionFinding.id)
+                .with_for_update()
+            ).all()
+            if not waiting:
+                return result
+            catalogs = {project.id: catalog(db, project) for project in (p, peer)}
+            # The records whose text this very word rewrote: what else was proposed
+            # about them was proposed about the text as it stood.
+            rewritten: set[UUID | None] = set()
+            for f in waiting:
+                if not doubted and _doubted(f):
+                    result["left"] += 1
+                    continue
+                if rewritten & {f.source_id, f.target_id}:
+                    result["stale"] += 1
+                    continue
+                try:
+                    _decide(db, p, row, peer, f, True, catalogs)
+                except (ProjectConflict, ProjectInvalid, KeyError):
+                    result["stale"] += 1
+                    continue
+                if f.action == "edit":
+                    rewritten.add(f.target_id)
+                result[ACCEPTED.get(f.action, "links")] += 1
+            return result
 
     def decide(
         self, name: str, key: UUID, finding: UUID, version: str, accept: bool
@@ -974,8 +1060,11 @@ def _decide(
     peer: ProjectRecord,
     f: ConnectionFinding,
     accept: bool,
+    catalogs: dict[UUID, Catalog] | None = None,
 ) -> None:
-    """Approve or dismiss a finding, and say so on the line of the run that holds it."""
+    """Approve or dismiss a finding, and say so on the line of the run that holds it.
+    Nothing is changed before everything is checked: a finding that is refused is left
+    as it was. ``catalogs`` are the two projects' records when many are decided."""
     decision = "approved" if accept else "dismissed"
     if f.status == decision:
         return
@@ -985,8 +1074,9 @@ def _decide(
     if accept:
         source_project = p if f.source_project == p.id else peer
         owner = peer if source_project == p else p
-        targets = catalog(db, owner)
-        source, target = _reviewed_endpoints(f, catalog(db, source_project), targets)
+        targets = catalogs[owner.id] if catalogs else catalog(db, owner)
+        sources = catalogs[source_project.id] if catalogs else catalog(db, source_project)
+        source, target = _reviewed_endpoints(f, sources, targets)
         if f.action in ("create", "edit"):
             proposal = f.evidence
             if proposal.get("source_version") != digest(source.summary()):
@@ -998,10 +1088,11 @@ def _decide(
                 item = db.get(cls, target.id)
                 if not isinstance(item, (BacklogItem, ProjectEpic, ProjectUserStory)):
                     raise ProjectConflict("The target is no longer available")
+                title = clean_title(proposal["title"])
+                description = clean_description(proposal["description"])
                 # How the text stood, to put it back.
                 before = {"title": item.title, "description": item.description}
-                item.title = clean_title(proposal["title"])
-                item.description = clean_description(proposal["description"])
+                item.title, item.description = title, description
             else:
                 parents = proposal["parents"]
                 parent_kind = {"stories": "epics", "issues": "stories"}.get(f.target_kind or "")

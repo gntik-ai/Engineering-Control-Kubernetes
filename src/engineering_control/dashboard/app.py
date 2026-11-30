@@ -92,6 +92,7 @@ from engineering_control.dashboard.schemas import (
     CapabilityInput,
     CommandProfileInput,
     CommandSelectionInput,
+    ConnectionAcceptAllInput,
     ConnectionAnalysisInput,
     ConnectionBulkLinksInput,
     ConnectionCarryOutInput,
@@ -1978,6 +1979,18 @@ def create_app(
                 repo(request).connections.connect_all_issues, name, key, b.through
             ),
             event="connection.issue_links_reviewed",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/connections/{key}/findings/approve-all")
+    async def accept_all_of_connection(name: str, key: UUID, request: Request) -> Response:
+        return await project_change(
+            request,
+            ConnectionAcceptAllInput,
+            lambda b: asyncio.to_thread(
+                repo(request).connections.accept_all, name, key, b.through, b.doubted
+            ),
+            event="connection.reviewed_all",
             subject=name,
         )
 

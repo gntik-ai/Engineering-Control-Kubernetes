@@ -46,6 +46,24 @@ Asked by the administrator: the runs in Connections ask the OpenAI and Claude AP
 
 **Read on live (29 November 2026).** Reviews, Settings of every project now offers thirteen models of the two subscriptions beside the 313 of the API accounts: fable, opus, sonnet and haiku of the Claude subscription, and nine of the ChatGPT subscription. Nothing was chosen: falcone still answers with gpt-5.6-luna and judges with claude-haiku-5-5, both by API. The account "claude one" is ready; "codex one" has not been tried since it was signed in, and should be tried on the Accounts page before a review relies on it.
 
+## A connection's list: pages in place, and everything accepted at one word (30 November 2026)
+
+Reported by the administrator on the list "Every link and proposal of this connection" of falcone and falcone-serverless (some 1,200 lines): turning a page reloaded the whole page, so that the list closed and had to be scrolled to and opened again; and there was no way to accept everything at once.
+
+**Pages.** The page was never reloaded by the browser: the console threw away what it showed of the connection while the next page of the list was fetched, and drew it all again, closed. It now keeps what it shows and changes only the list. The list stays open, is dimmed while the next page comes, and its top is brought into view when the page was turned from under it. The filter by decision does the same.
+
+**Accept all pending.** One button beside the filter, for everything that waits on every page (`connections.accept_all`, `POST …/connections/{key}/findings/approve-all`). Before it does anything it says how many are links, how many propose a new record and how many change a text.
+
+- **Each is checked as when it is accepted alone.** What changed since it was proposed is left waiting and counted, and so is a second change to a text the same word has just rewritten.
+- **What is in doubt is left out unless asked for.** Where a judge was asked and did not suggest the same, the line stays first in the list; a tick in the question takes those too.
+- **It reaches as far as what was counted.** What arrives or changes after the count the administrator saw waits for the next word.
+- **Nothing reaches GitHub by it.** A link is recorded; a changed text is written to the record here; a proposed record goes to the planning tables of the project it is for, where it still waits for approval.
+- **What a run of the plan found can be undone** from the plan's lists for 30 days, as when accepted one by one.
+
+"Connect all issue links" stays beside it, for the links of Issues alone.
+
+**Not built.** No "dismiss all", which was not asked for. The list is still read whole by the server for every page (25 are sent); with 1,200 lines that is quick, and it is the next thing to change if a connection grows much larger.
+
 ## The plans
 
 | Plan | About | Built |

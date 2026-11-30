@@ -3,6 +3,7 @@ import {
   Button,
   Card,
   CardBody,
+  Checkbox,
   Dialog,
   DialogBody,
   DialogContent,
@@ -17,7 +18,7 @@ import {
   SimpleSelect,
   Textarea,
 } from '@gntik-ai/ui';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiUrl, postJson, useResource, type ProjectSummary } from '../api';
 import { Confirm } from '../confirm';
 import { LoadError } from '../parts';
@@ -80,11 +81,25 @@ type Detail = Connection & {
   pages: number;
   total_findings: number;
   pending_issue_links: { count: number; through: string | null };
+  pending: { count: number; links: number; proposals: number; texts: number; doubted: number; through: string | null };
   history: { at: string; message: string }[];
 };
 type Listing = { items: Connection[]; models: Model[] };
 type LinkResult = { connected: number; stale: number; newer: number };
+type AllResult = { links: number; proposals: number; texts: number; stale: number; left: number; newer: number };
 const kinds = { epics: 'Epic', stories: 'User Story', issues: 'Issue' };
+const listed = (parts: string[]) =>
+  parts.length < 2 ? parts.join('') : parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
+const waits = (p: { links: number; proposals: number; texts: number }) =>
+  listed(
+    [
+      p.links ? some(p.links, 'link', 'links') : '',
+      p.proposals ? some(p.proposals, 'proposal of a new record', 'proposals of a new record') : '',
+      p.texts ? some(p.texts, 'change to a text', 'changes to a text') : '',
+    ].filter(Boolean),
+  );
+const accepted = (r: AllResult) =>
+  r.links + r.proposals + r.texts ? 'Accepted ' + waits(r) + '.' : 'Nothing was accepted.';
 const relations: Record<string, string> = {
   depends_on: 'Depends on',
   used_by: 'Used by',
@@ -472,11 +487,32 @@ function ConnectionDetail({
   const path = base(project) + '/' + id;
   const [status, setStatus] = useState(''),
     [page, setPage] = useState(1);
-  const data = useResource<Detail>(apiUrl(path, { status, page }), 4000);
+  // The page stays as it is while another page of the list is fetched: only the list changes.
+  const data = useResource<Detail>(apiUrl(path, { status, page }), 4000, { keepPreviousData: true });
   const c = data.data;
   const issueLinks = c?.pending_issue_links;
   const [linkResult, setLinkResult] = useState<LinkResult | null>(null);
-  const [editor, setEditor] = useState<'settings' | 'link' | 'disconnect' | null>(issue ? 'link' : null);
+  const [allResult, setAllResult] = useState<AllResult | null>(null);
+  const [doubted, setDoubted] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [turning, setTurning] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const turned = useRef<number | null>(null);
+  const turn = (to: number, filter = status) => {
+    turned.current = data.fetchedAt;
+    setTurning(true);
+    setStatus(filter);
+    setPage(to);
+  };
+  useEffect(() => {
+    // Until the list that was asked for is here, or could not be fetched.
+    if (!turning || data.loading || (!data.error && data.fetchedAt === turned.current)) return;
+    setTurning(false);
+    // Whoever turned the page from under the list reads the next one from its top.
+    const top = list.current?.getBoundingClientRect().top ?? 0;
+    if (top < 0) list.current?.scrollIntoView({ block: 'start' });
+  }, [turning, data.loading, data.fetchedAt, data.error]);
+  const [editor, setEditor] = useState<'settings' | 'link' | 'disconnect' | 'accept' | null>(issue ? 'link' : null);
   const reload = () => {
     data.reload();
     refresh();
@@ -484,6 +520,7 @@ function ConnectionDetail({
   const connectAll = useSubmit(
     () => {
       setLinkResult(null);
+      setAllResult(null);
       return postJson<LinkResult>(path + '/links/approve-all', {
         through: issueLinks?.through,
       });
@@ -535,11 +572,11 @@ function ConnectionDetail({
           </p>
           {!c.archived && <Replacements project={project} connection={id} />}
           <ConnectionPlan path={path} connection={c} models={models} reload={reload} />
-          <details>
+          <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
             <summary className="cursor-pointer font-medium">
               Every link and proposal of this connection ({c.total_findings})
             </summary>
-            <div className="grid gap-3 pt-3">
+            <div ref={list} className="grid scroll-mt-4 gap-3 pt-3">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="me-auto font-semibold">Links and proposals</h3>
             <SimpleSelect
@@ -552,14 +589,25 @@ function ConnectionDetail({
                 dismissed: 'Dismissed',
                 outdated: 'Outdated',
               })}
-              onValueChange={(v) => {
-                setStatus(v === 'all' ? '' : (v ?? ''));
-                setPage(1);
-              }}
+              onValueChange={(v) => turn(1, v === 'all' ? '' : (v ?? ''))}
             />
+            {!c.archived && (!status || status === 'pending') && c.pending.count > 0 && (
+              <Button
+                size="sm"
+                title="Accept everything that waits, on every page of this connection"
+                disabled={connectAll.pending}
+                onClick={() => {
+                  setDoubted(false);
+                  setEditor('accept');
+                }}
+              >
+                Accept all pending ({c.pending.count})
+              </Button>
+            )}
             {!c.archived && (!status || status === 'pending') && issueLinks && issueLinks.count > 0 && (
               <Button
                 size="sm"
+                variant="secondary"
                 title="Connect pending issue links on every page of this connection"
                 loading={connectAll.pending}
                 disabled={connectAll.pending}
@@ -584,8 +632,19 @@ function ConnectionDetail({
                 ` ${linkResult.newer} new or updated ${linkResult.newer === 1 ? 'link is' : 'links are'} pending review.`}
             </p>
           )}
+          {allResult && (
+            <p role="status" className="text-sm">
+              {accepted(allResult)}
+              {allResult.left > 0 &&
+                ` ${some(allResult.left, 'is', 'are')} in doubt and left for you to read.`}
+              {allResult.stale > 0 &&
+                ` ${some(allResult.stale, 'was', 'were')} left waiting: what ${allResult.stale === 1 ? 'it was' : 'they were'} proposed about changed since. Prepare the plan again to review ${allResult.stale === 1 ? 'it' : 'them'}.`}
+              {allResult.newer > 0 &&
+                ` ${some(allResult.newer, 'has', 'have')} arrived or changed since you looked, and ${allResult.newer === 1 ? 'waits' : 'wait'} for review.`}
+            </p>
+          )}
           {c.findings.length ? (
-            <ul>
+            <ul aria-busy={turning} className={turning ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
               {c.findings.map((f) => (
                 <FindingRow
                   key={f.id}
@@ -602,13 +661,13 @@ function ConnectionDetail({
           )}
           {c.pages > 1 && (
             <div className="flex items-center gap-2">
-              <Button size="sm" disabled={c.page === 1} onClick={() => setPage(c.page - 1)}>
+              <Button size="sm" disabled={turning || c.page === 1} onClick={() => turn(c.page - 1)}>
                 Previous
               </Button>
-              <span>
+              <span aria-live="polite">
                 {c.page} / {c.pages}
               </span>
-              <Button size="sm" disabled={c.page === c.pages} onClick={() => setPage(c.page + 1)}>
+              <Button size="sm" disabled={turning || c.page === c.pages} onClick={() => turn(c.page + 1)}>
                 Next
               </Button>
             </div>
@@ -648,6 +707,43 @@ function ConnectionDetail({
                 reload();
               }}
             />
+          )}
+          {editor === 'accept' && (
+            <Confirm
+              title={'Accept all ' + c.pending.count + ' that wait?'}
+              about={
+                <>
+                  On every page of this connection: {waits(c.pending)}. A link is recorded. A proposed record goes to the
+                  planning tables of the project it is for, where it still waits for approval before anything reaches
+                  GitHub. A changed text is written to the record. Each is checked first as when it is accepted alone:
+                  what changed since it was proposed is left waiting and counted.
+                </>
+              }
+              action={
+                'Accept ' + (doubted ? c.pending.count : c.pending.count - c.pending.doubted)
+              }
+              disabled={!doubted && c.pending.count === c.pending.doubted}
+              run={() =>
+                postJson<AllResult>(path + '/findings/approve-all', { through: c.pending.through, doubted })
+              }
+              onClose={close}
+              onDone={(result) => {
+                setLinkResult(null);
+                setAllResult(result as AllResult);
+                turn(1);
+                reload();
+              }}
+            >
+              {c.pending.doubted > 0 && (
+                <label className="flex items-start gap-2 text-sm">
+                  <Checkbox checked={doubted} onCheckedChange={(checked) => setDoubted(checked === true)} />
+                  <span>
+                    Also the {c.pending.doubted} in doubt, which the judge did not suggest too. Without this they stay
+                    first in the list for you to read.
+                  </span>
+                </label>
+              )}
+            </Confirm>
           )}
           {editor === 'disconnect' && (
             <Confirm

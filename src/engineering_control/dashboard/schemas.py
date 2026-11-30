@@ -456,6 +456,12 @@ class ConnectionBulkLinksInput(PlainChangeInput):
     through: AwareDatetime
 
 
+class ConnectionAcceptAllInput(PlainChangeInput):
+    through: AwareDatetime
+    # Also what a judge did not suggest too.
+    doubted: bool = False
+
+
 class EvidencePreviewInput(PlainChangeInput):
     sort: Literal["", "issue", "story", "reason", "decision"] = ""
     direction: Literal["asc", "desc"] = "asc"

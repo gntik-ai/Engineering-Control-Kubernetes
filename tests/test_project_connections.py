@@ -572,3 +572,196 @@ def test_model_gaps_resume_after_restart_and_owner_approves_before_publication(
         assert len(calls) == existing and len(client.get(path).json()["findings"]) == 3
     finally:
         client.__exit__(None, None, None)
+
+
+def test_accept_all_takes_everything_that_waits_and_leaves_what_is_in_doubt_or_changed(
+    tmp_path: Path,
+) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        target = add_project(repo)
+        anchor = repo.planning.save(
+            "falcone", "epics", "FaaS orchestration", "Workflow lifecycle", []
+        )["id"]
+        epic = repo.planning.save(
+            "falcone-serverless", "epics", "Execution", "Runtime lifecycle", []
+        )["id"]
+        parent = repo.planning.save(
+            "falcone-serverless", "stories", "Durable jobs", None, [UUID(epic)]
+        )["id"]
+        with repo.sessions.begin() as db:
+            db.add(
+                WorkspaceImport(
+                    project_id=target,
+                    repository="gntik-ai/falcone-serverless",
+                    branch="main",
+                    stage="complete",
+                )
+            )
+            db.add(
+                ProviderAccount(
+                    name="fixture",
+                    provider="openai",
+                    state="ready",
+                    sealed_key="test-only",
+                    models=["test-model"],
+                )
+            )
+        key = write(client, F, other="falcone-serverless", relation="related").json()["id"]
+        path = F + "/" + key
+        assert (
+            write(client, path + "/analyze", provider="openai", model="test-model").status_code
+            == 200
+        )
+
+        class Model:
+            async def ask(self, q: Question, *, retry: bool) -> Reply:
+                results = []
+                if json.loads(q.prompt)["source"] == "falcone":
+                    for action, kind, dest, parents, title in (
+                        ("create", "issues", "", [parent], "Implement cancel handler"),
+                        ("edit", "epics", epic, [], "Execution lifecycle"),
+                        ("link", "stories", parent, [], ""),
+                    ):
+                        results.append(
+                            {
+                                "source": anchor,
+                                "target": dest,
+                                "kind": kind,
+                                "action": action,
+                                "title": title,
+                                "description": "Handle cancellation signals",
+                                "parents": parents,
+                                "reason": "Both repositories define durable job lifecycle.",
+                            }
+                        )
+                return Reply(
+                    {"suggestions": results},
+                    "",
+                    "openai",
+                    "test-model",
+                    uuid4(),
+                    "fixture",
+                    {"tokens": 45},
+                    0.1,
+                    1,
+                )
+
+        due(repo, key)
+        check(repo, Model())
+        assert write(client, path + "/carry-out").status_code == 200
+        check(repo, Model())
+        with repo.sessions.begin() as db:
+            found = {
+                f.action: f
+                for f in db.scalars(
+                    select(ConnectionFinding).where(ConnectionFinding.connection_id == UUID(key))
+                )
+            }
+            assert set(found) == {"create", "edit", "link"}
+            # The judge did not suggest the link too: it is in doubt.
+            found["link"].evidence = {**found["link"].evidence, "judge": {"agreed": False}}
+            # A second change to the same text, proposed about the text as it stands.
+            edit = found["edit"]
+            db.add(
+                ConnectionFinding(
+                    connection_id=edit.connection_id,
+                    identity="second-edit",
+                    source_project=edit.source_project,
+                    source_kind=edit.source_kind,
+                    source_id=edit.source_id,
+                    target_kind=edit.target_kind,
+                    target_id=edit.target_id,
+                    action="edit",
+                    origin="model",
+                    fingerprint="second" * 4,
+                    evidence={**edit.evidence, "title": "Execution, said otherwise"},
+                    created_at=datetime.now(UTC) + timedelta(seconds=5),
+                )
+            )
+        waits = client.get(path).json()["pending"]
+        assert {k: v for k, v in waits.items() if k != "through"} == {
+            "count": 4,
+            "links": 1,
+            "proposals": 1,
+            "texts": 2,
+            "doubted": 1,
+        }
+        # The count does not follow the filter of the list.
+        assert client.get(path + "?status=approved").json()["pending"] == waits
+        with repo.sessions.begin() as db:
+            db.add(
+                ConnectionFinding(
+                    connection_id=UUID(key),
+                    identity="later",
+                    source_project=found["link"].source_project,
+                    source_kind="epics",
+                    source_id=UUID(anchor),
+                    target_kind="epics",
+                    action="create",
+                    origin="model",
+                    fingerprint="later" * 4,
+                )
+            )
+        endpoint = path + "/findings/approve-all"
+        assert client.post(endpoint, json={"through": waits["through"]}).status_code in (403, 422)
+        assert (
+            write(
+                client, endpoint, through=(datetime.now(UTC) + timedelta(days=1)).isoformat()
+            ).status_code
+            == 422
+        )
+        assert (
+            write(
+                client,
+                ROOT + "llmwiki/connections/" + key + "/findings/approve-all",
+                through=waits["through"],
+            ).status_code
+            == 404
+        )
+        assert write(client, endpoint, through=waits["through"]).json() == {
+            "links": 0,
+            "proposals": 1,
+            "texts": 1,
+            "stale": 1,
+            "left": 1,
+            "newer": 1,
+        }
+        page = client.get(ROOT + "falcone-serverless/planning/issues").json()
+        assert page["pending"] == 1 and page["items"][0]["proposal"]
+        assert (
+            client.get(ROOT + "falcone-serverless/planning/epics").json()["items"][0]["title"]
+            == "Execution lifecycle"
+        )
+        with repo.sessions() as db:
+            # Nothing is written to GitHub by accepting.
+            assert db.scalar(select(func.count()).select_from(WorkspaceAction)) == 0
+        # The same word again changes nothing more.
+        assert write(client, endpoint, through=waits["through"]).json() == {
+            "links": 0,
+            "proposals": 0,
+            "texts": 0,
+            "stale": 1,
+            "left": 1,
+            "newer": 1,
+        }
+        # With what is in doubt too, the link is recorded.
+        assert write(client, endpoint, through=waits["through"], doubted=True).json() == {
+            "links": 1,
+            "proposals": 0,
+            "texts": 0,
+            "stale": 1,
+            "left": 0,
+            "newer": 1,
+        }
+        left = client.get(path + "?status=pending").json()
+        assert left["pending"]["count"] == 2 and left["total_findings"] == 2
+        assert (
+            client.get(ROOT + "falcone-serverless/planning/epics").json()["items"][0]["title"]
+            == "Execution lifecycle"
+        )
+        # What a run found and was accepted with the rest can be undone from its lists.
+        lists = client.get(path + "/plan").json()["lists"]
+        assert lists["needs_you"] == 0 and lists["done"] + lists["created"] == 3
+    finally:
+        client.__exit__(None, None, None)

@@ -376,6 +376,7 @@ def test_dashboard_exposes_only_typed_mutations_and_no_raw_journal_route(
         "/api/dashboard/projects/{name}/connections/{key}/runs/{run}/undo",
         "/api/dashboard/projects/{name}/connections/{key}/links",
         "/api/dashboard/projects/{name}/connections/{key}/links/approve-all",
+        "/api/dashboard/projects/{name}/connections/{key}/findings/approve-all",
         "/api/dashboard/projects/{name}/connections/{key}/findings/{finding}",
         "/api/dashboard/projects/{name}/planning-reviews/model",
         "/api/dashboard/projects/{name}/review-budget",
