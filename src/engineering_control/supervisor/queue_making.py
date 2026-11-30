@@ -94,7 +94,8 @@ def _admit(
                     item,
                     UNTYPED,
                     "Nobody has said whether it is a bug or an enhancement, and no tag of "
-                    "the issue says so.",
+                    "the issue says so. It can be said on the issue, or two models can be "
+                    "asked on the project's Queue page.",
                 )
             )
         elif held := services.hold(db, item):

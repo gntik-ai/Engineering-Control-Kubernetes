@@ -20,6 +20,7 @@ import { useState } from 'react';
 import { apiUrl, postJson, useResource, type Listing, type Queue, type QueueDetail } from '../api';
 import { LoadError, TableFrame } from '../parts';
 import { navigate, queueUrl, recordUrl, reviewUrl, useLocation, workspaceUrl, BASE } from '../router';
+import { IssueTypes } from './IssueTypes';
 import { progress, QueuePage, QueueState } from './Queues';
 
 interface Named {
@@ -203,6 +204,7 @@ function QueueList({ project }: { project: string }) {
             </Table>
           </TableFrame>
         </section>
+        <IssueTypes project={project} />
       </div>
     </Page>
   );

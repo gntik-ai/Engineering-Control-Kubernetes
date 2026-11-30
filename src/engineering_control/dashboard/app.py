@@ -119,6 +119,9 @@ from engineering_control.dashboard.schemas import (
     FlowPublishInput,
     FlowSimulationInput,
     GoldLabelInput,
+    IssueTypeControlInput,
+    IssueTypeInput,
+    IssueTypeRunInput,
     ItemBulkInput,
     ItemCreateInput,
     ItemEditInput,
@@ -2478,6 +2481,69 @@ def create_app(
                 name, key, github(request), body.choice, body.severity, body.area
             ),
             event="workspace.bug_suggestion_decided",
+            subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/issue-types")
+    async def issue_types_api(name: str, request: Request) -> Response:
+        """The issues no tag gives a type: what a run would ask and cost, what the trial
+        on tagged issues found, the answers that wait and the labels to approve."""
+        return await documents_read(request, lambda: repo(request).issue_typing.shown(name))
+
+    @app.post("/api/dashboard/projects/{name}/issue-types/runs")
+    async def issue_types_start(name: str, request: Request) -> Response:
+        """Begin a run that asks two models what type issues are, or its trial. The
+        administrator's word."""
+        return await project_change(
+            request,
+            IssueTypeRunInput,
+            lambda b: asyncio.to_thread(repo(request).issue_typing.start, name, trial_run=b.trial),
+            event="workspace.issue_types_started",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/issue-types/control")
+    async def issue_types_control(name: str, request: Request) -> Response:
+        return await project_change(
+            request,
+            IssueTypeControlInput,
+            lambda b: asyncio.to_thread(
+                repo(request).issue_typing.control, name, b.action, trial_run=b.trial
+            ),
+            event="workspace.issue_types_controlled",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/issue-types/agreed")
+    async def issue_types_agreed(name: str, request: Request) -> Response:
+        """Keep every waiting answer the two models agree on. Nothing goes to GitHub."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: asyncio.to_thread(repo(request).issue_typing.keep_agreed, name),
+            event="workspace.issue_types_kept",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/issue-types/labels")
+    async def issue_types_labels(name: str, request: Request) -> Response:
+        """Approve the batch: the labels of the types two models kept go to GitHub."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: asyncio.to_thread(repo(request).issue_typing.approve_labels, name),
+            event="workspace.issue_type_labels_approved",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/issue-types/{key}")
+    async def issue_type_api(name: str, key: UUID, request: Request) -> Response:
+        """Say what an issue is, or set the models' answer aside."""
+        return await project_change(
+            request,
+            IssueTypeInput,
+            lambda b: asyncio.to_thread(repo(request).issue_typing.decide, name, key, b.choice),
+            event="workspace.issue_type_decided",
             subject=name,
         )
 

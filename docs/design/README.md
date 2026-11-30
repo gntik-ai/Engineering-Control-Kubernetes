@@ -114,6 +114,17 @@ Reported by the administrator on the list "Every link and proposal of this conne
 
 **Read on live after the deploy (30 November 2026, image 9457387d, migration 0107), nothing pressed.** The list of falcone and falcone-serverless says: "haiku, asked the same without seeing the answers, made 300 of 454 links, 11 of 85 changes to a text and 1 of 43 new records too." The lines that wait were written before and say only that the judge did not suggest them. The pages of the runs answer and show no question out. The two held runs of falcone still carry what was written when they were held; the new wording of a hold, and several questions out at once, show when a run asks again, which is the administrator's to start.
 
+## Bug or enhancement, where no tag says so (1 December 2026)
+
+A queue holds one type of work, so an issue needs a type before it can be queued. A tag decides first: the administrator's word, the type on GitHub, a label, the title (`dashboard/issue_types.py`). For the open issues that carry none, `dashboard/issue_typing.py` adds two kinds of run to the run engine (`parent_choice.py`), shown on the card "Bug or enhancement" of a project's Queue page.
+
+- **`issue_type`.** One model answers bug, enhancement or cannot tell, with a passage of the issue; the judge of another maker answers the same unseen. An answer both give from a passage that is in the issue is kept as the issue's type, said by "two models", only while the trial says the two can be trusted. Everything else waits for the administrator, who says the type, sets the answer aside, or keeps at one word all the answers the two agree on.
+- **`issue_type_trial`.** The same question about issues that carry a tag, with the tag hidden (type labels left out, the title's marker taken off): up to 120, the same ones every time. Trusted when at least 40 agreed answers were compared with their tag and no more were wrong than the project's accepted error for what adds and can be undone.
+- **Labels.** A type two models gave writes nothing to GitHub. `type_by` is `models` until the administrator approves the batch, then `models_labelled`; approving enqueues the same "label" action a type said by the administrator does.
+- **Told** in Reviews, Needs you: answers that wait, labels not approved.
+
+Routes: `GET /api/dashboard/projects/{name}/issue-types`, and `POST` to `…/runs` and `…/control` (with `trial`), `…/agreed`, `…/labels`, `…/{issue}`.
+
 ## The plans
 
 | Plan | About | Built |

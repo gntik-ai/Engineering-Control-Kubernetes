@@ -94,7 +94,9 @@ def said(
     found: dict[UUID, tuple[str | None, str | None]] = {}
     for item in items:
         if item.type_confirmed and item.execution_type in TYPES:
-            found[item.id] = (item.execution_type, item.type_by or "administrator")
+            # Kept by two models, whether or not its label was approved since.
+            by = "models" if (item.type_by or "").startswith("models") else item.type_by
+            found[item.id] = (item.execution_type, by or "administrator")
             continue
         own = item.repository.lower() == repository if item.repository else item.source == "github"
         typed = github.get(f"issue:{item.issue_number}") if own else None

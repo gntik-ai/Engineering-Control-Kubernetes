@@ -28,6 +28,7 @@ from engineering_control.dashboard.epic_descriptions import EpicDescriptions
 from engineering_control.dashboard.epic_links import EpicLinks
 from engineering_control.dashboard.epic_pages import EpicPages
 from engineering_control.dashboard.execution_plans import ExecutionPlans
+from engineering_control.dashboard.issue_typing import IssueTyping
 from engineering_control.dashboard.judging import Judging
 from engineering_control.dashboard.model_trials import ModelTrials
 from engineering_control.dashboard.needs_you import NeedsYou
@@ -158,6 +159,7 @@ class DashboardRepository:
         self.bugs = Bugs(self.sessions, self.planning, self.planning_links)
         self.bug_section = BugSection(self.sessions, self.planning, self.publishing)
         self.bug_triage = BugTriage(self.sessions, self.bug_section)
+        self.issue_typing = IssueTyping(self.sessions)
         self.services = Services(self.sessions)
         self.service_sort = ServiceSort(self.sessions)
         self.service_reading = ServiceReading(self.sessions)

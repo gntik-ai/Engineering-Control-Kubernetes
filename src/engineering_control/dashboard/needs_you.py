@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from engineering_control.dashboard import (
     auto_checks,
     evidence_verdicts,
+    issue_typing,
     organize_auto,
     parent_choice,
     reorg,
@@ -611,6 +612,33 @@ def _rest(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
                     if part
                 )
                 + ".",
+            )
+        )
+    types = issue_typing.waiting(db, project)
+    if types["answers"]:
+        rows.append(
+            _row(
+                "issue_types",
+                "doubt",
+                types["answers"],
+                _some(types["answers"], "Issue with no type has", "Issues with no type have")
+                + " an answer of the models that waits for you: bug or enhancement.",
+                "queue",
+                "issue-types",
+                "Until an Issue has a type it is left out of every queue.",
+            )
+        )
+    if types["labels"]:
+        rows.append(
+            _row(
+                "issue_type_labels",
+                "decide",
+                types["labels"],
+                _some(types["labels"], "type two models gave has", "types two models gave have")
+                + " no label on GitHub yet.",
+                "queue",
+                "issue-types",
+                "Nothing is written to GitHub until you approve the batch.",
             )
         )
     for waits in services.unsaid(db, project):

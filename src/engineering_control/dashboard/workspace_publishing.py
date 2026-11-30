@@ -84,8 +84,10 @@ def confirm_classification(
     item: BacklogItem,
     category: str,
     by: str = "administrator",
+    label: bool = True,
 ) -> None:
-    """The issue is of that type from now on, and who said so is kept with it."""
+    """The issue is of that type from now on, and who said so is kept with it. Without
+    ``label`` nothing is sent to GitHub: its label waits to be approved."""
     if category not in ("bug", "enhancement"):
         raise ProjectInvalid("Choose Bug or Enhancement for this Issue")
     if category != item.execution_type and by == "administrator":
@@ -93,7 +95,8 @@ def confirm_classification(
     if category != item.execution_type or not item.type_confirmed:
         item.execution_type, item.type_confirmed = category, True
         item.type_by, item.type_at = by, datetime.now(UTC)
-        schedule_classification(db, project, item)
+        if label:
+            schedule_classification(db, project, item)
         if (
             item.issue_number
             and (item.repository or project.source_repository).casefold()

@@ -885,6 +885,23 @@ class ServiceSortInput(PlainChangeInput):
     place: Literal["old", "keep", "capability", "migration", "passing"] | None = None
 
 
+class IssueTypeRunInput(PlainChangeInput):
+    """A run that asks what type issues are: over the ones with no type, or the trial
+    over tagged ones with the tag hidden."""
+
+    trial: bool = False
+
+
+class IssueTypeControlInput(IssueTypeRunInput):
+    action: Literal["stop", "resume", "end"]
+
+
+class IssueTypeInput(PlainChangeInput):
+    """What the administrator says an issue is, or that the models' answer is set aside."""
+
+    choice: Literal["bug", "enhancement", "aside"]
+
+
 class BugSuggestionInput(PlainChangeInput):
     """What the administrator does with a model's suggestion for a new bug: takes it,
     with the severity and the area as they were suggested or as they were changed;

@@ -478,6 +478,7 @@ WORKFLOWS: Final = {
     "organize_create": "Organize: records that were written",
     "coverage": "Coverage: the documentation against the plan",
     "bug_triage": "Bugs: help with triage",
+    "issue_type": "Issues: bug or enhancement",
     "service_sort": "Replaced services: sorting what they touch",
     "service_reword": "Replaced services: rewriting for the capability",
     "service_caps": "Replaced services: what the old service does",

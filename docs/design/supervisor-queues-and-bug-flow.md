@@ -96,7 +96,25 @@ Done when: on a copy of a project's backlog, the supervisor makes a queue of eac
 
 **What this means for Falcone today.** Its 7 open bugs are bugs by their label and none has a severity: `make_queue` leaves all 7 out and says "Give the bug a severity first". Either they are given one, or Q2 makes showing a bug on staging what confirms it (open decision 2).
 
-**Still to build in Q1.** The classification of issues that carry no tag, by a decision model and the judge, with its trial on issues that do carry one; the labels to GitHub in a batch to approve; the written cases the supervisor is tried against. Until the first of these is there, an issue with no tag is left out of a queue and waits for the administrator to say what it is, as `classify_issue` lets the supervisor propose today.
+**Q1, second part, as built (1 December 2026): bug or enhancement, where no tag says so.**
+
+- **Where:** the card "Bug or enhancement" on a project's Queue page. It says how many open issues carry no type, what a run would ask and cost, what the trial found, the answers that wait, and the labels to approve.
+- **The question.** One model reads the issue's title, text and labels and answers bug, enhancement or that it cannot tell, with one passage of the issue copied word for word and one sentence of reason. The project's judge, of another maker, is asked the same without seeing the answer. The models are those of Reviews, Settings; the run counts toward the project's review limits and its calls wait in the line like any other run's (class "a run you started").
+- **What becomes of an answer.**
+  - Both say the same type, and the passage is in the issue: kept by itself, as said by "two models", **only if the trial says the two can be trusted**. Otherwise it waits.
+  - They differ, one cannot tell, the passage is not in the issue, or only one model was asked: it waits for the administrator, with what each said. They say "It is a bug", "It is an enhancement", or set the answer aside; an issue set aside stays without a type and is not asked about again until its text changes.
+  - "Keep the N the two agree on" keeps, on the administrator's word, every waiting answer both gave from a passage that is in the issue.
+- **The trial.** The same question is asked about issues that carry a tag (a label, the type on GitHub, the title), open or closed, with the tag hidden: type labels are left out and what the title says of its type is taken off. Up to 120 issues, as many bugs as enhancements where there are, always the same ones for a project. Where the two agree, their answer is compared with the tag. The two are trusted when at least 40 were compared and no more were wrong than the project accepts for what adds and can be undone (5% unless changed under Reviews, Settings). The issues typed otherwise than their tag are listed. Nothing is kept of a trial but what it measured.
+- **The label on GitHub** is not written when two models give a type. The types they gave wait as a batch on the same card, and "Approve the labels" writes them, through the worker that writes a label when the administrator says a type. When the administrator says the type of one issue themselves, its label follows at once, as before.
+- **In the one list of what needs the administrator** (Reviews, Needs you): the answers that wait, and the labels not approved yet, each with a link to the card.
+- **For the queue:** a type two models gave counts like any other. `make_queue` admits the issue, and says of one with no type where a type can be given.
+
+**Left out, and why.**
+
+- *A rule between the tag and the models* (the plan's step 2: the report's form, a failing behaviour described against an expected one). The title's words are a tag already. A rule on the form of the text was not built: it would type issues with no measure of how often it is wrong, and the models read the same form with a passage to show for it and a trial behind them. If the trial shows the models cost too much for what a rule would settle, the rule can be measured on the same tagged issues.
+- *A third model where the two differ.* The question has two answers; a third opinion would decide by majority what the administrator decides in one click.
+
+**Still to build in Q1.** The written cases the supervisor is tried against with every change to its prompt, skills or tools.
 
 ### Q2. The staging environment, and whether the bug shows there (A)
 
