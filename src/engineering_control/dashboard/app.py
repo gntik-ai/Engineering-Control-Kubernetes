@@ -5492,6 +5492,21 @@ def create_app(
             return authenticated
         return JSONResponse(await service(request).calls(max(1, min(hours, 168))))
 
+    @app.post("/api/dashboard/calls/runs/{run_id}/{action}")
+    async def mark_calls_api(run_id: UUID, action: str, request: Request) -> Response:
+        """Say of a run where it stands in the line of calls: in front, held, or let go
+        to take its turn again."""
+        if action not in ("front", "hold", "release"):
+            raise HTTPException(404, "A run is put in front, held, or let go")
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _body: service(request).mark_calls(run_id, action),
+            event="dashboard.calls_marked",
+            subject=str(run_id),
+            entity="calls",
+        )
+
     @app.get("/api/dashboard/runs")
     async def runs_api(request: Request, project: str | None = None) -> Response:
         authenticated = await require_session(request, api=True)

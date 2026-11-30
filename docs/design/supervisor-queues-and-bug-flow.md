@@ -1,6 +1,6 @@
 # Queues by type, the bug-fixing flow on staging, a supervisor that follows and changes a run, and one line for the calls to models
 
-A development plan, 30 November 2026, with the line for the calls to models (L0 to L5) added the same day. Q0, L0 and L1 are built; the rest is not. The review Q0 begins with is [flows-and-supervisor-review.md](flows-and-supervisor-review.md).
+A development plan, 30 November 2026, with the line for the calls to models (L0 to L5) added the same day. Q0 and L0 to L2 are built; the rest is not. The review Q0 begins with is [flows-and-supervisor-review.md](flows-and-supervisor-review.md).
 
 ## What is asked for
 
@@ -195,7 +195,7 @@ Done when: with Organize, Coverage and a connection's run started together on a 
 - **The width** is the account's "Sandboxes at once", as before: 2 on both accounts on live.
 - **A call nobody asks for any more holds no place.** A waiting call asks for its turn at every pass of the launcher; one that has not asked for two minutes, or whose step is no longer waiting, is passed over, so that the line never stands behind something that is gone.
 - **The time a call may take is counted from when it is sent.** A question waited up to seven minutes in all, most of it for an account, and then failed as busy. It now has seven minutes from the moment it is given an account.
-- **How long it waits its turn.** A run of Organize or Coverage waits for as long as its turn takes: it keeps no claim that lapses meanwhile, and a question that waits is no longer taken for lost after eight minutes. The other reviews (Connections, the planning reviews, the evidence review) each keep a claim of their own that would lapse, so their questions wait ten minutes and are then asked again later, as a busy answer was until now. L2 and L4 lift that.
+- **How long it waits its turn.** A run of Organize or Coverage waits for as long as its turn takes: it keeps no claim that lapses meanwhile, and a question that waits is no longer taken for lost after eight minutes. The other reviews (Connections, the planning reviews, the evidence review) each keep a claim of their own that would lapse, so their questions wait ten minutes and are then asked again later, as a busy answer was until now. L4 lifts that.
 - **A run keeps enough in the line to take every turn it is given:** as many questions out or waiting as the subscription takes at once, and no more. The rule of the morning of 30 November, which counted the questions of all runs, is gone: who is sent is the line's to say.
 - **Leaving the line.** A question whose asker gives up, or whose subscription is signed out while it waits, is taken out of the line.
 - **The administrator trying an account** ("Try") does not wait behind the work: it waits only for the account to have room.
@@ -216,6 +216,19 @@ A line that is only first come, first served lets a run of 2,000 questions stand
 - **A queue of work and the line.** A work queue (Q0, Q1) says which item is next; the line says when its steps are sent. An item of a queue that runs is work on items, whatever started the queue.
 
 Done when: a run of 20 started after a run of 2,000 ends first; a question to the supervisor is answered while both run; a held run sends nothing and what it had out comes back.
+
+**L2 as built (1 December 2026).**
+
+- **Turns between runs.** Of the calls that wait for an account, the one sent next is of the run that account served longest ago; a run it never served goes before all. Of one run, the call that joined first. Tested: a long run with four calls in the line and a short one that joins after it with two are served short, long, short, long, long.
+- **Four classes,** kept with every ticket: what the administrator waits for (the supervisor's own turn, "Try" on an account, a question the supervisor asks a specialist); work on items (a step of a flow that delivers, audits or discovers); a run the administrator started (Organize, Coverage, Connections and the other reviews); what runs by itself (a run the project's settings started, the automatic planning reviews, summaries, the Lab). The highest class that waits is served, and every tenth call an account sends goes to the lowest class that waits.
+- **What the administrator says of a run** (migration 0111), from the page "Calls", which now lists the runs that have calls in the line: **Put in front**, and its calls go before every class; **Hold**, and none of its calls is sent, while what it has out still comes back; **Let it go**, and it takes its turn again.
+- **An account that was just given to a call is taken** before its sandbox has started. Until now a second call could be given the same account in the same pass. Found by the tests of this phase.
+
+**Not as planned.**
+
+- "Its waiting tickets are taken away" is not a button of its own. Holding a run does what it was for: nothing of the run is sent. Taking its tickets away as well would only make the run ask them again a minute later.
+- A run is marked from "Calls", not yet from its own page: that comes with L5, where every run says where it stands in the line.
+- The reviews that keep a claim of their own (Connections, the planning reviews, the evidence review) still wait ten minutes at most for their turn and are then asked again. Turns between runs make that wait shorter; it is lifted in L4, where a call that waits holds nothing.
 
 ### L3. The line for API accounts, and a lane for a model
 

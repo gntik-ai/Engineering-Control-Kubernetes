@@ -244,6 +244,7 @@ def test_dashboard_exposes_only_typed_mutations_and_no_raw_journal_route(
         "/api/dashboard/queues/{queue_id}/discard",
         "/api/dashboard/queues/{queue_id}/items/{item_id}/remove",
         "/api/dashboard/budgets",
+        "/api/dashboard/calls/runs/{run_id}/{action}",
         "/api/dashboard/supervisor/messages",
         "/api/dashboard/projects/{name}/supervisor/messages",
         "/api/dashboard/projects/{name}/supervisor/stop",

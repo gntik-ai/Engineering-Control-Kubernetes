@@ -1,5 +1,7 @@
 import {
+  Alert,
   Badge,
+  Button,
   Page,
   Skeleton,
   Table,
@@ -10,7 +12,8 @@ import {
   TableHeader,
   TableRow,
 } from '@gntik-ai/ui';
-import { apiUrl, useResource } from '../api';
+import { useState } from 'react';
+import { apiUrl, postJson, useResource } from '../api';
 import { LoadError, TableFrame, When, mono } from '../parts';
 
 type Lane = {
@@ -48,10 +51,21 @@ type Ticket = {
   outcome: string;
   tokens: number | null;
 };
+type LineRun = {
+  run_id: string;
+  workflow: string;
+  klass: 'now' | 'work' | 'run' | 'auto';
+  says: string;
+  out: number;
+  waiting: number;
+  mark: 'front' | 'held' | null;
+  since: string | null;
+};
 type Calls = {
   hours: number;
   holding: boolean;
   lanes: Lane[];
+  runs: LineRun[];
   open: Ticket[];
   recent: Ticket[];
   counted: number;
@@ -138,6 +152,111 @@ function Tickets({ caption, tickets, empty }: { caption: string; tickets: Ticket
   );
 }
 
+/** The runs that have calls in the line: whose turn comes when, and what the
+ * administrator says of each. */
+function Runs({ runs, reload }: { runs: LineRun[] | undefined; reload: () => void }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!runs || runs.length === 0) return null;
+  const say = (run: LineRun, action: 'front' | 'hold' | 'release') => {
+    setPending(run.run_id + action);
+    setProblem(null);
+    postJson(`calls/runs/${run.run_id}/${action}`)
+      .then(reload)
+      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'It could not be changed.'))
+      .finally(() => setPending(null));
+  };
+  return (
+    <section className="grid gap-2">
+      <h2 className="text-sm font-semibold text-foreground">Whose turn it is</h2>
+      <p className="text-[13px] text-muted-foreground">
+        The runs that wait for the same account are served in turn, one call each, so that a short run is not behind
+        a long one. What you are waiting for goes first, then work on items, then the runs you started, then what
+        runs by itself; one call in ten goes to the last of these that waits. A run put in front goes before all of
+        that. A held run sends nothing until it is let go; what it has out still comes back.
+      </p>
+      {problem ? <Alert tone="destructive" title={problem} /> : null}
+      <TableFrame>
+        <Table>
+          <TableCaption className="sr-only">Runs in the line</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Run</TableHead>
+              <TableHead>Its turn</TableHead>
+              <TableHead className="text-right">Out</TableHead>
+              <TableHead className="text-right">Waiting</TableHead>
+              <TableHead>Since</TableHead>
+              <TableHead className="w-64" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {runs.map((run) => (
+              <TableRow key={run.run_id}>
+                <TableCell title={run.run_id}>{run.workflow || 'A run with nothing in the line'}</TableCell>
+                <TableCell>
+                  {run.mark === 'front' ? (
+                    <Badge tone="info" size="sm">
+                      In front
+                    </Badge>
+                  ) : run.mark === 'held' ? (
+                    <Badge tone="warning" size="sm">
+                      Held
+                    </Badge>
+                  ) : (
+                    run.says
+                  )}
+                </TableCell>
+                <TableCell className={mono + ' text-right'}>{whole(run.out)}</TableCell>
+                <TableCell className={mono + ' text-right'}>{whole(run.waiting)}</TableCell>
+                <TableCell>
+                  <When value={run.since} />
+                </TableCell>
+                <TableCell className="text-right">
+                  <span className="inline-flex flex-wrap justify-end gap-1.5">
+                    {run.mark ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={pending === run.run_id + 'release'}
+                        disabled={pending !== null}
+                        onClick={() => say(run, 'release')}
+                      >
+                        {run.mark === 'held' ? 'Let it go' : 'Back to its turn'}
+                      </Button>
+                    ) : null}
+                    {run.mark !== 'front' ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={pending === run.run_id + 'front'}
+                        disabled={pending !== null}
+                        onClick={() => say(run, 'front')}
+                      >
+                        Put in front
+                      </Button>
+                    ) : null}
+                    {run.mark !== 'held' ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={pending === run.run_id + 'hold'}
+                        disabled={pending !== null}
+                        onClick={() => say(run, 'hold')}
+                      >
+                        Hold
+                      </Button>
+                    ) : null}
+                  </span>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableFrame>
+    </section>
+  );
+}
+
 /** The calls to models: what is out and what waits now, account by account, and what
  * the last day was like. Nothing is held back by this page yet. */
 export function CallsPage() {
@@ -148,7 +267,7 @@ export function CallsPage() {
       <p className="text-[13px] text-muted-foreground">
         Every call to a model leaves a ticket here: who asked, which model through which account, when it was sent
         and when it came back. A call to a subscription waits its turn: an account takes as many at once as it is
-        set to under Accounts (“Sandboxes at once”), and when one comes back the call that joined first is sent. A
+        set to under Accounts (“Sandboxes at once”), and when one comes back the call whose turn it is is sent. A
         call to an API key is not held back yet.
         {data && data.unnamed > 0
           ? ` ${whole(data.unnamed)} of the last day’s ${whole(data.counted)} calls did not say who asked.`
@@ -218,6 +337,7 @@ export function CallsPage() {
           </Table>
         </TableFrame>
       </section>
+      <Runs runs={data?.runs} reload={calls.reload} />
       <Tickets caption="Out and waiting now" tickets={data?.open} empty="No call is out and none waits." />
       <Tickets caption="Came back last" tickets={data?.recent.slice(0, 30)} empty="No call has come back in the last day." />
     </Page>

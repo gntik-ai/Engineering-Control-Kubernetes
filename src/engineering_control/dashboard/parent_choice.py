@@ -1044,6 +1044,9 @@ class _Call:
     phase: str = ""
     # What the run's calls are counted under, for the call's ticket.
     workflow: str = ""
+    # Whether the run started itself: its calls then take their turn after the runs the
+    # administrator started.
+    auto: bool = False
 
 
 # What a tick did when it asked nothing: there was nothing to do, or it moved a run on.
@@ -1304,6 +1307,7 @@ def _next(db: Session, key: UUID) -> _Call | str | None:
         free,
         phase,
         str(getattr(spec, "workflow", run.kind)),
+        bool(run.auto),
     )
 
 
@@ -1599,6 +1603,7 @@ async def _answered(sessions: sessionmaker[Session], models: Models, call: _Call
             run=call.run,
             about=call.phase or "answer",
             patient=True,
+            klass="auto" if call.auto else "run",
         ):
             reply = await models.ask(call.asked, retry=False)
     except ModelError as error:

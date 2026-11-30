@@ -22,10 +22,10 @@ from typing import Any, Final
 from uuid import UUID
 
 import structlog
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from engineering_control.db.models import ModelCall, ProviderAccount, SandboxStep
+from engineering_control.db.models import ModelCall, ModelCallMark, ProviderAccount, SandboxStep
 from engineering_control.models.subscriptions import SUBSCRIPTIONS
 
 LOG = structlog.get_logger(__name__)
@@ -38,6 +38,24 @@ OPEN: Final = ("waiting", "out")
 ASKS_WITHIN: Final = timedelta(minutes=2)
 # How often the time it last asked is written.
 SEEN_EVERY: Final = timedelta(seconds=20)
+# Whose turn comes first, the higher class first: what the administrator asks for at
+# this moment and waits for; work on items; runs the administrator started; what runs by
+# itself. A lower class is served when no higher one waits, and one call in every
+# ``LOWEST_EVERY`` goes to the lowest class that waits, so that nothing waits for ever.
+CLASSES: Final = ("now", "work", "run", "auto")
+CLASS_SAYS: Final = {
+    "now": "You are waiting for it",
+    "work": "Work on items",
+    "run": "A run you started",
+    "auto": "Runs by itself",
+}
+LOWEST_EVERY: Final = 10
+# The runs the administrator waits for as they talk, and the reviews that start themselves.
+_NOW_KINDS: Final = ("supervisor_turn", "account_check")
+_NOW_WORKFLOWS: Final = ("supervisor", "supervisor_advice")
+_AUTO_KINDS: Final = ("evaluation", "summaries")
+# What the administrator can say of a run's place in the line.
+MARKS: Final = ("front", "held")
 # How long tickets are kept, and how many the page reads at most.
 KEPT: Final = timedelta(days=30)
 READ: Final = 5000
@@ -54,6 +72,8 @@ class Who:
     run: UUID | None = None
     about: str = ""
     patient: bool = False
+    # The class of its turn, where the asker knows it: a run that started itself says so.
+    klass: str = ""
 
     def as_data(self) -> dict[str, str]:
         return {
@@ -71,9 +91,28 @@ class Who:
             except ValueError:
                 return None
 
+        klass = str(data.get("klass") or "")
         return Who(
-            str(data["workflow"])[:64], key("project"), key("run"), str(data.get("about") or "")
+            str(data["workflow"])[:64],
+            key("project"),
+            key("run"),
+            str(data.get("about") or ""),
+            klass=klass if klass in CLASSES else "",
         )
+
+
+def class_of(workflow: str, kind: str = "", said: str = "") -> str:
+    """The class of a call's turn: what the asker said, or else what it is by the kind
+    of run it is a step of and the name of the review that asks."""
+    if said in CLASSES:
+        return said
+    if kind in _NOW_KINDS or workflow in _NOW_WORKFLOWS:
+        return "now"
+    if kind in _AUTO_KINDS or workflow.startswith("automatic_"):
+        return "auto"
+    if kind and kind != "question":
+        return "work"
+    return "run"
 
 
 _WHO: ContextVar[Who | None] = ContextVar("who_asks_a_model", default=None)
@@ -91,13 +130,14 @@ def asking(
     run: UUID | None = None,
     about: str = "",
     patient: bool = False,
+    klass: str = "",
 ) -> Iterator[None]:
     """What is asked inside is asked by this. An asker that is named already, further
     out, keeps its name: it knows better what the call is for."""
     if _WHO.get() is not None:
         yield
         return
-    token = _WHO.set(Who(workflow[:64], project, run, about[:300], patient))
+    token = _WHO.set(Who(workflow[:64], project, run, about[:300], patient, klass))
     try:
         yield
     finally:
@@ -128,6 +168,7 @@ def sent(
                 model=model[:200],
                 account_id=account,
                 state="out",
+                klass=class_of(asked.workflow, said=asked.klass),
                 workflow=asked.workflow,
                 project_id=asked.project,
                 run_id=asked.run,
@@ -185,6 +226,9 @@ def step_waits(db: Session, step: SandboxStep, run: Any, model: str) -> ModelCal
             provider=str(step.provider or "").split(",")[0][:32],
             model=model[:200],
             state="waiting",
+            klass=class_of(
+                named.workflow, str(run.kind) if run is not None else "", said=named.klass
+            ),
             workflow=named.workflow or str(key or (run.kind if run is not None else ""))[:64],
             project_id=named.project or getattr(run, "project_id", None),
             run_id=named.run or step.run_id,
@@ -200,11 +244,40 @@ def step_waits(db: Session, step: SandboxStep, run: Any, model: str) -> ModelCal
     return ticket
 
 
-def first_in_line(db: Session, step: SandboxStep, accepts: Any) -> bool:
-    """Whether no call that joined the line before this step's waits for the same
-    account. ``accepts`` says of another step whether it would take the account in
-    question. A call nobody asks for any more, or whose step or run is no longer
-    waiting, holds no place."""
+def given(db: Session, step: SandboxStep) -> dict[UUID, int]:
+    """By account, the calls it was given a moment ago whose sandbox has not started
+    yet: they have the account already, though no step of theirs runs. Without this an
+    account would be given twice in one pass. The asking step's own is not counted."""
+    since = datetime.now(UTC) - ASKS_WITHIN
+    found: dict[UUID, int] = {}
+    for account, count in db.execute(
+        select(ModelCall.account_id, func.count())
+        .join(SandboxStep, SandboxStep.id == ModelCall.step_id)
+        .where(
+            ModelCall.door == STEP,
+            ModelCall.state == "out",
+            ModelCall.sent_at >= since,
+            ModelCall.account_id.is_not(None),
+            ModelCall.step_id != step.id,
+            SandboxStep.state == "pending",
+        )
+        .group_by(ModelCall.account_id)
+    ):
+        if account is not None:
+            found[account] = int(count)
+    return found
+
+
+def first_in_line(db: Session, step: SandboxStep, account: ProviderAccount, accepts: Any) -> bool:
+    """Whether an account that has room goes to this step's call: whether it is the
+    call whose turn it is, among those that wait and would take the account.
+    ``accepts`` says of another step whether it would.
+
+    Whose turn it is: a run the administrator put in front, before the others; then
+    the highest class that waits, but one call in every ``LOWEST_EVERY`` the lowest;
+    within that, the runs in turn, the one served longest ago first; of one run, the
+    call that joined first. A run that is held has no turn. A call nobody asks for any
+    more, or whose step is no longer waiting, holds no place."""
     mine = db.scalar(
         select(ModelCall).where(ModelCall.step_id == step.id, ModelCall.state == "waiting")
     )
@@ -212,25 +285,93 @@ def first_in_line(db: Session, step: SandboxStep, accepts: Any) -> bool:
         # Its ticket could not be written: nothing holds it back.
         return True
     asked_since = datetime.now(UTC) - ASKS_WITHIN
-    earlier = db.execute(
-        select(ModelCall, SandboxStep)
-        .join(SandboxStep, SandboxStep.id == ModelCall.step_id)
-        .where(
-            ModelCall.door == STEP,
-            ModelCall.state == "waiting",
-            ModelCall.id != mine.id,
-            ModelCall.joined_at <= mine.joined_at,
-            ModelCall.seen_at >= asked_since,
-            SandboxStep.state == "pending",
+    line = [mine] + [
+        ticket
+        for ticket, other in db.execute(
+            select(ModelCall, SandboxStep)
+            .join(SandboxStep, SandboxStep.id == ModelCall.step_id)
+            .where(
+                ModelCall.door == STEP,
+                ModelCall.state == "waiting",
+                ModelCall.id != mine.id,
+                ModelCall.seen_at >= asked_since,
+                SandboxStep.state == "pending",
+            )
+        ).all()
+        if accepts(other)
+    ]
+    runs = {ticket.run_id for ticket in line if ticket.run_id is not None}
+    marks: dict[UUID | None, str] = {}
+    if runs:
+        for key, said in db.execute(
+            select(ModelCallMark.run_id, ModelCallMark.mark).where(ModelCallMark.run_id.in_(runs))
+        ):
+            marks[key] = said
+    if marks.get(mine.run_id) == "held":
+        return False
+    line = [ticket for ticket in line if marks.get(ticket.run_id) != "held"]
+    front = [ticket for ticket in line if marks.get(ticket.run_id) == "front"]
+    if front:
+        line = front
+    else:
+
+        def rank(ticket: ModelCall) -> int:
+            return CLASSES.index(ticket.klass) if ticket.klass in CLASSES else CLASSES.index("run")
+
+        waiting = sorted({rank(ticket) for ticket in line})
+        sent = db.scalar(
+            select(func.count())
+            .select_from(ModelCall)
+            .where(ModelCall.account_id == account.id, ModelCall.sent_at.is_not(None))
         )
-        .order_by(ModelCall.joined_at, ModelCall.id)
-    ).all()
-    for ticket, other in earlier:
-        if ticket.joined_at == mine.joined_at and str(ticket.id) > str(mine.id):
-            continue
-        if accepts(other):
-            return False
-    return True
+        lowest = len(waiting) > 1 and (sent or 0) % LOWEST_EVERY == LOWEST_EVERY - 1
+        turn = waiting[-1] if lowest else waiting[0]
+        line = [ticket for ticket in line if rank(ticket) == turn]
+    # The runs in turn: the one this account served longest ago goes first, and one it
+    # never served before all. A call of no run is a run of its own.
+    served: dict[UUID | None, datetime] = {}
+    if runs:
+        for key, last in db.execute(
+            select(ModelCall.run_id, func.max(ModelCall.sent_at))
+            .where(
+                ModelCall.account_id == account.id,
+                ModelCall.run_id.in_(runs),
+                ModelCall.sent_at.is_not(None),
+            )
+            .group_by(ModelCall.run_id)
+        ):
+            if last is not None:
+                served[key] = last
+
+    def place(ticket: ModelCall) -> tuple[bool, str, str, str]:
+        last = served.get(ticket.run_id) if ticket.run_id is not None else None
+        return (
+            last is not None,
+            last.replace(tzinfo=None).isoformat() if last is not None else "",
+            ticket.joined_at.replace(tzinfo=None).isoformat(),
+            str(ticket.id),
+        )
+
+    chosen: ModelCall = min(line, key=place)
+    return chosen.id == mine.id
+
+
+def mark(sessions: sessionmaker[Session], run: UUID, action: str) -> dict[str, Any]:
+    """Say of a run where it stands in the line: ``front``, ``hold``, or ``release``
+    (it takes its turn again). Returns the mark it has now."""
+    wanted = {"front": "front", "hold": "held", "release": None}
+    if action not in wanted:
+        raise ValueError("A run is put in front, held, or let go")
+    with sessions.begin() as db:
+        row = db.get(ModelCallMark, run)
+        if wanted[action] is None:
+            if row is not None:
+                db.delete(row)
+        elif row is None:
+            db.add(ModelCallMark(run_id=run, mark=wanted[action], marked_at=datetime.now(UTC)))
+        else:
+            row.mark, row.marked_at = str(wanted[action]), datetime.now(UTC)
+        return {"run_id": str(run), "mark": wanted[action]}
 
 
 def step_sent(
@@ -416,6 +557,7 @@ def listing(sessions: sessionmaker[Session], *, hours: int = 24) -> dict[str, An
                 "model": ticket.model,
                 "account": account.name if account else None,
                 "workflow": ticket.workflow,
+                "klass": ticket.klass,
                 "about": ticket.about,
                 "run_id": str(ticket.run_id) if ticket.run_id else None,
                 "joined_at": _when(ticket.joined_at),
@@ -429,6 +571,46 @@ def listing(sessions: sessionmaker[Session], *, hours: int = 24) -> dict[str, An
 
         open_now = [row(ticket) for ticket in tickets if ticket.state in OPEN]
         open_now.sort(key=lambda entry: entry["joined_at"] or "")
+        # The runs that have calls in the line, and those the administrator marked: how
+        # many of each are out and wait, the class of their turn, and their mark.
+        marked: dict[UUID, str] = {
+            marked_run: said
+            for marked_run, said in db.execute(select(ModelCallMark.run_id, ModelCallMark.mark))
+        }
+        in_line: dict[UUID, dict[str, Any]] = {}
+        for ticket in tickets:
+            if ticket.run_id is None or (ticket.state not in OPEN and ticket.run_id not in marked):
+                continue
+            run = in_line.setdefault(
+                ticket.run_id,
+                {
+                    "run_id": str(ticket.run_id),
+                    "workflow": ticket.workflow,
+                    "klass": ticket.klass or "run",
+                    "says": CLASS_SAYS.get(ticket.klass or "run", ""),
+                    "out": 0,
+                    "waiting": 0,
+                    "mark": marked.get(ticket.run_id),
+                    "since": _when(ticket.joined_at),
+                },
+            )
+            run["out"] += ticket.state == "out"
+            run["waiting"] += ticket.state == "waiting"
+            run["since"] = min(run["since"], _when(ticket.joined_at) or run["since"])
+        for marked_run, said in marked.items():
+            in_line.setdefault(
+                marked_run,
+                {
+                    "run_id": str(marked_run),
+                    "workflow": "",
+                    "klass": "run",
+                    "says": "",
+                    "out": 0,
+                    "waiting": 0,
+                    "mark": said,
+                    "since": None,
+                },
+            )
         return {
             "hours": hours,
             "since": _when(since),
@@ -436,6 +618,10 @@ def listing(sessions: sessionmaker[Session], *, hours: int = 24) -> dict[str, An
             # joined. Calls to an API account are not held back yet.
             "holding": True,
             "lanes": shown,
+            "runs": sorted(
+                in_line.values(),
+                key=lambda run: (CLASSES.index(run["klass"]), run["since"] or ""),
+            ),
             "open": open_now,
             "recent": [row(ticket) for ticket in tickets if ticket.state not in OPEN][:100],
             "counted": len(tickets),

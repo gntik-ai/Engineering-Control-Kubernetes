@@ -411,6 +411,11 @@ class DashboardService:
             lambda: model_calls.listing(self.repository.sessions, hours=hours)
         )
 
+    async def mark_calls(self, run: UUID, action: str) -> dict[str, object]:
+        return await asyncio.to_thread(
+            lambda: model_calls.mark(self.repository.sessions, run, action)
+        )
+
     async def queues(self, *, project: str | None = None) -> dict[str, object]:
         return await asyncio.to_thread(lambda: self.repository.queues.listing(project=project))
 

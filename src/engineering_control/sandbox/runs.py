@@ -1167,6 +1167,9 @@ class Runs:
                 ),
             )
             spent = _spent_accounts(session, now)
+            # An account given to a call a moment ago is taken, though its sandbox
+            # has not started yet.
+            given = calls.given(session, step)
             for account, running in candidates:
                 if account.id in spent:
                     # Its budget of steps for a day is used up: no step gets it, not even
@@ -1184,7 +1187,7 @@ class Runs:
                         continue
                     if account.state not in ("unchecked", "ready", "limited"):
                         continue
-                if running >= account.max_concurrent:
+                if running + given.get(account.id, 0) >= account.max_concurrent:
                     continue
                 # The line: an account that has room goes to the call that joined
                 # first among those that would take it. A step that names its account
@@ -1192,6 +1195,7 @@ class Runs:
                 if step.account_id is None and not calls.first_in_line(
                     session,
                     step,
+                    account,
                     lambda other, found=account: (
                         found.provider in _accounts_of(other)
                         and other.account_id in (None, found.id)

@@ -1204,6 +1204,17 @@ class ModelCall(UUIDPrimaryKey, Base):
     seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ModelCallMark(Base):
+    """What the administrator said of a run's place in the line of calls (migration
+    0111): ``front``, its calls are sent before the others; ``held``, none of its calls
+    is sent until it is let go. A run with no mark takes its turn."""
+
+    __tablename__ = "model_call_marks"
+    run_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    mark: Mapped[str] = mapped_column(String(8))
+    marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class DocFolders(Base):
     """Which folders of a project's repository hold its documentation (migration 0074).
     A project without a row uses the platform's own list."""
