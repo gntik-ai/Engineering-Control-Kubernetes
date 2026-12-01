@@ -400,6 +400,10 @@ Done when: a project at its token limit with fifty calls waiting is held with wh
 - **The other reviews wait their turn.** Connections, the planning reviews and the plans of Epics now wait in the line for as long as their turn takes, instead of ten minutes for a subscription and one for an API account. Each of the automatic reviews has a loop of its own, so one that waits keeps none of the others, and not the supervisor's own question, from going on.
 - **Tidying.** Once a minute the console closes what nobody is behind any more (a step that ended without its ticket, a question that never came back, one nobody looked after), and gives back what such a call held fifteen minutes after it ended.
 
+**Read on live after the deploy (image 692f9116, migration 0115), nothing pressed.** The line is not being emptied; nothing is out and nothing waits; the six lanes are as they were. The switch is shown on "Calls" and was not pressed. The two runs of Falcone that are held say nothing of the line, as a run that does not ask should. No call was made since, so tokens held at sending have not been seen with a real call yet.
+
+One thing was found that is older than this phase: Falcone's review tokens count 256,931 as held although no call is out and nothing waits. They are what calls held whose end nobody could tell (a request that went out and was never heard of again keeps what it held, on purpose), and possibly what the evidence review holds. Nothing gives them back by itself; they leave Falcone 63,332 tokens of room instead of 320,263. Whether to give them back is the administrator's to say.
+
 **Not as planned, and what is left.**
 
 - The evidence review keeps its own holding: it reserves when it prepares a call, as before, and waits a minute at most for room and ten for a subscription. It counts what it holds apart from the other reviews, with its own release by the administrator, and moving that to the tickets is a change of its own.
