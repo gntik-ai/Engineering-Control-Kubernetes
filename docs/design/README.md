@@ -136,6 +136,15 @@ A version of the supervisor's definition that changes the prompt, a skill or a t
 
 Routes: `POST /api/dashboard/supervisor/cases` (`again`, `aside`) and `POST /api/dashboard/supervisor/cases/force` (with the password); `GET /api/dashboard/supervisor/settings` carries `in_force` and `cases`.
 
+## A project's staging, read from Argo CD (1 December 2026)
+
+- **`argo.py`**: `ArgoCD(server, username, password)` signs in (`POST /api/v1/session`) and reads one application (`GET /api/v1/applications/{name}`); nothing else. `installed(application, repository)` turns the answer into what is kept; `said(found)` is the one line for a bug's "Seen in".
+- **`dashboard/staging.py`**, `Staging(sessions, key)`: `connect` / `disconnect` (table `argo_connections`, password sealed by `models/sealing.py` with the row's id), `name(project, application)`, `read(project)` (raises `StagingUnknown` with the reason, which the environment keeps too), `shown(project)`, `seen(project, item, found)`. The console sets its key from the model service's sealing key; the launcher builds its own for the engine (`Services.staging`).
+- **`project_environments`** (migration 0113): project, `staging`, the application's name, `state` (never, read, failed), `detail`, `read_at`, `installed`. The addresses and the test identity stay with the project's application.
+- **Task `staging.version`** (`engine/bench_tasks.py`, `StagingVersion`): carried out in the run's workbench with a job that does nothing; the reading happens in `conclude`, on the platform.
+
+Routes: `GET` and `POST /api/dashboard/projects/{name}/staging`, `POST …/staging/read`, `POST /api/dashboard/argo`, `POST /api/dashboard/argo/forget`.
+
 ## The plans
 
 | Plan | About | Built |

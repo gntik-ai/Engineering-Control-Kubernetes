@@ -587,6 +587,8 @@ def test_three_tasks_look_at_code_in_the_workbench_without_an_agent() -> None:
         "check.reproduction",
         "code.digest",
         "code.apply",
+        # Carried out there too, though the platform does the reading.
+        "staging.version",
     }
 
     assert _rules(_looking()) == []

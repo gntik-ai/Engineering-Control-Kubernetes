@@ -13,6 +13,9 @@ import asyncio
 import json
 from typing import Any, Final
 
+from engineering_control import argo
+from engineering_control.dashboard.project_records import ProjectNotFound
+from engineering_control.dashboard.staging import StagingUnknown
 from engineering_control.engine.catalogue import TASKS, loop_steps
 from engineering_control.engine.tasks import (
     Concluded,
@@ -644,7 +647,65 @@ class Apply:
         )
 
 
+class StagingVersion:
+    """What is installed on the project's staging, read from Argo CD by the platform.
+    Nothing is asked of the sandbox but to be there: the reading is the platform's own,
+    with a password no sandbox holds."""
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        return _bench({"commands": [{"name": "staging", "argv": ["true"], "timeout": 30}]})
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        staging = ctx.services.staging
+        project = str(ctx.data.get("project") or "")
+        if staging is None:
+            problem: str | None = "This installation cannot read Argo CD."
+            found = None
+        else:
+            try:
+                found, problem = await staging.read(project), None
+            except (StagingUnknown, ProjectNotFound) as error:
+                found, problem = None, str(error) or "The project has no staging."
+        if found is None or staging is None:
+            return Done(
+                "unknown",
+                "unknown",
+                problem,
+                output={"staging": None, "why": problem},
+                data={"staging": None},
+            )
+        seen = False
+        if not ctx.dry:
+            # A bug nobody said where it was seen is said to have been seen in this.
+            item_id = await asyncio.to_thread(ctx.services.runs.item_of, ctx.item.run_id)
+            if item_id is not None:
+                seen = await asyncio.to_thread(staging.seen, project, item_id, found)
+        kept = {
+            key: found.get(key)
+            for key in (
+                "application",
+                "revision",
+                "version",
+                "tags",
+                "commit",
+                "sync",
+                "health",
+                "synced_at",
+                "own",
+                "urls",
+            )
+        }
+        return Done(
+            "read",
+            "read",
+            argo.said(found),
+            output={"staging": kept, "seen_in": seen},
+            data={"staging": kept},
+        )
+
+
 BENCH: Final[dict[str, SandboxTask]] = {
+    "staging.version": StagingVersion(),
     "code.find": Find(),
     "code.read": Read(),
     "code.run": Run(),

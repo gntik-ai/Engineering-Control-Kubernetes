@@ -77,6 +77,7 @@ from engineering_control.dashboard.schemas import (
     AccountUpdateInput,
     ActivityEventInput,
     AgentInput,
+    ArgoConnectionInput,
     BacklogSyncInput,
     BatchInput,
     BatchLineInput,
@@ -188,6 +189,7 @@ from engineering_control.dashboard.schemas import (
     ServiceSortInput,
     SkillInput,
     SplitInput,
+    StagingInput,
     StoryInput,
     SummariesInput,
     SupervisorCasesInput,
@@ -210,6 +212,7 @@ from engineering_control.dashboard.schemas import (
 )
 from engineering_control.dashboard.service import DashboardService
 from engineering_control.dashboard.session_store import SessionAuthorization
+from engineering_control.dashboard.staging import StagingUnknown
 from engineering_control.dashboard.workspace_costs import ecb_rates
 from engineering_control.github_app import GitHubApp, GitHubAppError
 from engineering_control.health import Health, listen
@@ -605,6 +608,9 @@ def create_app(
         app.state.models = models or Models(
             resolved_repository.sessions, read_sealing_key(resolved.model_keys_key_file)
         )
+        # What the platform seals beside API keys is sealed with the same key.
+        if resolved_repository.staging.key is None:
+            resolved_repository.staging.key = getattr(app.state.models, "sealing_key", None)
         # A question whose model is a subscription's goes to the sandbox runs.
         if isinstance(app.state.models, Models):
             app.state.models.question_runs = resolved_repository.runs
@@ -5935,6 +5941,69 @@ def create_app(
             ),
             event="dashboard.project_application_set",
             subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/staging")
+    async def project_staging_api(name: str, request: Request) -> Response:
+        """The project's staging: what deploys it, what is installed there as it was
+        read last, and what a sandbox may reach of it."""
+        return await documents_read(request, lambda: repo(request).staging.shown(name))
+
+    @app.post("/api/dashboard/projects/{name}/staging")
+    async def project_staging_name(name: str, request: Request) -> Response:
+        """Say which application of Argo CD deploys the project's staging. It is read
+        at once; nothing in Argo CD is changed."""
+        return await project_change(
+            request,
+            StagingInput,
+            lambda body: repo(request).staging.name(name, body.application),
+            event="dashboard.project_staging_named",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/staging/read")
+    async def project_staging_read(name: str, request: Request) -> Response:
+        """Read from Argo CD what is installed on the project's staging now."""
+
+        async def read() -> dict[str, Any]:
+            staging = repo(request).staging
+            try:
+                await staging.read(name)
+            except StagingUnknown as error:
+                raise ProjectConflict(str(error)) from error
+            return staging.shown(name)
+
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: read(),
+            event="dashboard.project_staging_read",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/argo")
+    async def argo_connect_api(request: Request) -> Response:
+        """The sign-in the platform reads Argo CD with, for every project. It is tried
+        before it is kept, and the password is sealed."""
+        return await project_change(
+            request,
+            ArgoConnectionInput,
+            lambda body: repo(request).staging.connect(body.server, body.username, body.password),
+            event="dashboard.argo_connected",
+            subject="Argo CD",
+            entity="connection",
+        )
+
+    @app.post("/api/dashboard/argo/forget")
+    async def argo_forget_api(request: Request) -> Response:
+        """Forget the sign-in to Argo CD."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _: asyncio.to_thread(repo(request).staging.disconnect),
+            event="dashboard.argo_forgotten",
+            subject="Argo CD",
+            entity="connection",
         )
 
     @app.post("/api/dashboard/projects/{name}/pause")

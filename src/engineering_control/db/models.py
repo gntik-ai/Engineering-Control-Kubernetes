@@ -726,6 +726,42 @@ class ProjectDeployment(UUIDPrimaryKey, Timestamps, Base):
     sources: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
 
 
+class ArgoConnection(UUIDPrimaryKey, Timestamps, Base):
+    """How the platform signs in to Argo CD to read what is installed (migration 0113):
+    the address, the account, and its password sealed with the platform's key as an API
+    key is. One for the installation."""
+
+    __tablename__ = "argo_connections"
+    server: Mapped[str] = mapped_column(String(300))
+    username: Mapped[str] = mapped_column(String(120))
+    sealed_password: Mapped[str] = mapped_column(Text)
+    # ok or failed, by the last time it was used; and what Argo CD said when it failed.
+    state: Mapped[str] = mapped_column(String(12), default="ok")
+    detail: Mapped[str | None] = mapped_column(Text)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProjectEnvironment(UUIDPrimaryKey, Timestamps, Base):
+    """An environment a project runs in (migration 0113): ``staging``, the application
+    of Argo CD that deploys it, and what was read there last. Its addresses and the test
+    identity one signs in with are the project's application's."""
+
+    __tablename__ = "project_environments"
+    project_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(40), default="staging")
+    # The application of Argo CD, by its name there.
+    application: Mapped[str] = mapped_column(String(120))
+    # never, read or failed.
+    state: Mapped[str] = mapped_column(String(12), default="never")
+    detail: Mapped[str | None] = mapped_column(Text)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What is installed, as ``argo.installed`` reads it.
+    installed: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_project_environments_name"),)
+
+
 class ServiceReplacement(UUIDPrimaryKey, Timestamps, Base):
     """The administrator's statement that a connected project replaces a service
     (migration 0100): which service, by which project and, where one is named, which

@@ -63,6 +63,7 @@ from engineering_control.dashboard.session_store import (
     retire_session,
 )
 from engineering_control.dashboard.signals import Signals
+from engineering_control.dashboard.staging import Staging
 from engineering_control.dashboard.structure import Structure
 from engineering_control.dashboard.workspace_import import WorkspaceImports
 from engineering_control.dashboard.workspace_issues import WorkspaceIssueInventory
@@ -260,6 +261,8 @@ class DashboardRepository:
         self.definitions = Definitions(self.sessions)
         self.conversation = Conversation(self.sessions, self.definitions)
         self.cases = Cases(self.sessions, self.definitions, self.conversation.note)
+        # A project's staging, read from Argo CD. Its key is set where the console has one.
+        self.staging = Staging(self.sessions)
         self.operations = Operations(self.sessions, self.conversation)
         # The console decides on what the supervisor proposed and reads its record; the
         # supervisor's own calls go through the tool service.

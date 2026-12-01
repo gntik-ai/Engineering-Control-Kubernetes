@@ -30,6 +30,7 @@ from sqlalchemy.orm import sessionmaker
 from engineering_control.cluster import Cluster, ClusterError
 from engineering_control.config import Settings, get_settings
 from engineering_control.dashboard.backlog_items import BacklogItems
+from engineering_control.dashboard.staging import Staging
 from engineering_control.engine.agents import Agents
 from engineering_control.engine.evaluations import Evaluations
 from engineering_control.engine.interpreter import Engine
@@ -202,6 +203,9 @@ class Launcher:
             FlowRecords(sessions).document if sessions else None,
             Agents(sessions) if sessions else None,
             Summaries(sessions) if sessions else None,
+            # What is installed on a project's staging is read where its password can
+            # be opened: here, never in a sandbox.
+            Staging(sessions, getattr(models, "sealing_key", None)) if sessions else None,
         )
         self.flows: dict[str, Flow] = {
             "account_check": AccountCheck(),

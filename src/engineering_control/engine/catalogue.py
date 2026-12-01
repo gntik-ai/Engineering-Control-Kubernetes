@@ -486,6 +486,21 @@ _TASKS: Final = (
         ),
     ),
     TaskType(
+        "staging.version",
+        "Staging",
+        "What is installed on staging",
+        "The platform reads from Argo CD what runs on the project's staging now: the "
+        "revision the cluster is synchronized to, the images, and the version the "
+        "project's own images carry. The run keeps it for the tasks after it, and where "
+        'the run is about a bug nobody said where it was seen, the bug\'s "Seen in" is '
+        "filled from it. No agent takes part and nothing in Argo CD is changed. A "
+        "project with no staging, or one that cannot be read just now, goes on by the "
+        "other outcome with the reason.",
+        "bench",
+        produces=("staging",),
+        outcomes=("read", "unknown"),
+    ),
+    TaskType(
         "workspace.checkout",
         "Workspace",
         "Check out and install",

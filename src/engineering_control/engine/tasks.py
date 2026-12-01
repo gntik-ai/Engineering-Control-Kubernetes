@@ -24,6 +24,7 @@ from typing import Any, Final, Protocol
 from engineering_control.agent_models import flags
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.project_records import ProjectNotFound, application_host
+from engineering_control.dashboard.staging import Staging
 from engineering_control.engine.catalogue import (
     AUDITING,
     CHECKS_MINUTES,
@@ -57,6 +58,8 @@ class Services:
     checkouts: Checkouts
     # The summaries of projects' code, where the installation keeps them.
     summaries: Summaries | None = None
+    # The projects' staging environments, read from Argo CD.
+    staging: Staging | None = None
 
 
 @dataclass

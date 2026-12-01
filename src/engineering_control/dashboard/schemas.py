@@ -885,6 +885,21 @@ class ServiceSortInput(PlainChangeInput):
     place: Literal["old", "keep", "capability", "migration", "passing"] | None = None
 
 
+class ArgoConnectionInput(PlainChangeInput):
+    """The sign-in the platform reads Argo CD with. The password is sealed and is not
+    shown again."""
+
+    server: str = Field(min_length=9, max_length=300)
+    username: str = Field(min_length=1, max_length=120)
+    password: str = Field(min_length=1, max_length=300)
+
+
+class StagingInput(PlainChangeInput):
+    """The application of Argo CD that deploys a project's staging. Empty: none."""
+
+    application: str = Field(default="", max_length=120)
+
+
 class SupervisorCasesInput(PlainChangeInput):
     """What the administrator does with a version of the supervisor's definition and
     its written cases: run them again, or set the version aside."""

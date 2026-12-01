@@ -157,6 +157,18 @@ Done when: on a copy of a project's backlog, the supervisor makes a queue of eac
 
 Done when: for the first project, the console shows what is installed on staging, and three known bugs (one that shows, one fixed already, one that cannot be told) end in the three answers.
 
+**Decisions the administrator gave for Q2 (1 December 2026).** The platform reads Argo CD with the account the administrator already uses there. The test user of Falcone's staging is the one they named. A bug that is new may be queued, and showing it on staging is what confirms it.
+
+**Q2, first part, as built (1 December 2026): the staging environment, and what is installed there.**
+
+- **The environment builds on what was there.** A project already says where its application runs, which other hosts it uses, and that a test identity is stored for it (kept as a Secret of the sandbox namespace, never in a record). Those are the addresses and the sign-in of its staging. What is new is what deploys it: the project names the application of Argo CD (`project_environments`, migration 0113), and everything else is read.
+- **One sign-in to Argo CD for the installation** (`argo_connections`): the address, the user, and the password sealed with the platform's key as an API key is. It is tried before it is kept and never shown again. The platform signs in, keeps the session in memory for an hour, and asks for one application by its name. It reads: it starts no synchronization and changes nothing.
+- **What is read** (`argo.installed`): the repository, path and branch that deploy it; the revision the cluster is synchronized to; whether it is synchronized and healthy, and when it last was; whether Argo CD synchronizes by itself; every image that runs; which of them are the project's own (those of the owner of its repository); the one tag they carry, as the version; the commit that tag names, when it names one; and the addresses the application answers on.
+- **On the project's page, the card "Staging":** connect Argo CD, name the application, "Save and read", "Read again". It shows what is installed and from where, the images, and the hosts Argo CD names that a sandbox may not reach yet, with one button that adds them to the application's hosts. A reading that fails says why and leaves what was read before, said to be from then.
+- **Task "What is installed on staging"** (`staging.version`): a task of a flow with no agent. The platform reads Argo CD as above and the run keeps the reading for the tasks after it. Where the run is about a bug nobody said where it was seen, the bug's "Seen in" is filled ("falcone-staging: sha-eabbbb0 (deployed from a7f1d7b1)"). A project with no staging, or one that cannot be read just now, goes on by the outcome "unknown" with the reason. The password never enters a sandbox: the task asks the sandbox for nothing but to be there.
+
+**Still to build in Q2.** The task "Reproduce on staging" with its three answers and the check that runs the script again without an agent; the bug state "Cannot reproduce"; the flow "Fix a bug" with staging before the test; and that showing a new bug on staging confirms it.
+
 ### Q3. Maker and checker, with a rerank and a decision model (B)
 
 What the Reviews taught, applied to a change of code.

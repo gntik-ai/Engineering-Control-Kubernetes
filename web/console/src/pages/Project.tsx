@@ -40,6 +40,7 @@ import { LoadError, RefreshButton } from '../parts';
 import { BASE, automationUrl, RouterLink, navigate, useLocation } from '../router';
 import { BringOverDialog } from './BringOverDialog';
 import { ApplicationCard } from './Application';
+import { StagingCard } from './Staging';
 import { SummariesCard } from './Summaries';
 
 const NAME = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -451,6 +452,7 @@ function Detail({ name }: { name: string }) {
             onChanged={detail.reload}
           />
         ) : null}
+        {sections ? <StagingCard project={name} onChanged={detail.reload} /> : null}
         {sections ? <SummariesCard project={name} /> : null}
       </div>
       <BringOverDialog project={name} open={moving} onOpenChange={setMoving} onDone={detail.reload} />

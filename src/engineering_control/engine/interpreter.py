@@ -29,6 +29,7 @@ from typing import Any, Final
 import structlog
 
 from engineering_control.dashboard.backlog_items import BacklogItems
+from engineering_control.dashboard.staging import Staging
 from engineering_control.engine import catalogue, conditions, parts, routing
 from engineering_control.engine.agents import Agents
 from engineering_control.engine.asking import MODEL
@@ -81,11 +82,12 @@ class Engine:
         documents: Documents | None = None,
         agents: Agents | None = None,
         summaries: Summaries | None = None,
+        staging: Staging | None = None,
     ) -> None:
         # The agents the administrator defined, for the tasks that name one.
         self.agents = agents
         self.runs = runs
-        self.services = Services(runs, github, backlog, Checkouts(github), summaries)
+        self.services = Services(runs, github, backlog, Checkouts(github), summaries, staging)
         # Where a version of a flow other than the platform's own is read from.
         self.documents = documents
 
