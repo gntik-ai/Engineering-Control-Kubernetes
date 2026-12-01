@@ -564,7 +564,13 @@ def test_every_task_that_asks_a_model_can_be_asked_in_a_batch_where_the_provider
 ):
     for task in TASKS.values():
         names = [param.name for param in task.params]
-        wanted = task.where == "model" and task.key != "model.summarise"
+        # The models that weigh a fix are the project's and are asked one question at
+        # once: a run waits for the answer.
+        wanted = task.where == "model" and task.key not in (
+            "model.summarise",
+            "fix.verdict",
+            "fix.third",
+        )
         assert {"asked", "hours", "late"} <= set(names) or not wanted, task.key
     asks = {param.name: param for param in TASKS["model.judge"].params}
     assert asks["asked"].choices == ("at_once", "batch") and asks["asked"].default == "at_once"

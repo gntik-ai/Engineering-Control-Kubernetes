@@ -252,6 +252,15 @@ class Engine:
             await asyncio.to_thread(self.runs.note_step, item.step_id, noted)
         return asked
 
+    async def unasked(self, item: StepWork, done: Done) -> Result:
+        """Go on from a task that ended without asking its model."""
+        try:
+            ctx = self._context(item)
+        except ValueError as error:
+            return _failed("unknown", str(error))
+        await asyncio.to_thread(self.runs.note_step, item.step_id, {"went": done.outcome})
+        return await self._route(ctx, done)
+
     async def answered_all(
         self, item: StepWork, replies: dict[str, Reply], failed: dict[str, str]
     ) -> Result:
@@ -430,7 +439,10 @@ class Engine:
             data["merges"] = merges_after(document, following)
             if TASKS[following.task].approval and not ctx.dry:
                 return Result(
-                    verdict, output=done.output, data=data, wait=Approval.wait(document, following)
+                    verdict,
+                    output=done.output,
+                    data=data,
+                    wait=Approval.wait(document, following, {**item.run_data, **data}),
                 )
             return Result(verdict, output=done.output, data=data)
         if to.kind == "last_round":

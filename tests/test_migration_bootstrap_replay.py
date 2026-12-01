@@ -95,7 +95,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0114 keeps how wide an API account's lane is, and the lanes of single models.
     # 0115 keeps what a call holds when it is sent, and the switch that empties the line.
     # 0116 keeps how a closed bug was fixed.
-    assert (head, parent) == ("0116", "0115")
+    # 0117 keeps the models that weigh a fix, and what else names a fixed bug's issue.
+    assert (head, parent) == ("0117", "0116")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -223,7 +224,13 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert lanes <= {c["name"] for c in inspect(engine).get_columns("provider_accounts")}
     fixes = {"bug_fixes", "suspect_measurements"}
     assert fixes <= set(inspect(engine).get_table_names())
+    weighing = {"fix_provider", "fix_model", "fix_third_provider", "fix_third_model"}
+    assert weighing <= {c["name"] for c in inspect(engine).get_columns("review_settings")}
+    assert "more" in {c["name"] for c in inspect(engine).get_columns("bug_fixes")}
     command.downgrade(config, parent)
+    assert not weighing & {c["name"] for c in inspect(engine).get_columns("review_settings")}
+    assert "more" not in {c["name"] for c in inspect(engine).get_columns("bug_fixes")}
+    command.downgrade(config, "0115")
     assert not fixes & set(inspect(engine).get_table_names())
     holds = {"hold", "held", "hold_key"}
     assert holds <= {c["name"] for c in inspect(engine).get_columns("model_calls")}

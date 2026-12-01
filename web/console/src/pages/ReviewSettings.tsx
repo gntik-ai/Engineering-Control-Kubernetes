@@ -4,6 +4,7 @@ import { apiUrl, postJson, useResource } from '../api';
 import { LoadError } from '../parts';
 import type { Alone } from './ChangeBatches';
 import { dollars, type Model, type RunPlan, subscriptionsFirst, via, whole } from './ChoiceRun';
+import { FixModels } from './FixReading';
 import { type ReviewHeld, TokenBudget } from './PlanningReviews';
 
 interface Settings {
@@ -797,6 +798,7 @@ export function ReviewSettings({ project }: { project: string }) {
           </Card>
         </>
       )}
+      <FixModels project={project} />
     </>
   );
 }

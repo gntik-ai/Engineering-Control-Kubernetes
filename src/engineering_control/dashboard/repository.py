@@ -67,6 +67,7 @@ from engineering_control.dashboard.signals import Signals
 from engineering_control.dashboard.staging import Staging
 from engineering_control.dashboard.structure import Structure
 from engineering_control.dashboard.suspect_measures import SuspectMeasures
+from engineering_control.dashboard.weighing_measures import WeighingMeasures
 from engineering_control.dashboard.workspace_import import WorkspaceImports
 from engineering_control.dashboard.workspace_issues import WorkspaceIssueInventory
 from engineering_control.dashboard.workspace_metrics import WorkspaceMetrics
@@ -258,6 +259,7 @@ class DashboardRepository:
         self.summaries = Summaries(self.sessions)
         self.bug_fixes = BugFixes(self.sessions)
         self.suspect_measures = SuspectMeasures(self.sessions)
+        self.weighing_measures = WeighingMeasures(self.sessions)
         self.evaluations = Evaluations(self.sessions, self.runs)
         self.budgets = Budgets(self.sessions)
         self.queues = Queues(self.sessions, self.runs, self.budgets)

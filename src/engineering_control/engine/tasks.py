@@ -25,7 +25,7 @@ from engineering_control.agent_models import flags
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.project_records import ProjectNotFound, application_host
 from engineering_control.dashboard.staging import Staging
-from engineering_control.engine import reproduction
+from engineering_control.engine import reproduction, weighing
 from engineering_control.engine.catalogue import (
     AUDITING,
     CHECKS_MINUTES,
@@ -437,6 +437,8 @@ class Clone:
             commit=data.get("at_commit"),
             base_branch=self._from(ctx),
             history=self._history(ctx),
+            # A run that reads what a commit changed: the commit before it is fetched too.
+            parent=bool(data.get("with_parent")),
         )
 
     @staticmethod
@@ -462,6 +464,24 @@ class Clone:
             )
         base = self._from(ctx)
         said = f"Cloned {ctx.data['repository']} at {base} ({base_sha[:12]})."
+        if ctx.data.get("with_parent"):
+            # The run reads what the commit changed: the commit before it is where the
+            # change starts, and the commit itself is the change.
+            before = next((c for c in commands if c.get("name") == "parent"), None)
+            parent = _last_line(before) if before and before.get("exit_code") == 0 else ""
+            if len(parent) != 40:
+                return Failed(
+                    "no_parent",
+                    f"The commit {base_sha[:12]} has no commit before it that could be read.",
+                )
+            return Done(
+                "ok",
+                "cloned",
+                f"Cloned {ctx.data['repository']} at the commit {base_sha[:12]}, with the "
+                f"commit before it ({parent[:12]}): what lies between is read as a change.",
+                output={"base_sha": parent, "head": base_sha, "branch": base, "history": None},
+                data={"base_sha": parent, "head": base_sha, "base_branch": base},
+            )
         history = next((c for c in commands if c.get("name") == "history"), None)
         read: int | None = None
         if history is not None:
@@ -927,6 +947,237 @@ class Report:
         )
 
 
+# --- a fix: its plan, the plan's reader, and the reader of the change ---------------------
+
+
+def _noted(ctx: Context, text: str) -> list[dict[str, Any]]:
+    """The run's notes with this task's own: a task gone back to replaces its note."""
+    earlier = [
+        note
+        for note in ctx.data.get("notes") or []
+        if isinstance(note, dict) and note.get("task") != ctx.node.id
+    ]
+    notes = [*earlier, {"task": ctx.node.id, "text": text[: deliver.NOTE_CHARACTERS]}]
+    return notes[-deliver.NOTES_KEPT :]
+
+
+def _plan_text(plan: dict[str, Any]) -> str:
+    changes = "\n".join(
+        f"- {change.get('file')}: {change.get('change')}" for change in plan.get("changes") or []
+    )
+    return (
+        "The plan of the fix, said before anything was changed.\n\n"
+        f"Cause: {plan.get('cause')}\n\nWhat will change:\n{changes or '(nothing named)'}\n\n"
+        f"How the test will tell: {plan.get('test')}\n\nRisk: {plan.get('risk')}"
+    )
+
+
+class PlanFix:
+    """The maker of a fix says what the cause is and what it will change, before it
+    changes anything. Nothing is written: it reads, and its plan stays with the run."""
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        return _reader(ctx, lease, ctx.prompt(_instructed(ctx)), deliver.FIX_PLAN_SCHEMA)
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        answer, instead = _answer(ctx, commands, who="The planner")
+        if answer is None:
+            return instead or Failed("no_answer", "The planner gave no answer.")
+        cause = _words(answer.get("cause"), 4000)
+        if answer.get("decision") != "PLAN":
+            reason = _words(answer.get("blocked_reason") or cause or "no reason given", 600)
+            return Failed("blocked", f"The cause of the bug was not found: {reason}", answer)
+        if not cause:
+            return Failed("no_cause", "The planner answered without a cause.", answer)
+        before = ctx.data.get("fix_plan") or {}
+        plan = {
+            "cause": cause,
+            "changes": [
+                {
+                    "file": _words(change.get("file"), 400),
+                    "change": _words(change.get("change"), 1500),
+                }
+                for change in (answer.get("changes") or [])[:20]
+                if isinstance(change, dict)
+            ],
+            "test": _words(answer.get("test"), 1500),
+            "risk": _words(answer.get("risk"), 1500),
+            # How often a plan was made in this run: a reader's objection sends it back.
+            "times": int(before.get("times") or 0) + 1,
+            "by": ctx.item.provider,
+        }
+        return Done(
+            "planned",
+            "planned",
+            cause[:500],
+            output=plan,
+            data={"fix_plan": plan, "notes": _noted(ctx, _plan_text(plan))},
+        )
+
+
+class CheckFixPlan:
+    """A reader of the other subscription judges the plan of a fix against the report
+    and the code, before any code is written. A plan it does not accept goes back, as
+    often as the task says; after that the fix goes on with the objection as a note."""
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        plan = ctx.data.get("fix_plan")
+        if not isinstance(plan, dict) or not plan.get("cause"):
+            raise ValueError(f"{ctx.node.id} has no plan of a fix to read")
+        values = {**_instructed(ctx), "plan": plan}
+        return _reader(ctx, lease, ctx.prompt(values), deliver.FIX_PLAN_CHECK_SCHEMA)
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        answer, instead = _answer(ctx, commands, who="The reader of the plan")
+        if answer is None:
+            return instead or Failed("no_answer", "The reader of the plan gave no answer.")
+        decision = answer.get("decision")
+        summary = _words(answer.get("summary"), 500)
+        if decision == "ACCEPT":
+            return Done("accepted", "accepted", summary, output=answer)
+        if decision != "REJECT":
+            return Failed("rejected", f"The reader of the plan stopped the fix: {summary}", answer)
+        objections = [
+            {
+                "about": str(entry.get("about") or "cause"),
+                "description": _words(entry.get("description"), 1500),
+            }
+            for entry in (answer.get("objections") or [])[:20]
+            if isinstance(entry, dict) and str(entry.get("description") or "").strip()
+        ] or [{"about": "cause", "description": summary or "The plan was not accepted."}]
+        times = int((ctx.data.get("fix_plan") or {}).get("times") or 1)
+        try:
+            back = max(0, min(int(ctx.params.get("back", 1)), 3))
+        except (TypeError, ValueError):
+            back = 1
+        if times <= back:
+            return Done(
+                "rejected",
+                "rejected",
+                f"The reader does not accept the plan: {summary}",
+                output=answer,
+                given={"findings": objections},
+            )
+        listed = "\n".join(f"- [{entry['about']}] {entry['description']}" for entry in objections)
+        note = (
+            "A reader of the other subscription did not accept the plan of the fix, and "
+            "it was not changed to its satisfaction. Its objections stand beside the "
+            f"plan; weigh both.\n\n{summary}\n\n{listed}"
+        )
+        return Done(
+            "disputed",
+            "disputed",
+            f"The reader still does not accept the plan: {summary}",
+            output=answer,
+            data={"notes": _noted(ctx, note)},
+        )
+
+
+class ReviewFix:
+    """The reader of a fix answers four named questions, each with the passage of the
+    change the answer rests on, and then passes the change or asks for changes. The
+    platform checks that each passage is in the change as it was collected: an answer
+    that rests on words the change does not have is asked for once more, and then
+    counts as not supported."""
+
+    who = "The reader of the fix"
+
+    @staticmethod
+    def collected(ctx: Context) -> dict[str, Any]:
+        """The change as it was collected, which the passages are checked against."""
+        change = ctx.data.get("change")
+        if not isinstance(change, dict) or not str(change.get("diff") or "").strip():
+            raise ValueError(
+                f"{ctx.node.id} reads a change that was not collected: put Collect the "
+                "change before it"
+            )
+        head = ctx.data.get("head")
+        if head and change.get("head") and change["head"] != head:
+            raise ValueError(
+                f"{ctx.node.id} reads a change that was written again after it was "
+                "collected: collect it again before it"
+            )
+        return change
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        self.collected(ctx)
+        data = ctx.data
+        summary = str(ctx.given.get("summary") or "")
+        judged = str(ctx.node.params.get("other_than") or "")
+        if not summary and judged:
+            # What the maker said of its change, when tasks ran between it and this one.
+            outputs = await asyncio.to_thread(
+                ctx.services.runs.step_outputs, ctx.item.run_id, judged
+            )
+            summary = str((outputs[-1] if outputs else {}).get("summary") or "")
+        prompt = ctx.prompt(
+            {
+                "subject": deliver.subject(data["issue"], data["repository"]),
+                "repository": data["repository"],
+                "base_sha": data["base_sha"],
+                "issue": data["issue"],
+                "toolchain": ctx.toolchain(),
+                "summary": summary,
+                "notes": data.get("notes"),
+                "unsupported": ctx.given.get("unsupported"),
+            }
+        )
+        return _reader(ctx, lease, prompt, deliver.FIX_REVIEW_SCHEMA)
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        answer, instead = _answer(ctx, commands, who=self.who)
+        if answer is None:
+            return instead or Failed("no_answer", f"{self.who} gave no answer.")
+        change = self.collected(ctx)
+        read = weighing.read(
+            answer, str(change.get("diff") or ""), complete=bool(change.get("diff_complete", True))
+        )
+        decision = answer.get("decision")
+        summary = _words(answer.get("summary"), 500)
+        if decision not in ("PASS", "REQUEST_CHANGES"):
+            return Failed("rejected", f"{self.who} stopped the change: {summary}", answer)
+        if read["unsupported"] and not ctx.given.get("unsupported"):
+            # Asked once more, told which passage was not found.
+            return Again(
+                "unsupported",
+                f"{self.who} rests on a passage that is not in the change "
+                f"({', '.join(read['unsupported'])}). It is asked again.",
+                {**ctx.given, "unsupported": read["unsupported"]},
+                output={**answer, "read": read},
+            )
+        findings = [f for f in answer.get("findings") or [] if isinstance(f, dict)]
+        output = {**answer, "read": read}
+        told = weighing.told(read)
+        if decision == "PASS" and not read["against"]:
+            flags = weighing.flags(read)
+            kept = {"by": ctx.item.provider, "decision": "pass", "flags": flags, "read": read}
+            return Done(
+                "pass",
+                "passed",
+                summary + (f" Still in doubt: {'; '.join(flags)}." if flags else ""),
+                output=output,
+                data={"fix_review": kept, "notes": _noted(ctx, f"{self.who} passed it.\n{told}")},
+            )
+        if decision == "PASS":
+            # It says pass, and one of its own answers says the change is not a fix.
+            summary = (
+                f"{self.who} passed the change while saying that "
+                + " and ".join(
+                    weighing.SAID.get(read["answers"][name]["answer"], name)
+                    for name in read["against"]
+                )
+                + f". That is not a pass. {summary}"
+            )
+        return Done(
+            "changes",
+            "changes_requested",
+            f"{self.who} asks for changes: {summary}",
+            output=output,
+            data={"fix_review": {"by": ctx.item.provider, "decision": "changes", "read": read}},
+            given={"findings": findings or weighing.as_findings(read)},
+        )
+
+
 class CheckChange:
     """The validation every change passes before it can be published."""
 
@@ -1034,10 +1285,19 @@ class Approval:
     )
 
     @classmethod
-    def wait(cls, document: Document, node: Node) -> tuple[str, str]:
+    def wait(
+        cls, document: Document, node: Node, data: dict[str, Any] | None = None
+    ) -> tuple[str, str]:
         """What the run waits with at this decision: whether deciding to publish is
-        deciding to merge as well."""
-        return cls.WAIT_MERGES if merges_after(document, node) else cls.WAIT
+        deciding to merge as well, and whether the change came here in doubt."""
+        outcome, said = cls.WAIT_MERGES if merges_after(document, node) else cls.WAIT
+        weighed = (data or {}).get("fix_weighing") or {}
+        if weighed.get("in_doubt"):
+            why = "; ".join(str(reason) for reason in weighed.get("why") or [])[:400]
+            said = said.replace(
+                "A change is ready.", f"A change is ready, and it is in doubt: {why}.", 1
+            )
+        return outcome, said
 
     async def perform(self, ctx: Context) -> Performed:
         if ctx.dry:
@@ -1978,6 +2238,9 @@ SANDBOX: Final[dict[str, SandboxTask]] = {
     "agent.audit_application": Audit(),
     "agent.verify_application": Verify(),
     "staging.reproduce": Reproduce(),
+    "fix.plan": PlanFix(),
+    "fix.plan_check": CheckFixPlan(),
+    "fix.review": ReviewFix(),
     "agent.discover": Discover(),
     "agent.review_proposals": ReviewProposals(),
 }

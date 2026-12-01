@@ -430,7 +430,15 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
     assert await measures.measure(UUID(run["id"]), Reads()) is True
     assert measures.due() == []
     shown = measures.shown("falcone-workflow")
-    assert shown["fixes"] == {"closed": 3, "found": 3, "none": 0, "failed": 0, "left": 0}
+    assert shown["fixes"] == {
+        "closed": 3,
+        "found": 3,
+        "none": 0,
+        "failed": 0,
+        "left": 0,
+        "with_commit": 0,
+        "not_taken": 0,
+    }
     assert shown["run"]["being_measured"] is False
     summary = shown["measurement"]["summary"]
     assert (summary["bugs"], summary["fix_gone"], summary["given"]) == (2, 1, 10)

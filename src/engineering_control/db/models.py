@@ -1608,6 +1608,10 @@ class BugFix(Timestamps, Base):
     files: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     detail: Mapped[str | None] = mapped_column(String(300))
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # What else GitHub's record of the issue names (migration 0117): the other merged
+    # pull requests (``others``) and the ones closed without a merge (``unmerged``), by
+    # number; and ``read`` 2 once the commit of a merged pull request was read too.
+    more: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class SuspectMeasurement(UUIDPrimaryKey, Timestamps, Base):
@@ -1667,6 +1671,12 @@ class ReviewSettings(UUIDPrimaryKey, Timestamps, Base):
     # model that answers.
     writer_provider: Mapped[str | None] = mapped_column(String(32))
     writer_model: Mapped[str | None] = mapped_column(String(200))
+    # For the fix of a bug (migration 0117): the decision model that weighs a fix its
+    # reader passed, and the model that reads one that stays in doubt. None for neither.
+    fix_provider: Mapped[str | None] = mapped_column(String(32))
+    fix_model: Mapped[str | None] = mapped_column(String(200))
+    fix_third_provider: Mapped[str | None] = mapped_column(String(32))
+    fix_third_model: Mapped[str | None] = mapped_column(String(200))
     # Since when each stage is as it is (migration 0099): "decision" for the model that
     # answers and the judge, "writing" for the model that writes and the one that checks.
     # Each holds the models as a key, the moment they were set, and what was set before.

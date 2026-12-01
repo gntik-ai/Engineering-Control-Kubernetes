@@ -264,6 +264,9 @@ def test_two_tasks_ask_a_model_and_say_how() -> None:
         "model.edit",
         "model.choose",
         "model.summarise",
+        # The two that weigh a fix, with the project's own models: tests/test_fix_weighed.py.
+        "fix.verdict",
+        "fix.third",
     }
 
     assert _rules(_judging()) == []

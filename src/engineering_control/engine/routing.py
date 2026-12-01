@@ -56,7 +56,7 @@ def provider_for(
     task = TASKS[node.task]
     if not task.account:
         return None
-    if task.writes and ran.get(WRITER) in deliver.PROVIDERS:
+    if (task.writes or task.with_writer) and ran.get(WRITER) in deliver.PROVIDERS:
         # Whatever writes in a run writes on one subscription, so that the reviewer,
         # who is on the other than a writer, never judges its own subscription's work.
         return str(ran[WRITER])

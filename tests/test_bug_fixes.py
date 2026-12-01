@@ -20,6 +20,7 @@ from tests.test_dashboard_web import _authenticated_client
 from tests.test_project_coverage import seed
 
 SHA = "a" * 40
+MERGED = "c" * 40
 
 
 class Hub:
@@ -80,6 +81,19 @@ class Hub:
             return httpx.Response(
                 200,
                 json=[
+                    # A pull request that named it and was closed without a merge.
+                    {
+                        "event": "cross-referenced",
+                        "source": {
+                            "issue": {
+                                "number": 88,
+                                "title": "A first try",
+                                "state": "closed",
+                                "pull_request": {"merged_at": None},
+                                "repository": {"full_name": self.repository},
+                            }
+                        },
+                    },
                     merged(90, "2026-10-02T09:00:00Z"),
                     {"event": "cross-referenced", "source": {**other, "type": "issue"}}
                     | {"source": {"issue": {**other["issue"], "repository": {"full_name": "o/x"}}}},
@@ -87,6 +101,8 @@ class Hub:
                     merged(95, "2026-10-09T09:00:00Z"),
                 ],
             )
+        if path == f"{repo}/pulls/90":
+            return httpx.Response(200, json={"number": 90, "merge_commit_sha": MERGED})
         if path == f"{repo}/pulls/90/files":
             return httpx.Response(
                 200, json=[{"filename": "src/executor/retry.ts", "status": "modified"}]
@@ -170,7 +186,19 @@ def test_what_fixed_a_closed_bug_is_read_from_the_record_of_its_issue(tmp_path: 
                 "none": 1,
                 "failed": 1,
                 "left": 0,
+                # Both have a commit that can be checked out, and one a pull request
+                # that named it and was not taken.
+                "with_commit": 2,
+                "not_taken": 1,
             }
+            kept = db.get_one(BugFix, keys[42])
+            # The commit the merge made, the other merged pull requests, and the one
+            # closed without a merge.
+            assert (kept.sha, kept.more) == (
+                MERGED,
+                {"others": [95], "unmerged": [88], "read": 2},
+            )
+            assert db.get_one(BugFix, keys[41]).more == {"others": [], "unmerged": [], "read": 2}
         by_commit, by_pull = found[keys[41]], found[keys[42]]
         assert (by_commit["state"], by_commit["source"], by_commit["sha"]) == (
             "found",
@@ -198,6 +226,24 @@ def test_what_fixed_a_closed_bug_is_read_from_the_record_of_its_issue(tmp_path: 
         with repo.sessions.begin() as db:
             db.get_one(BugFix, keys[45]).read_at -= bug_fixes.AGAIN_AFTER * 2
         assert [number for _i, _p, _r, number in fixes.due(10)] == [45]
+        # A fix that was read before the commit of its merge was kept is read once more,
+        # after what was never read.
+        with repo.sessions.begin() as db:
+            db.get_one(BugFix, keys[42]).more = None
+            db.get_one(BugFix, keys[42]).sha = None
+            db.delete(db.get_one(BugFix, keys[43]))
+        assert [number for _i, _p, _r, number in fixes.due(10)] == [43, 45, 42]
+        with repo.sessions.begin() as db:
+            db.get_one(BugFix, keys[42]).more = {"others": [95], "unmerged": [88], "read": 2}
+            db.get_one(BugFix, keys[42]).sha = MERGED
+            db.add(
+                BugFix(
+                    item_id=keys[43],
+                    project_id=data["project"],
+                    state="none",
+                    read_at=db.get_one(BugFix, keys[41]).read_at,
+                )
+            )
 
         # The fixes of the bugs most like one: the closest first, their code files only,
         # and never the bug itself.

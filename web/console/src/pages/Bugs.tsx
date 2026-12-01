@@ -29,6 +29,7 @@ import { BugChecks, BugHelp } from './BugHelp';
 import { BugLinks } from './BugLinks';
 import { BugNumbers, SEVERE, SEVERITIES, type Narrowed, type Severity } from './BugNumbers';
 import { BugSuspects } from './BugSuspects';
+import { BugReading } from './FixReading';
 import { some, whole } from './ChoiceRun';
 
 type Triage =
@@ -56,6 +57,8 @@ interface Overview {
   fixing?: {
     section: string | null;
     flow: { key: string; name: string } | null;
+    /** A flow that is tried beside the section's own: a fix can be started on it too. */
+    candidate?: { key: string; name: string; summary: string } | null;
     refused: string | null;
     /** A fix shows the bug on the project's staging first, which confirms a bug that is new. */
     confirms?: boolean;
@@ -563,6 +566,8 @@ function Row({
   onClose,
   canFix,
   onFix,
+  candidate,
+  onFixCandidate,
   fixing,
 }: {
   base: string;
@@ -576,6 +581,9 @@ function Row({
   /** Whether the project's engine can fix a bug at all. */
   canFix: boolean;
   onFix: () => void;
+  /** The flow that is tried beside the section's own, where there is one. */
+  candidate?: { name: string } | null;
+  onFixCandidate: () => void;
   fixing: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -742,6 +750,17 @@ function Row({
             {fix.run || fix.pull_request ? 'Fix again' : 'Fix'}
           </Button>
         ) : null}
+        {bug.state === 'open' && canFix && candidate && fix && !fix.under_way && !fix.refused ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            title={`Start the fix on “${candidate.name}”, the flow that is tried beside the section’s own`}
+            disabled={fixing}
+            onClick={onFixCandidate}
+          >
+            Fix, weighed
+          </Button>
+        ) : null}
         {bug.number && bug.state !== 'creating' ? (
           <Button size="sm" variant="ghost" onClick={onEdit}>
             Change
@@ -843,11 +862,11 @@ export function BugsPage({ project }: { project: string }) {
       .catch((error: unknown) => setProblem(said(error)));
   };
   const [starting, setStarting] = useState<string | null>(null);
-  const fix = (bug: Bug) => {
+  const fix = (bug: Bug, candidate = false) => {
     setProblem(null);
     setTold(null);
     setStarting(bug.id);
-    postJson<{ id: string }>(`${base}/${bug.id}/fix`)
+    postJson<{ id: string }>(`${base}/${bug.id}/fix`, { candidate })
       .then((run) => navigate(`${BASE}/run?id=${run.id}`))
       .catch((error: unknown) => setProblem(said(error)))
       .finally(() => setStarting(null));
@@ -982,6 +1001,9 @@ export function BugsPage({ project }: { project: string }) {
                         ? 'It writes a test that fails because of the bug, fixes the bug so that the test passes, and waits for your word before a pull request is opened. The bug is fixed when you merge that pull request on GitHub. A bug no test can show says so. '
                         : ''}
                       A run spends what a delivery spends.
+                      {data.fixing.candidate
+                        ? ` Beside it, “${data.fixing.candidate.name}” is being tried: “Fix, weighed” on a bug starts its fix on that flow instead, which ranks the likely files first, has the cause and the plan read before any code is written, and has what the reader passed weighed by a decision model. It ends at your decision like the other.`
+                        : ''}
                     </p>
                     <div className="flex flex-wrap items-center gap-3">
                       <span className="text-foreground">
@@ -1011,6 +1033,7 @@ export function BugsPage({ project }: { project: string }) {
           {data.can_report ? <BugChecks project={project} onChanged={done} /> : null}
           <BugNumbers project={project} onShow={show} />
           <BugSuspects project={project} />
+          <BugReading project={project} />
           {data.linked ? <BugLinks project={project} onChanged={reload} /> : null}
           <Card id="bug-list" className="scroll-mt-20">
             <CardHeader>
@@ -1177,6 +1200,8 @@ export function BugsPage({ project }: { project: string }) {
                     act={act}
                     canFix={!!data.fixing && !data.fixing.refused}
                     onFix={() => fix(bug)}
+                    candidate={data.fixing?.candidate}
+                    onFixCandidate={() => fix(bug, true)}
                     fixing={starting === bug.id}
                     onEdit={() => setDialog({ kind: 'edit', bug })}
                     onDecide={() => setDialog({ kind: 'decide', bug })}

@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from sqlalchemy import delete, func, or_, select, update
@@ -50,9 +50,11 @@ from engineering_control.db.models import (
 from engineering_control.engine import parts
 from engineering_control.engine.builtin import (
     BUILTIN,
+    CANDIDATE_OF,
     COMMANDS_CHECK,
     FLOW_OF_KIND,
     MEASURE_SUSPECTS,
+    MEASURE_WEIGHING,
     kind_of,
 )
 from engineering_control.engine.catalogue import REVIEW_TASKS
@@ -85,6 +87,9 @@ QUESTION: Final = "question"
 NOT_WORK: Final = (CONVERSATION, QUESTION, CASE)
 FINISHED: Final = ("succeeded", "failed", "cancelled")
 MAX_LOG_CHARACTERS: Final = 400_000
+# The most closed bugs one measurement of the reading of a fix is made on: each is two
+# runs, and each run an agent's step on a subscription.
+WEIGHING_BUGS_CEILING: Final = 20
 # Clients that renew their sign-in in place need a volume of the account's own.
 KEEPS_HOME: Final = frozenset({"chatgpt"})
 # Whose API key pays for which client.
@@ -471,8 +476,11 @@ class Runs:
         toolchain: dict[str, Any],
         max_rounds: int | None = None,
         queue_entry: UUID | None = None,
+        candidate: str | None = None,
     ) -> dict[str, Any]:
-        """Start work on a backlog item: the run its section's flow says.
+        """Start work on a backlog item: the run its section's flow says. With
+        ``candidate``, the run follows that flow instead, which has to be one that is
+        tried beside the section's own.
 
         Most items are delivered: a run implements what the item asks for, has it reviewed
         and tested, and then waits for the administrator before anything reaches GitHub.
@@ -536,6 +544,12 @@ class Runs:
             plan = plan_for_item(
                 session, section.flow_key, produced=is_produced(item), version=section.flow_version
             )
+            if candidate is not None:
+                if CANDIDATE_OF.get(candidate) != section.flow_key:
+                    raise ProjectInvalid(
+                        f"{candidate} is not tried beside the flow of the section {section.name}"
+                    )
+                plan = plan_for_item(session, candidate, produced=is_produced(item))
             if plan is None:
                 raise ProjectInvalid(
                     f"The section {section.name} has no flow that can run here. Assign "
@@ -739,6 +753,111 @@ class Runs:
             )
             session.flush()
             return _run_row(run)
+
+    def start_weighing_measure(
+        self, project: str, *, toolchain: dict[str, Any], bugs: int
+    ) -> list[dict[str, Any]]:
+        """Start the runs that try the reading of a fix on past fixes: for each of the
+        closed bugs chosen, its own fix read against its report, and the fix of another
+        closed bug read against the same report. Each run has one agent step, of a
+        subscription, and asks the decision model and the third model the project names
+        where the reading comes to them. Nothing is published."""
+        from engineering_control.dashboard import bug_fixes
+
+        with self.sessions.begin() as session:
+            record = session.scalar(
+                select(ProjectRecord)
+                .where(ProjectRecord.name == project, ProjectRecord.archived_at.is_(None))
+                .with_for_update()
+            )
+            if record is None:
+                raise ProjectNotFound(project)
+            if refusal := paused_refusal(record):
+                raise ProjectConflict(refusal)
+            if not record.source_repository:
+                raise ProjectInvalid("Connect a repository to the project first")
+            document = MEASURE_WEIGHING
+            under_way = session.scalars(
+                select(SandboxRun.data).where(
+                    SandboxRun.project_id == record.id,
+                    SandboxRun.kind == FLOW,
+                    SandboxRun.state.in_(ACTIVE),
+                )
+            )
+            if any(
+                ((data or {}).get("flow") or {}).get("key") == document.key for data in under_way
+            ):
+                raise ProjectConflict("The reading of a fix is being measured already")
+            # The bugs closed last whose fix is one commit that can be checked out.
+            known = [
+                case
+                for case in bug_fixes.cases(session, record.id)
+                if case.get("sha") and case.get("number")
+            ]
+            if len(known) < 2:
+                raise ProjectInvalid(
+                    "The reading of a fix is measured on closed bugs whose fix is a commit "
+                    "that is known, and this project has fewer than two"
+                )
+            chosen = known[: max(1, min(int(bugs), WEIGHING_BUGS_CEILING))]
+            group = str(uuid4())
+            started = []
+            for place, case in enumerate(chosen):
+                # Another closed bug's fix, read against this bug's report: the one
+                # closed before it. A change that was merged, and is not its fix.
+                other = known[(place + 1) % len(known)]
+                for kind, of in (("own", case), ("other", other)):
+                    run = SandboxRun(
+                        kind=FLOW,
+                        state="queued",
+                        title=(
+                            f"Reading the fix of #{of['number']} against #{case['number']} "
+                            f"{case['title']}"
+                        )[:300],
+                        project_id=record.id,
+                        cancel_requested=False,
+                        data={
+                            "flow": {
+                                "key": document.key,
+                                "version": 0,
+                                "sha256": document.sha256(),
+                            },
+                            "flow_document": document.as_dict(),
+                            "project": record.name,
+                            "project_name": record.display_name,
+                            "repository": record.source_repository,
+                            "base_branch": record.default_branch or "main",
+                            "toolchain": commands_of_project(record, toolchain),
+                            "at_commit": of["sha"],
+                            "with_parent": True,
+                            "issue": {
+                                "number": case["number"],
+                                "title": case["title"],
+                                "url": case.get("url"),
+                            },
+                            "measure": {
+                                "group": group,
+                                "kind": kind,
+                                "bug": case["number"],
+                                "fix_of": of["number"],
+                                "pull": of.get("pull"),
+                            },
+                        },
+                    )
+                    session.add(run)
+                    session.flush()
+                    session.add(
+                        SandboxStep(
+                            run_id=run.id,
+                            position=1,
+                            name=document.start,
+                            state="pending",
+                            attempt=0,
+                        )
+                    )
+                    started.append(run)
+            session.flush()
+            return [_run_row(run) for run in started]
 
     def start_summaries(
         self, project: str, *, document: Document, toolchain: dict[str, Any]

@@ -983,6 +983,7 @@ class GitHubApp:
                     break
             closed_at, closing = None, None
             merged: list[dict[str, Any]] = []
+            unmerged: set[int] = set()
             for event in events:
                 if event.get("event") == "closed":
                     # An issue may be closed more than once: the last time counts.
@@ -993,11 +994,15 @@ class GitHubApp:
                     source = (event.get("source") or {}).get("issue") or {}
                     pull = source.get("pull_request") or {}
                     home = str((source.get("repository") or {}).get("full_name") or full_name)
-                    if (
-                        isinstance(source.get("number"), int)
-                        and pull.get("merged_at")
-                        and home.lower() == full_name.lower()
-                    ):
+                    mine = isinstance(source.get("number"), int) and (
+                        home.lower() == full_name.lower()
+                    )
+                    if mine and pull and not pull.get("merged_at"):
+                        if source.get("state") == "closed":
+                            # A pull request that names the issue and was closed
+                            # without a merge: a change that was not taken.
+                            unmerged.add(int(source["number"]))
+                    if mine and pull.get("merged_at"):
                         merged.append(
                             {
                                 "number": source["number"],
@@ -1022,6 +1027,8 @@ class GitHubApp:
                     "at": closed_at,
                     "files": files,
                     "more": more,
+                    "others": sorted(pull["number"] for pull in merged),
+                    "unmerged": sorted(unmerged),
                 }
             if not merged:
                 return None
@@ -1043,15 +1050,25 @@ class GitHubApp:
                 if not isinstance(got, list) or len(got) < 100:
                     break
                 more = page == FIX_PAGES
+            # The commit the merge made on the base branch: what the code was before
+            # the fix is its first parent.
+            read = await self._request(
+                "GET",
+                f"/repos/{full_name}/pulls/{chosen['number']}",
+                token=token,
+                not_found=f"{full_name} has no pull request {chosen['number']}",
+            )
+            landed = str((read or {}).get("merge_commit_sha") or "")
             return {
                 "source": "pull",
                 "pull": chosen["number"],
-                "sha": None,
+                "sha": landed if COMMIT.fullmatch(landed) else None,
                 "title": chosen["title"],
                 "at": chosen["merged_at"],
                 "files": files[:FIX_FILES],
                 "more": more or len(files) > FIX_FILES,
                 "others": sorted(p["number"] for p in merged if p["number"] != chosen["number"]),
+                "unmerged": sorted(unmerged),
             }
         finally:
             await self.revoke(token)

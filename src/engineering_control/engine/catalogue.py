@@ -44,7 +44,13 @@ ITEM_KINDS: Final = ("finding", "clean-up", "ui-finding", "ux-finding")
 # The tasks that report candidate findings, and the tasks that verify them.
 AUDITING: Final = ("agent.audit", "agent.audit_application")
 VERIFYING: Final = ("agent.verify", "agent.verify_application")
-REVIEW_TASKS: Final = (*AUDITING, *VERIFYING, "agent.review", "agent.review_proposals")
+REVIEW_TASKS: Final = (
+    *AUDITING,
+    *VERIFYING,
+    "agent.review",
+    "agent.review_proposals",
+    "fix.review",
+)
 
 
 @dataclass(frozen=True)
@@ -106,6 +112,8 @@ class TaskType:
     # A loop goes round it: coming back to it is the loop's next step, not a round.
     loops: bool = False
     approval: bool = False  # the administrator decides here
+    # It reads for the subscription that writes in the run: the maker's plan of a fix.
+    with_writer: bool = False
     application: bool = False  # it looks at the project's running application in a browser
     # It looks at the project's staging where the project has one: unlike ``application``
     # it does not keep a flow from starting for a project that has none.
@@ -525,6 +533,109 @@ _TASKS: Final = (
         outcomes=("shows", "does_not_show", "cannot_tell"),
         params=(_PROVIDERS, _MODELS, _MINUTES),
         prompt="staging_reproducer",
+    ),
+    TaskType(
+        "fix.plan",
+        "Fixing a bug",
+        "Plan the fix",
+        "The maker of the fix says, before it changes anything, what the cause of the "
+        "bug is and what it will change: the cause as a place in the code and a reason, "
+        "the files with what changes in each, how the bug's test will tell, and what "
+        "else could be affected. It only reads. The plan stays with the run, for the "
+        "reader of the plan and for the agents after it. It works on the subscription "
+        "that writes in the run.",
+        "sandbox",
+        account=True,
+        with_writer=True,
+        needs=("checkout",),
+        produces=("plan", "notes"),
+        outcomes=("planned",),
+        params=(_PROVIDERS, _MODELS, _MINUTES),
+        prompt="fix_planner",
+    ),
+    TaskType(
+        "fix.plan_check",
+        "Fixing a bug",
+        "Read the plan of the fix",
+        "An agent of the other subscription reads the plan against the report and the "
+        "code, before any code is written: is the cause it names what produces the bug, "
+        "would the changes remove it, would the test tell. A plan it does not accept "
+        "goes back to the planner with its objections, as often as this task says; "
+        "after that the fix goes on, with the objections beside the plan as a note. It "
+        "only reads.",
+        "sandbox",
+        account=True,
+        needs=("checkout", "plan"),
+        produces=("plan_check",),
+        outcomes=("accepted", "rejected", "disputed"),
+        params=(
+            _OTHER,
+            Param(
+                "back",
+                "int",
+                1,
+                "How often a plan that is not accepted goes back to the planner.",
+                low=0,
+                high=3,
+            ),
+            _MODELS,
+            _MINUTES,
+        ),
+        prompt="fix_plan_checker",
+    ),
+    TaskType(
+        "fix.review",
+        "Fixing a bug",
+        "Read the fix",
+        "An agent of the other subscription reads the fix and answers four questions in "
+        "a fixed shape: does the change remove the cause or hide the symptom; is the "
+        "test the bug's; does it change more than the fix needs; what could it break. "
+        "Each answer names the passage of the change it rests on, and the platform "
+        "checks that the passage is in the change as it was collected: an answer whose "
+        "passage is not there is asked for once more. Then it passes the change or asks "
+        "for changes. A pass that says the change hides the symptom, or that the test "
+        "is not the bug's, is not a pass. Whatever it changes while looking is thrown "
+        "away.",
+        "sandbox",
+        account=True,
+        reviewed=("pass",),
+        needs=("change", "bundle"),
+        produces=("review",),
+        outcomes=("pass", "changes"),
+        params=(_OTHER, _MODELS, _MINUTES),
+        prompt="fix_reviewer",
+    ),
+    TaskType(
+        "fix.verdict",
+        "Fixing a bug",
+        "Weigh the fix",
+        "A decision model says how sure it is that the change fixes the bug and breaks "
+        "nothing, from the report, the notes of the run, what the tests said and the "
+        "change as it was collected. It approves nothing. A fix its reader passed goes "
+        "on by “sound” where the number is as high as the project asks; a lower one, "
+        "answers that do not hold together, or a reader's pass with a reservation, go "
+        "on by “doubt”. The decision model and the number are the project's, under "
+        "Reviews, Settings; a project that names none goes on by “unweighed”.",
+        "model",
+        needs=("review", "bundle"),
+        produces=("weighing",),
+        outcomes=("sound", "doubt", "unweighed"),
+    ),
+    TaskType(
+        "fix.third",
+        "Fixing a bug",
+        "Read the fix a third time",
+        "A fix that is in doubt is read by a third model over its provider's API, of "
+        "another family than the one that made the change, in the same fixed shape as "
+        "the reader's: four questions, each with a passage that is checked to be in the "
+        "change. It passes the fix, sends it back with what to change, or leaves it in "
+        "doubt, which waits for the administrator with the reasons. The model is the "
+        "project's, under Reviews, Settings; a project that names none leaves the "
+        "doubt as it is.",
+        "model",
+        needs=("review", "bundle"),
+        produces=("weighing",),
+        outcomes=("pass", "changes", "doubt"),
     ),
     TaskType(
         "workspace.checkout",

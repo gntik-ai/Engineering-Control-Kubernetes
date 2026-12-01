@@ -112,12 +112,23 @@ def numbers(db: Session, project: UUID) -> dict[str, int]:
         )
     }
     found, none, failed = (int(by_state.get(key, 0)) for key in ("found", "none", "failed"))
+    # How many have a pull request that names them and was closed without a merge, and
+    # how many have the commit before their fix known: what a reading of a fix is
+    # measured on.
+    not_taken = with_commit = 0
+    for sha, more in db.execute(
+        select(BugFix.sha, BugFix.more).where(BugFix.project_id == project, BugFix.state == "found")
+    ):
+        not_taken += bool((more or {}).get("unmerged"))
+        with_commit += bool(sha)
     return {
         "closed": int(closed),
         "found": found,
         "none": none,
         "failed": failed,
         "left": max(int(closed) - found - none - failed, 0),
+        "with_commit": with_commit,
+        "not_taken": not_taken,
     }
 
 
@@ -205,6 +216,9 @@ def cases(db: Session, project: UUID, limit: int = MEASURED) -> list[dict[str, A
                 "text": ranking.text_of(bug.title, bug.description),
                 "fix": paths,
                 "pull": fix.pull,
+                # The commit of the fix on the base branch, where it is known.
+                "sha": fix.sha,
+                "url": bug.issue_url,
             }
         )
         if len(found) >= limit:
@@ -239,9 +253,18 @@ class BugFixes:
                         BacklogItem.repository.is_not(None),
                         BacklogItem.id.in_(bugs_with_optional_stories(db, project)),
                         (BugFix.item_id.is_(None))
-                        | ((BugFix.state == "failed") & (BugFix.read_at < now - AGAIN_AFTER)),
+                        | ((BugFix.state == "failed") & (BugFix.read_at < now - AGAIN_AFTER))
+                        # Read before the commit of a merge and the pull requests that
+                        # were not taken were kept: read once more.
+                        | ((BugFix.state == "found") & BugFix.more.is_(None)),
                     )
-                    .order_by(BacklogItem.github_closed_at.desc(), BacklogItem.id)
+                    # What was never read comes before what is read once more.
+                    .order_by(
+                        BugFix.item_id.is_not(None),
+                        BugFix.state == "found",
+                        BacklogItem.github_closed_at.desc(),
+                        BacklogItem.id,
+                    )
                     .limit(limit - len(found))
                 ).all()
                 found += [(key, project, str(repo), int(number)) for key, repo, number in rows]
@@ -270,6 +293,11 @@ class BugFixes:
             fix.source, fix.pull, fix.sha = found.get("source"), found.get("pull"), found.get("sha")
             fix.title, fix.fixed_at = found.get("title"), _when(found.get("at"))
             fix.files = list(found.get("files") or [])
+            fix.more = {
+                "others": list(found.get("others") or []),
+                "unmerged": list(found.get("unmerged") or []),
+                "read": 2,
+            }
 
     async def read(self, github: GitHubApp, limit: int = PASS) -> int:
         """Read from GitHub how some closed bugs were fixed. How many were read."""

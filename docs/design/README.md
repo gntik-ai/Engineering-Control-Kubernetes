@@ -192,6 +192,20 @@ Left as it was: the evidence review holds when it prepares a call. The plan, wha
 
 The task is not in the flow "Fix a bug" yet: what of Q3 is put in force is decided from its comparison. The plan and what was tried are in `supervisor-queues-and-bug-flow.md`, "Q3, first part, as built".
 
+## A fix with a plan, a reader in a fixed shape, and a decision model (1 December 2026)
+
+**What it is for.** In "Fix a bug" the maker changes the code at once and a reviewer answers in free text. A wrong cause is found, if at all, after the code is written, and nothing checks what a reviewer's "pass" rests on.
+
+**What it is.** A second flow, **"Fix a bug, weighed"**, beside "Fix a bug", which stays in force. On the Bugs page a bug has "Fix, weighed" beside "Fix".
+
+- **The likely files first**, ranked without a model (the section above).
+- **A plan before the change**: the cause, what will change, how the test will tell, the risk. An agent of the other subscription reads it; a plan it rejects goes back once.
+- **The tests, the scan and the collection, then the reader.** The reader answers four questions (removes the cause or hides the symptom; is the test the bug's; more than the fix needs; what could break), each with a passage of the change. The platform checks that the passage is in the change. A pass that says the symptom is hidden is not a pass.
+- **A decision model on what the reader passed**: how sure it is that the change fixes the bug and breaks nothing. Sure enough, on; otherwise a **third model** reads it, and what stays in doubt waits for the administrator with the reasons. Both models are chosen under Reviews, Settings, "Fixes of bugs"; neither approves anything.
+- **"Try the reading on past fixes"**, on the Bugs page under "How a fix is read": for closed bugs whose fix is known, the bug's own fix and another bug's fix are each read against its report, and the card counts what was passed.
+
+Migration 0117. What was built, where it differs from the plan and why, and what was tried: `supervisor-queues-and-bug-flow.md`, "Q3, the rest, as built".
+
 ## The plans
 
 | Plan | About | Built |

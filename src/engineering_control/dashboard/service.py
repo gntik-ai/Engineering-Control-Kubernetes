@@ -26,7 +26,7 @@ from engineering_control.dashboard.project_sections import Guide
 from engineering_control.dashboard.repository import DashboardRepository
 from engineering_control.engine import validate as validate_flow
 from engineering_control.engine.builtin import BUILTIN as BUILTIN_FLOWS
-from engineering_control.engine.builtin import STARTERS, summarise_code
+from engineering_control.engine.builtin import CANDIDATE_OF, STARTERS, summarise_code
 from engineering_control.engine.catalogue import BUDGETS
 from engineering_control.engine.catalogue import catalogue as task_catalogue
 from engineering_control.engine.conditions import catalogue as condition_catalogue
@@ -200,6 +200,17 @@ class DashboardService:
             )
         )
 
+    async def measure_weighing(self, project: str, bugs: int) -> dict[str, object]:
+        """Try the reading of a fix on that many closed bugs whose fix is known."""
+
+        def start() -> dict[str, object]:
+            runs = self.repository.runs.start_weighing_measure(
+                project, toolchain=toolchain_for(project).as_dict(), bugs=bugs
+            )
+            return {"runs": len(runs), "bugs": len(runs) // 2}
+
+        return await asyncio.to_thread(start)
+
     async def set_application(
         self,
         project: str,
@@ -339,13 +350,20 @@ class DashboardService:
 
         return await asyncio.to_thread(start)
 
-    async def fix_bug(self, project: str, key: UUID) -> dict[str, object]:
+    async def fix_bug(
+        self, project: str, key: UUID, *, candidate: bool = False
+    ) -> dict[str, object]:
         """Start the fix of a bug: it goes to the section Bugs, and that section's flow
-        runs for it."""
+        runs for it. With ``candidate``, the flow that is tried beside it runs."""
 
         def start() -> dict[str, Any]:
             item = self.repository.bug_section.to_fix(project, key)
-            return self.repository.runs.start_item(item, toolchain=toolchain_for(project).as_dict())
+            return self.repository.runs.start_item(
+                item,
+                toolchain=toolchain_for(project).as_dict(),
+                # The flow tried beside "Fix a bug"; one that is not is refused there.
+                candidate=next(iter(CANDIDATE_OF)) if candidate else None,
+            )
 
         return await asyncio.to_thread(start)
 

@@ -531,7 +531,13 @@ def test_every_task_that_asks_a_model_says_whether_what_it_read_is_kept() -> Non
     for task in TASKS.values():
         named = [param for param in task.params if param.name == "cache"]
         # Summaries are of different files each time: there is nothing to read again.
-        assert bool(named) == (task.where == "model" and task.key != "model.summarise"), task.key
+        # And the models that weigh a fix are asked one question a change.
+        asks = task.where == "model" and task.key not in (
+            "model.summarise",
+            "fix.verdict",
+            "fix.third",
+        )
+        assert bool(named) == asks, task.key
         if named:
             assert named[0].choices == ("automatic", "off", "hour")
             assert named[0].default == "automatic"

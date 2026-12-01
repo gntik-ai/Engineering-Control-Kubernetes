@@ -201,6 +201,7 @@ class Checkouts:
         commit: str | None = None,
         base_branch: str | None = None,
         history: int = 0,
+        parent: bool = False,
     ) -> Plan:
         if self.github is None:
             raise GitHubAppError("The GitHub App is not configured, so nothing can be checked out")
@@ -217,6 +218,7 @@ class Checkouts:
                 toolchain=toolchain,
                 commit=commit if commit and len(commit) == 40 else None,
                 history=history,
+                parent=parent,
             ),
             workspace=True,
             deadline_seconds=3600,

@@ -20,6 +20,7 @@ import copy
 import dataclasses
 from typing import Any, Final, Protocol
 
+from engineering_control.engine import weighing
 from engineering_control.engine.catalogue import (
     ASK_AGAIN,
     ASK_MINUTES,
@@ -854,7 +855,305 @@ class Choose:
         )
 
 
+# --- a fix weighed ------------------------------------------------------------------------
+
+# The most of a change a decision model is given. A longer one is not cut to fit: it is
+# in doubt, and read by the third model.
+WEIGH_CHARACTERS: Final = 160_000
+# What a third reading may write.
+THIRD_TOKENS: Final = 6000
+THIRD_ASK: Final = (
+    "You are the third reader of a fix for the bug reported above. An agent made the "
+    "change; an agent of another maker read it and passed it; and it is still in doubt, "
+    "for the reason given below. Read the change against the report yourself. A fix "
+    "that makes the bug's test pass and leaves what produces the bug in place is the "
+    "failure to look for.\n\n"
+)
+
+
+class Unasked(Exception):  # noqa: N818 - it is a way a task ends, not an error
+    """A task that asks a model ends without asking: the model it would ask is not
+    named, or what it would be given cannot be given. ``done`` says how it goes on."""
+
+    def __init__(self, done: Done) -> None:
+        super().__init__(done.detail or done.outcome)
+        self.done = done
+
+
+def _fix_settings(ctx: Context) -> dict[str, Any]:
+    """What weighs a fix of the run's project, as its settings say now."""
+    from engineering_control.dashboard import review_settings
+    from engineering_control.dashboard.project_records import active_project
+
+    with ctx.services.runs.sessions() as db:
+        project = active_project(db, str(ctx.data.get("project") or ""))
+        return review_settings.fix_models(db, project.id)
+
+
+def _collected(ctx: Context) -> dict[str, Any]:
+    change = ctx.data.get("change")
+    if not isinstance(change, dict) or not str(change.get("diff") or "").strip():
+        raise ValueError(
+            f"{ctx.node.id} weighs a change that was not collected: put Collect the "
+            "change before it"
+        )
+    return change
+
+
+async def _fix_material(ctx: Context) -> str:
+    """What a fix is weighed by: the report, the notes of the tasks before, what the
+    run's checks said, and the change."""
+    data = ctx.data
+    about = _about(data)
+    change = _collected(ctx)
+    happened = await asyncio.to_thread(ctx.services.runs.happened, ctx.item.run_id)
+    checks = {
+        node.id: TASKS[node.task].title
+        for node in ctx.document.nodes
+        if node.task in ("check.tests", "check.reproduction", "check.change")
+    }
+    repository = str(data.get("repository") or "")
+    parts = [
+        f"The repository is {repository}." if repository else "",
+        _material("The bug report", f"{about.get('title') or ''}\n\n{about.get('body') or ''}"),
+    ]
+    for note in data.get("notes") or []:
+        if isinstance(note, dict):
+            parts.append(
+                _material(
+                    f"Notes of the earlier task {note.get('task')}", str(note.get("text") or "")
+                )
+            )
+    parts.append(
+        _material(
+            "What the run's checks said, each the last time it ran",
+            weighing.steps_said(happened, checks) or "No check has run in this run.",
+        )
+    )
+    files = "\n".join(f"{f.get('status')} {f.get('path')}" for f in change.get("files") or [])
+    parts.append(_material("The files the change touches", files))
+    parts.append(_material("The change as a diff", str(change.get("diff") or "")))
+    return "\n\n".join(part for part in parts if part)
+
+
+class WeighFix:
+    """A decision model says how sure it is that the change fixes the bug and breaks
+    nothing. It approves nothing: a fix its reader passed goes on without a third
+    reading only where the number is as high as the project asks."""
+
+    async def question(self, ctx: Context) -> Question:
+        from engineering_control.models import decisions
+
+        change = _collected(ctx)
+        settings = await asyncio.to_thread(_fix_settings, ctx)
+        flags = list((ctx.data.get("fix_review") or {}).get("flags") or [])
+        decision = settings["decision"]
+        too_long = len(str(change.get("diff") or "")) > WEIGH_CHARACTERS or not change.get(
+            "diff_complete", True
+        )
+        if decision is None or too_long:
+            why = (
+                "the change is longer than a decision model is given"
+                if decision is not None
+                else settings["why"].get("decision")
+                or "the project names no decision model for fixes"
+            )
+            kept = {
+                "number": None,
+                "sure": settings["sure"],
+                "in_doubt": bool(flags) or decision is not None,
+                "why": [*flags, *([why] if decision is not None else [])],
+                "unweighed": why,
+            }
+            if kept["in_doubt"]:
+                done = Done(
+                    "doubt",
+                    "in_doubt",
+                    f"Not weighed: {why}. In doubt: {'; '.join(kept['why'])}.",
+                    output=kept,
+                    data={"fix_weighing": kept},
+                )
+            else:
+                done = Done(
+                    "unweighed",
+                    "unweighed",
+                    f"Not weighed: {why}. The reader's pass stands.",
+                    output=kept,
+                    data={"fix_weighing": kept},
+                )
+            raise Unasked(done)
+        ctx.model_used = {"provider": decision["provider"], "model": decision["model"]}
+        return Question(
+            choices=((decision["provider"], decision["model"]),),
+            system=decisions.FIX_INSTRUCTIONS,
+            prompt=await _fix_material(ctx),
+            schema={"type": "object"},
+            max_tokens=384,
+            seconds=180,
+            native_rubric=decisions.FIX_RUBRIC,
+            native_score=False,
+            tariff=decision.get("rates"),
+        )
+
+    async def answered(self, ctx: Context, reply: Reply) -> Concluded:
+        settings = await asyncio.to_thread(_fix_settings, ctx)
+        sure = float(settings["sure"])
+        weighed = weighing.number(reply.data)
+        why = list((ctx.data.get("fix_review") or {}).get("flags") or [])
+        if weighed is None:
+            why.insert(0, "the decision model's answers do not hold together")
+        elif weighed < sure:
+            why.insert(0, f"the decision model is {weighed:.0%} sure, and {sure:.0%} is asked")
+        kept = {
+            "number": weighed,
+            "sure": sure,
+            "fixes": reply.data.get("fixes"),
+            "breaks": reply.data.get("breaks"),
+            "verdict": reply.data.get("verdict"),
+            "model": reply.model,
+            "in_doubt": bool(why),
+            "why": why,
+        }
+        if why:
+            return Done(
+                "doubt",
+                "in_doubt",
+                f"In doubt: {'; '.join(why)}.",
+                output=kept,
+                data={"fix_weighing": kept},
+            )
+        return Done(
+            "sound",
+            "sound",
+            f"The decision model is {weighed:.0%} sure that the change fixes the bug and "
+            f"breaks nothing ({sure:.0%} is asked).",
+            output=kept,
+            data={"fix_weighing": kept},
+        )
+
+
+class ThirdReading:
+    """A fix that is in doubt is read by a third model, of another family than the one
+    that made it, in the same fixed shape as the reader's: it passes it, sends it back
+    with what to change, or leaves it in doubt for the administrator."""
+
+    @staticmethod
+    def _stays(ctx: Context, why: str) -> Unasked:
+        before = dict(ctx.data.get("fix_weighing") or {})
+        kept = {
+            **before,
+            "in_doubt": True,
+            "why": [*(before.get("why") or []), why],
+            "third": {"asked": False, "why": why},
+        }
+        return Unasked(
+            Done(
+                "doubt",
+                "in_doubt",
+                f"No third reading: {why}. The doubt stays for the administrator.",
+                output=kept,
+                data={"fix_weighing": kept},
+            )
+        )
+
+    async def question(self, ctx: Context) -> Question:
+        from engineering_control.engine.prompts import _FIX_REVIEW_ANSWER
+        from engineering_control.engine.routing import WRITER
+        from engineering_control.models.providers import FAMILY_OF, family_of
+
+        change = _collected(ctx)
+        settings = await asyncio.to_thread(_fix_settings, ctx)
+        third = settings["third"]
+        if third is None:
+            raise self._stays(
+                ctx, settings["why"].get("third") or "the project names no third model for fixes"
+            )
+        maker = FAMILY_OF.get(str((ctx.data.get("ran") or {}).get(WRITER) or ""))
+        if maker and family_of(*third) == maker:
+            raise self._stays(ctx, f"{third[1]} is of the family that made the change")
+        if len(str(change.get("diff") or "")) > CHANGE_CHARACTERS:
+            raise self._stays(ctx, "the change is longer than one question carries")
+        before = ctx.data.get("fix_weighing") or {}
+        review = ctx.data.get("fix_review") or {}
+        doubt = "; ".join(str(reason) for reason in before.get("why") or []) or "not said"
+        asking = (
+            THIRD_ASK
+            + f"Why it is in doubt: {doubt}.\n\n"
+            + (
+                _material("What the first reader answered", weighing.told(review["read"])) + "\n\n"
+                if isinstance(review.get("read"), dict)
+                else ""
+            )
+            + _FIX_REVIEW_ANSWER
+        )
+        ctx.model_used = {"provider": third[0], "model": third[1]}
+        material = await _fix_material(ctx)
+        return Question(
+            choices=((third[0], third[1]),),
+            system=SYSTEM,
+            prompt=f"{material}\n\n{asking}",
+            schema=deliver.FIX_REVIEW_SCHEMA,
+            max_tokens=THIRD_TOKENS,
+            seconds=600,
+            shared=len(material) + 2,
+            room=True,
+        )
+
+    async def answered(self, ctx: Context, reply: Reply) -> Concluded:
+        change = _collected(ctx)
+        answer = reply.data
+        read = weighing.read(
+            answer, str(change.get("diff") or ""), complete=bool(change.get("diff_complete", True))
+        )
+        decision = answer.get("decision")
+        summary = _words(answer.get("summary"), 500)
+        before = dict(ctx.data.get("fix_weighing") or {})
+        third = {"asked": True, "model": reply.model, "decision": decision, "read": read}
+        output = {**answer, "read": read}
+        if decision == "REQUEST_CHANGES":
+            findings = [f for f in answer.get("findings") or [] if isinstance(f, dict)]
+            kept = {**before, "third": third}
+            return Done(
+                "changes",
+                "changes_requested",
+                f"The third reader asks for changes: {summary}",
+                output=output,
+                data={"fix_weighing": kept},
+                given={"findings": findings or weighing.as_findings(read)},
+            )
+        against = [
+            weighing.SAID.get(read["answers"][name]["answer"], name) for name in read["against"]
+        ]
+        doubts = [*against, *weighing.flags(read)]
+        if decision == "PASS" and not doubts:
+            kept = {**before, "in_doubt": False, "third": third}
+            return Done(
+                "pass",
+                "passed",
+                f"The third reader passes it: {summary}",
+                output=output,
+                data={"fix_weighing": kept},
+            )
+        if decision != "PASS":
+            doubts.insert(0, "the third reader says the change should not be made")
+        kept = {
+            **before,
+            "in_doubt": True,
+            "why": [*(before.get("why") or []), *(f"third reader: {doubt}" for doubt in doubts)],
+            "third": third,
+        }
+        return Done(
+            "doubt",
+            "in_doubt",
+            f"The third reader leaves it in doubt: {'; '.join(doubts)}. {summary}",
+            output=output,
+            data={"fix_weighing": kept},
+        )
+
+
 MODEL: Final[dict[str, ModelTask]] = {
+    "fix.verdict": WeighFix(),
+    "fix.third": ThirdReading(),
     "model.judge": Judge(),
     "model.report": Report(),
     "model.edit": Edit(),

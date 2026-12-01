@@ -181,6 +181,15 @@ NUMBERS: Final[dict[str, Number]] = {
         "What the third model, asked where two differ, may cost a month.",
         whole=False,
     ),
+    "fix_sure": Number(
+        80,
+        50,
+        99,
+        "%",
+        "How sure the decision model must be of a fix its reader passed for it to go on "
+        "without a third reading.",
+        whole=False,
+    ),
     "measure_dollars": Number(
         3,
         0,
@@ -216,6 +225,10 @@ class Settings:
     writer: tuple[str, str] | None = None
     # Since when each stage is as it is, and what it was before: see ``STAGES``.
     stages: Mapping[str, Any] = field(default_factory=dict)
+    # For the fix of a bug: the decision model that weighs a fix its reader passed, and
+    # the model that reads one that stays in doubt. None for neither.
+    fix: tuple[str, str] | None = None
+    fix_third: tuple[str, str] | None = None
 
     def stage_since(self, stage: str) -> datetime | None:
         """Since when the models of a stage are those they are: what was judged or made
@@ -263,6 +276,8 @@ def of(db: Session, project: UUID) -> Settings:
         dict(row.runs or {}),
         (row.writer_provider or "", row.writer_model) if row.writer_model else None,
         dict(row.stages or {}),
+        (row.fix_provider or "", row.fix_model) if row.fix_model else None,
+        (row.fix_third_provider or "", row.fix_third_model) if row.fix_third_model else None,
     )
 
 
@@ -556,9 +571,106 @@ def costs(db: Session, project: UUID, since: datetime) -> list[dict[str, Any]]:
     return found
 
 
+def fix_models(db: Session, project: UUID) -> dict[str, Any]:
+    """What weighs a fix of this project's bugs: the decision model and the third model
+    its settings name, each only where it can be asked now and is of a maker the
+    project's texts may be sent to, and how sure the decision model has to be. Why one
+    that is named cannot be asked is said in ``why``."""
+    mine = of(db, project)
+    allowed = makers(db, project)
+    why: dict[str, str] = {}
+    decision: dict[str, Any] | None = None
+    if mine.fix is not None:
+        decision = next(
+            (
+                entry
+                for entry in review_flows.decision_models(db)
+                if (entry["provider"], entry["model"]) == mine.fix
+            ),
+            None,
+        )
+        if decision is None:
+            why["decision"] = f"{mine.fix[1]} is not offered by an account that can be asked."
+        elif maker(*mine.fix) not in allowed:
+            decision = None
+            why["decision"] = f"The project's texts may not be sent to the maker of {mine.fix[1]}."
+    third = mine.fix_third
+    if third is not None and {"provider": third[0], "model": third[1]} not in models(db, project):
+        why["third"] = (
+            f"{third[1]} is not a model of an account that can be asked and of a maker "
+            "the project's texts may be sent to."
+        )
+        third = None
+    return {
+        "decision": decision,
+        "third": third,
+        "sure": mine.share("fix_sure"),
+        "named": {"decision": mine.fix, "third": mine.fix_third},
+        "why": why,
+    }
+
+
 class ReviewSettingsService:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self.sessions = sessions
+
+    def fixes(self, name: str) -> dict[str, Any]:
+        """What weighs a fix of this project's bugs, and what can be chosen for it."""
+        with self.sessions() as db:
+            project = active_project(db, name)
+            found = fix_models(db, project.id)
+            allowed = makers(db, project.id)
+
+            def shown(role: tuple[str, str] | None) -> dict[str, str] | None:
+                return {"provider": role[0], "model": role[1]} if role else None
+
+            return {
+                "decision": shown(found["named"]["decision"]),
+                "third": shown(found["named"]["third"]),
+                "sure": round(found["sure"] * 100, 2),
+                "why": found["why"],
+                # The decision models an account offers, of makers the project allows.
+                "decision_models": [
+                    {"provider": entry["provider"], "model": entry["model"]}
+                    for entry in review_flows.decision_models(db)
+                    if maker(entry["provider"], entry["model"]) in allowed
+                ],
+                "models": models(db, project.id),
+            }
+
+    def save_fixes(
+        self, name: str, decision: tuple[str, str] | None, third: tuple[str, str] | None
+    ) -> dict[str, Any]:
+        """Name the decision model that weighs a fix and the third model that reads one
+        in doubt, or neither."""
+        with self.sessions.begin() as db:
+            project = active_project(db, name, lock=True)
+            allowed = makers(db, project.id)
+            if decision is not None and not any(
+                (entry["provider"], entry["model"]) == decision
+                and maker(entry["provider"], entry["model"]) in allowed
+                for entry in review_flows.decision_models(db)
+            ):
+                raise ProjectInvalid(
+                    "The decision model has to be one an account offers, of a maker this "
+                    "project's texts may be sent to."
+                )
+            if third is not None and {"provider": third[0], "model": third[1]} not in models(
+                db, project.id
+            ):
+                raise ProjectInvalid(
+                    "The third model has to be a model of an account that can be asked and "
+                    "of a maker this project's texts may be sent to."
+                )
+            if third is not None and third == decision:
+                raise ProjectInvalid("The third model has to be another than the decision model.")
+            row = db.scalar(select(ReviewSettings).where(ReviewSettings.project_id == project.id))
+            if row is None:
+                row = ReviewSettings(project_id=project.id, dollars_from=datetime.now(UTC))
+                db.add(row)
+            row.fix_provider, row.fix_model = decision or (None, None)
+            row.fix_third_provider, row.fix_third_model = third or (None, None)
+        return self.fixes(name)
 
     def shown(self, name: str) -> dict[str, Any]:
         with self.sessions() as db:

@@ -349,6 +349,12 @@ def test_a_fix_is_started_from_a_confirmed_bug_and_the_bug_follows_it(tmp_path: 
         assert overview["fixing"] == {
             "section": "Bugs",
             "flow": {"key": "fix-bug", "name": "Fix a bug"},
+            # The flow that is tried beside it: a fix can be started on it too.
+            "candidate": {
+                "key": "fix-bug-weighed",
+                "name": "Fix a bug, weighed",
+                "summary": BUILTIN["fix-bug-weighed"].summary,
+            },
             "refused": None,
             # The project has no staging: a bug is confirmed by the administrator.
             "confirms": False,

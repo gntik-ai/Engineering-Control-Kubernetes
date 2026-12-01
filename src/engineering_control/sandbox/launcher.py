@@ -33,6 +33,7 @@ from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.ranking import Ranker
 from engineering_control.dashboard.staging import Staging
 from engineering_control.engine.agents import Agents
+from engineering_control.engine.asking import Unasked
 from engineering_control.engine.evaluations import Evaluations
 from engineering_control.engine.interpreter import Engine
 from engineering_control.engine.records import FlowRecords
@@ -492,6 +493,15 @@ class Launcher:
         engine = cast(Engine, self.flows[item.run_kind])
         try:
             questions = await engine.questions(item)
+        except Unasked as unasked:
+            # The task ends without a question: the model it would ask is not named,
+            # or what it would be given cannot be given. It goes on as it says.
+            await asyncio.to_thread(self.runs.step_started, item.step_id, None)
+            result = await engine.unasked(item, unasked.done)
+            said = f"--- no model was asked ---\n{unasked.done.detail or ''}"
+            await self._settle(item, result, result.verdict, log=said, exit_code=None)
+            LOG.info("model_not_asked", run=str(item.run_id), step=item.name)
+            return
         except ValueError as error:
             await self._fail_step(item, "not_asked", str(error))
             return

@@ -46,6 +46,8 @@ def test_flows_are_of_two_sorts_and_only_one_sort_is_put_next_to_each_other() ->
     assert sorts.pop("deliver-issue") == "item"
     # Fix a bug works on an item too: the bug it fixes.
     assert sorts.pop("fix-bug") == "item"
+    # And so does the flow that is tried beside it: it can be tried on its runs.
+    assert sorts.pop("fix-bug-weighed") == "item"
     assert sorts["review-evidence"] == "review"
     assert sorts["review-native-decisions"] == "review"
     assert sorts["review-advisory-decisions"] == "review"

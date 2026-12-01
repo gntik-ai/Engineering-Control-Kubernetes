@@ -36,6 +36,7 @@ import { Confirm } from '../confirm';
 import { LoadError, ProjectFilter, RefreshButton, Rows, TableFrame, When, mono } from '../parts';
 import { BatchesCard } from './Batches';
 import { BASE, RouterLink, accountsUrl, navigate, setQuery, useLocation } from '../router';
+import { FixAnswers, FixPlan, type FixPlanned, type FixRead, FixWeighed, type FixWeighing } from './FixReading';
 import { API_PROVIDER_NAMES } from './FlowParts';
 import { minutes, tokens, versionName } from './Flows';
 import { RunGraph } from './RunGraph';
@@ -74,6 +75,19 @@ const STEP_NAMES: Record<string, string> = {
   audit: 'Audit',
   plan: 'Plan the areas',
   discover: 'Look for enhancements',
+  // The steps of a bug's fix.
+  installed: 'What is installed on staging',
+  staging: 'Show the bug on staging',
+  suspects: 'Where the bug most likely is',
+  reproduce: 'Write the bug’s test',
+  shown: 'Run the bug’s test: it has to fail',
+  fix_plan: 'Plan the fix',
+  plan_read: 'Read the plan',
+  fix: 'Fix the bug',
+  fixed: 'Run the bug’s test: it has to pass',
+  weigh: 'Weigh the fix',
+  third: 'Read the fix a third time',
+  gather: 'Ask the map about past bugs',
 };
 // In a run that produces items, these steps mean something else than in a delivery.
 const PRODUCER_STEP_NAMES: Record<string, string> = { verify: 'Verify the findings', review: 'Review the proposals' };
@@ -463,6 +477,13 @@ function Step({ step, producer = false }: { step: RunStep; producer?: boolean })
         </div>
         {step.detail ? <p className="text-[13px] text-muted-foreground">{step.detail}</p> : null}
         {step.output?.suspects ? <Suspects found={step.output.suspects as SuspectsFound} /> : null}
+        {typeof step.output?.cause === 'string' && Array.isArray(step.output?.changes) ? (
+          <FixPlan plan={step.output as FixPlanned} />
+        ) : null}
+        {step.output?.read ? <FixAnswers read={step.output.read as FixRead} /> : null}
+        {step.output && ('in_doubt' in step.output || 'unweighed' in step.output) ? (
+          <FixWeighed weighed={step.output as FixWeighing} />
+        ) : null}
         {typeof step.output?.report === 'string' && step.output.report ? (
           <div>
             <div className="text-[12px] font-medium text-muted-foreground">What it reported</div>

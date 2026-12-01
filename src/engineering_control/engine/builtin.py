@@ -184,6 +184,127 @@ _FIX: Final[dict[str, Any]] = {
     "budgets": {"rounds": 3},
 }
 
+FIX_PLANNED: Final = (
+    FIX + "\n- The plan of the fix is among the notes of this run: it names the cause and "
+    "what was to change, and a reader of the other subscription read it. Start from it. "
+    "Where you find the cause is another, fix what the cause really is and say so in "
+    "your summary."
+)
+
+# The candidate beside "Fix a bug": the same work, with where the bug most likely is, a
+# plan before the change, a reader that answers in a fixed shape after the tests, and a
+# decision model on what the reader passed. It is its own flow so that both can run on
+# the same project until the administrator says which is in force.
+_FIX_WEIGHED: Final[dict[str, Any]] = {
+    "format": FORMAT,
+    "key": "fix-bug-weighed",
+    "name": "Fix a bug, weighed",
+    "summary": "Fix a bug as “Fix a bug” does, with four things more: the files the bug "
+    "is most likely in are ranked first; the maker says the cause and its plan before it "
+    "changes anything, and a reader of the other subscription reads that; the tests and "
+    "the scan run before the reader of the change, who answers four questions, each with "
+    "a passage that is checked to be in the change; and a decision model weighs what "
+    "the reader passed, with a third reading where it stays in doubt.",
+    "start": "prepare",
+    "tasks": [
+        {"id": "prepare", "task": "workspace.clone", "next": {"ok": "install"}},
+        {"id": "install", "task": "workspace.install", "next": {"ok": "tests"}},
+        {
+            "id": "tests",
+            "task": "check.tests",
+            "next": {"passed": "installed", "failed": "installed"},
+        },
+        {
+            "id": "installed",
+            "task": "staging.version",
+            "next": {"read": "staging", "unknown": "suspects"},
+        },
+        {
+            "id": "staging",
+            "task": "staging.reproduce",
+            "with": {"providers": _PROVIDERS},
+            "next": {"shows": "suspects", "does_not_show": "suspects"},
+        },
+        {
+            # Where to start reading: no model is asked. With or without files found,
+            # the test is written next.
+            "id": "suspects",
+            "task": "code.suspects",
+            "next": {"found": "reproduce", "none": "reproduce"},
+        },
+        {
+            "id": "reproduce",
+            "task": "agent.change",
+            "with": {"instruction": REPRODUCE, "providers": _PROVIDERS},
+            "next": {"done": "shown"},
+        },
+        {
+            "id": "shown",
+            "task": "check.reproduction",
+            "with": {"expect": "fail"},
+            "next": {"fails": "fix_plan"},
+        },
+        {
+            # The cause and the plan, before anything is changed: the cheapest round.
+            "id": "fix_plan",
+            "task": "fix.plan",
+            "with": {"providers": _PROVIDERS},
+            "next": {"planned": "plan_read"},
+        },
+        {
+            # A plan that is not accepted goes back once. Still not accepted, the fix
+            # goes on with the objection beside the plan: the reader of the change and
+            # the tests still stand before anything is published.
+            "id": "plan_read",
+            "task": "fix.plan_check",
+            "with": {"other_than": "fix_plan", "back": 1},
+            "next": {"accepted": "fix", "rejected": "fix_plan", "disputed": "fix"},
+        },
+        {
+            "id": "fix",
+            "task": "agent.change",
+            "with": {"instruction": FIX_PLANNED, "providers": _PROVIDERS},
+            "next": {"done": "fixed"},
+        },
+        {
+            "id": "fixed",
+            "task": "check.reproduction",
+            "with": {"expect": "pass"},
+            "next": {"passes": "verify", "fails": "fix", "none": "verify"},
+        },
+        {
+            # What costs nothing comes before what asks a model: the project's tests,
+            # the scan and the collection, and then the reader.
+            "id": "verify",
+            "task": "check.tests",
+            "next": {"passed": "scan", "failed": "scan", "regression": "fix"},
+        },
+        {"id": "scan", "task": "check.secrets", "next": {"ok": "bundle"}},
+        {"id": "bundle", "task": "change.collect", "next": {"ok": "review"}},
+        {
+            "id": "review",
+            "task": "fix.review",
+            "with": {"other_than": "fix"},
+            "next": {"pass": "weigh", "changes": "fix"},
+        },
+        {
+            "id": "weigh",
+            "task": "fix.verdict",
+            "next": {"sound": "approve", "doubt": "third", "unweighed": "approve"},
+        },
+        {
+            # What stays in doubt goes to the administrator with the reasons.
+            "id": "third",
+            "task": "fix.third",
+            "next": {"pass": "approve", "changes": "fix", "doubt": "approve"},
+        },
+        {"id": "approve", "task": "people.approval", "next": {"publish": "publish"}},
+        {"id": "publish", "task": "github.pull_request"},
+    ],
+    # One more than "Fix a bug": a plan that goes back is a round too.
+    "budgets": {"rounds": 4},
+}
+
 _AUDIT: Final[dict[str, Any]] = {
     "format": FORMAT,
     "key": "audit-code",
@@ -432,8 +553,12 @@ _UX: Final = _application_audit(
 )
 
 BUILTIN: Final[dict[str, Document]] = {
-    str(raw["key"]): parse(raw) for raw in (_DELIVER, _AUDIT, _DISCOVER, _CLEAN, _UI, _UX, _FIX)
+    str(raw["key"]): parse(raw)
+    for raw in (_DELIVER, _AUDIT, _DISCOVER, _CLEAN, _UI, _UX, _FIX, _FIX_WEIGHED)
 }
+# The flows that are tried beside another one, each with the flow it is a candidate
+# for: an item of a section that runs the one can be started on the other.
+CANDIDATE_OF: Final = {"fix-bug-weighed": "fix-bug"}
 BUILTIN.update(reviews.defaults())
 # The kind of run each of the platform's flows is recorded as, and the flow of a run
 # that was started before runs said which flow they follow.
@@ -482,6 +607,34 @@ MEASURE_SUSPECTS: Final = parse(
         "tasks": [
             {"id": "prepare", "task": "workspace.clone", "next": {"ok": "gather"}},
             {"id": "gather", "task": "code.suspects_measured", "next": {}},
+        ],
+        "budgets": {"minutes": 120},
+    }
+)
+
+# What measuring the reading of a fix runs, once for each past fix it is tried on: the
+# repository at the commit of a fix that was merged, with the commit before it, read as
+# a change against a closed bug's report by the reader of a fix, the decision model and
+# the third model, as a fix of today is. Nothing is written anywhere and nothing is
+# published. It is not a flow of the library: a run that measures carries it.
+MEASURE_WEIGHING: Final = parse(
+    {
+        "format": FORMAT,
+        "key": "measure-weighing",
+        "name": "Measure the reading of a fix",
+        "summary": "Check the repository out at a fix that was merged, with the commit "
+        "before it, and have it read against a closed bug's report as a fix is read: the "
+        "four questions with their passages, the decision model's number, and the third "
+        "reading where it is in doubt. Nothing is published.",
+        "start": "prepare",
+        "tasks": [
+            {"id": "prepare", "task": "workspace.clone", "next": {"ok": "install"}},
+            {"id": "install", "task": "workspace.install", "next": {"ok": "bundle"}},
+            {"id": "bundle", "task": "change.collect", "next": {"ok": "review"}},
+            # Whatever the reader says ends the run but a pass, which is weighed.
+            {"id": "review", "task": "fix.review", "next": {"pass": "weigh"}},
+            {"id": "weigh", "task": "fix.verdict", "next": {"doubt": "third"}},
+            {"id": "third", "task": "fix.third", "next": {}},
         ],
         "budgets": {"minutes": 120},
     }

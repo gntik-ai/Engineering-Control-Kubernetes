@@ -86,6 +86,7 @@ from engineering_control.dashboard.schemas import (
     BudgetInput,
     BugCloseInput,
     BugEditInput,
+    BugFixInput,
     BugReportInput,
     BugSeveralInput,
     BugSuggestionInput,
@@ -116,6 +117,7 @@ from engineering_control.dashboard.schemas import (
     EvidencePreviewInput,
     EvidenceRunInput,
     ExecutionPlanInput,
+    FixModelsInput,
     FlowCheckInput,
     FlowCreateInput,
     FlowDraftInput,
@@ -207,6 +209,7 @@ from engineering_control.dashboard.schemas import (
     TaskInput,
     TriggerInput,
     TriggerUpdateInput,
+    WeighingMeasureInput,
     WorkspaceControlInput,
     WorkspaceDescription,
     WorkspaceImportStep,
@@ -2424,6 +2427,25 @@ def create_app(
             status_code=201,
         )
 
+    @app.get("/api/dashboard/projects/{name}/bugs/reading")
+    async def bug_reading_api(name: str, request: Request) -> Response:
+        """How a fix is read in this project: the models it names for that, and how the
+        reading did on the past fixes it was last tried on."""
+        return await documents_read(request, lambda: repo(request).weighing_measures.shown(name))
+
+    @app.post("/api/dashboard/projects/{name}/bugs/reading/measure")
+    async def measure_bug_reading_api(name: str, request: Request) -> Response:
+        """Try the reading of a fix on closed bugs whose fix is known: two runs a bug,
+        each with one agent's step. Nothing is published."""
+        return await project_change(
+            request,
+            WeighingMeasureInput,
+            lambda body: service(request).measure_weighing(name, body.bugs),
+            event="dashboard.bug_reading_measured",
+            subject=name,
+            status_code=201,
+        )
+
     @app.get("/api/dashboard/projects/{name}/bugs/numbers")
     async def bugs_numbers_api(name: str, request: Request) -> Response:
         """The project's bugs in numbers: open by severity and area, how old, how long a
@@ -2677,8 +2699,8 @@ def create_app(
         """Start the fix of a confirmed bug: the flow of the section Bugs runs for it."""
         return await project_change(
             request,
-            PlainChangeInput,
-            lambda _body: service(request).fix_bug(name, key),
+            BugFixInput,
+            lambda body: service(request).fix_bug(name, key, candidate=body.candidate),
             event="workspace.bug_fix_started",
             subject=name,
             status_code=201,
@@ -3543,6 +3565,30 @@ def create_app(
                 body.writer(),
             ),
             event="project.review_settings_changed",
+            subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/review-settings/fixes")
+    async def fix_models_api(name: str, request: Request) -> Response:
+        """The decision model that weighs a fix of this project's bugs and the third
+        model that reads one in doubt, and what can be chosen for each."""
+        return await documents_read(request, lambda: repo(request).review_settings.fixes(name))
+
+    @app.post("/api/dashboard/projects/{name}/review-settings/fixes")
+    async def fix_models_save_api(name: str, request: Request) -> Response:
+        def named(provider: str | None, model: str | None) -> tuple[str, str] | None:
+            return (provider or "", model.strip()) if model and model.strip() else None
+
+        return await project_change(
+            request,
+            FixModelsInput,
+            lambda body: asyncio.to_thread(
+                repo(request).review_settings.save_fixes,
+                name,
+                named(body.decision_provider, body.decision_model),
+                named(body.third_provider, body.third_model),
+            ),
+            event="project.fix_models_changed",
             subject=name,
         )
 

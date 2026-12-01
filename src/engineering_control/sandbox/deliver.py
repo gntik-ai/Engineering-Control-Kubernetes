@@ -149,6 +149,91 @@ CHECKER_SCHEMA: Final[dict[str, Any]] = {
     },
 }
 
+_FINDINGS: Final[dict[str, Any]] = CHECKER_SCHEMA["properties"]["findings"]
+# What the maker of a fix says before it changes anything: the cause, what it will
+# change file by file, how the bug's test will tell, and what else could be affected.
+FIX_PLAN_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["decision", "cause", "changes", "test", "risk", "blocked_reason"],
+    "properties": {
+        "decision": {"type": "string", "enum": ["PLAN", "BLOCKED"]},
+        "cause": {"type": "string"},
+        "changes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["file", "change"],
+                "properties": {"file": {"type": "string"}, "change": {"type": "string"}},
+            },
+        },
+        "test": {"type": "string"},
+        "risk": {"type": "string"},
+        "blocked_reason": {"type": "string"},
+    },
+}
+# What the reader of such a plan answers with.
+FIX_PLAN_PARTS: Final = ("cause", "changes", "test", "risk")
+FIX_PLAN_CHECK_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["decision", "summary", "objections"],
+    "properties": {
+        "decision": {"type": "string", "enum": ["ACCEPT", "REJECT", "BLOCKED"]},
+        "summary": {"type": "string"},
+        "objections": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["about", "description"],
+                "properties": {
+                    "about": {"type": "string", "enum": list(FIX_PLAN_PARTS)},
+                    "description": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+# The questions the reader of a fix answers, each with the answers it can give. The
+# first of each is the one a fix that can go on has.
+FIX_QUESTIONS: Final[dict[str, tuple[str, ...]]] = {
+    "cause": ("removes_the_cause", "hides_the_symptom", "neither"),
+    "test": ("is_the_bugs", "is_not_the_bugs", "no_test"),
+    "scope": ("what_the_fix_needs", "more_than_the_fix_needs"),
+    "breaks": ("nothing_seen", "could_break_something"),
+}
+
+
+def _fix_answer(answers: tuple[str, ...]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["answer", "file", "passage", "why"],
+        "properties": {
+            "answer": {"type": "string", "enum": list(answers)},
+            "file": {"type": "string"},
+            "passage": {"type": "string"},
+            "why": {"type": "string"},
+        },
+    }
+
+
+# What the reader of a fix answers with: the four questions, each with the passage of
+# the change the answer rests on, and then its decision.
+FIX_REVIEW_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["decision", "summary", *FIX_QUESTIONS, "findings"],
+    "properties": {
+        "decision": {"type": "string", "enum": ["PASS", "REQUEST_CHANGES", "BLOCKED"]},
+        "summary": {"type": "string"},
+        **{name: _fix_answer(answers) for name, answers in FIX_QUESTIONS.items()},
+        "findings": _FINDINGS,
+    },
+}
+
 # What an agent that only reports answers with.
 REPORT_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
@@ -415,8 +500,11 @@ def prepare_job(
     toolchain: Toolchain,
     commit: str | None = None,
     history: int = 0,
+    parent: bool = False,
 ) -> dict[str, Any]:
-    """Check out, install, and learn what already fails.
+    """Check out, install, and learn what already fails. With ``parent`` and a commit,
+    the commit before it is fetched too and named: what the commit changed can then be
+    read as a change.
 
     ``authorization`` is the header value git sends for this one clone. It is not written
     into the checkout: the remote is the plain address, and the token behind the header is
@@ -436,7 +524,7 @@ def prepare_job(
         clone = clone.replace(
             'git checkout --quiet -b "$BRANCH"',
             'git -c core.hooksPath=/dev/null -c "http.extraHeader=Authorization: '
-            '$AUTHORIZATION" fetch --quiet --depth 1 origin "$COMMIT" && '
+            f'$AUTHORIZATION" fetch --quiet --depth {2 if parent else 1} origin "$COMMIT" && '
             'git checkout --quiet -B "$BRANCH" FETCH_HEAD',
         )
         environment = {"COMMIT": commit}
@@ -458,6 +546,17 @@ def prepare_job(
             "timeout": 900,
         }
     ]
+    if commit is not None and parent:
+        # The commit before it: for a merge, the branch it was merged into.
+        commands.append(
+            {
+                "name": "parent",
+                "argv": ["git", "rev-parse", "--verify", "--quiet", "HEAD^1"],
+                "cwd": REPO,
+                "timeout": 60,
+                "allow_failure": True,
+            }
+        )
     if history > 0:
         commands.append(_history(repository, base_branch, authorization, history))
     commands += [

@@ -364,6 +364,26 @@ class PlainChangeInput(DashboardModel):
     csrf_token: str = Field(min_length=20, max_length=200)
 
 
+class BugFixInput(PlainChangeInput):
+    # The flow that is tried beside the section's own runs for the bug.
+    candidate: bool = False
+
+
+class WeighingMeasureInput(PlainChangeInput):
+    # On how many closed bugs the reading of a fix is tried: each is two runs.
+    bugs: int = Field(default=4, ge=1, le=20)
+
+
+class FixModelsInput(PlainChangeInput):
+    """The decision model that weighs a fix, and the third model that reads one in
+    doubt: each a provider and a model, or neither."""
+
+    decision_provider: str | None = Field(default=None, max_length=32)
+    decision_model: str | None = Field(default=None, max_length=200)
+    third_provider: str | None = Field(default=None, max_length=32)
+    third_model: str | None = Field(default=None, max_length=200)
+
+
 class EpicQueueInput(PlainChangeInput):
     epic: UUID
 

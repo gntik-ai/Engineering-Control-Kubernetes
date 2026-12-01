@@ -79,6 +79,7 @@ from engineering_control.db.models import (
     WorkspaceAction,
     WorkspaceSource,
 )
+from engineering_control.engine.builtin import CANDIDATE_OF
 from engineering_control.engine.library import document_in_force, plan_for_item, traits
 from engineering_control.flow_library import WORK_KINDS
 from engineering_control.github_app import GitHubApp, GitHubAppError
@@ -608,9 +609,23 @@ def _engine(db: Session, project: ProjectRecord) -> dict[str, Any]:
             "The flow of the section Bugs cannot run here. Assign “Fix a bug” to it "
             "under Engine, Flow assignment."
         )
+    # A flow that is tried beside the section's own: a fix can be started on it too.
+    beside = next(
+        (
+            other
+            for key, of in CANDIDATE_OF.items()
+            if found is not None
+            and of == found[0].key
+            and (other := document_in_force(db, key)) is not None
+        ),
+        None,
+    )
     return {
         "section": section.name if section is not None else None,
         "flow": {"key": found[0].key, "name": found[0].name} if found is not None else None,
+        "candidate": {"key": beside[0].key, "name": beside[0].name, "summary": beside[0].summary}
+        if beside is not None
+        else None,
         "refused": why,
         # Whether a fix shows the bug on staging first, which is what confirms a bug
         # that is new: the flow has that task and the project has a staging.
