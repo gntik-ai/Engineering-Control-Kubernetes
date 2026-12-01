@@ -50,6 +50,9 @@ LOG = structlog.get_logger(__name__)
 BUSY_WAITS: Final = (3.0, 15.0)
 REST_MINUTES: Final = 5
 MAX_WAIT: Final = 60.0
+# A run that waits in the line for as long as its turn takes waits for as long as the
+# provider asked, up to this.
+PATIENT_MAX_WAIT: Final = 900.0
 # The name a step's one question has, where questions are told apart by name.
 ONE: Final = "question"
 
@@ -302,14 +305,21 @@ class Models:
         besides: set[UUID],
         prefer: UUID | None = None,
         model: str | None = None,
+        asked: str = "",
     ) -> _Held | None:
-        """The account of that provider to ask with: the one the run asked with before,
-        or else the one unused longest, that has a key, is not paused and is not
-        resting."""
+        """The account of that provider to ask with, of those that have a key and are
+        not paused: the first whose lane has room, the one the run asked with before or
+        else the one unused longest. Where every lane is full, the question waits in the
+        first of them. An account whose lane is closed, because its provider said it is
+        busy, is taken only where no other is there, and only by an asker that waits for
+        as long as its turn takes or where it opens again within the minute: the
+        question then waits there until it opens."""
         kind = BY_KEY.get(provider)
         if kind is None or self.sealing_key is None:
             return None
         now = datetime.now(UTC)
+        asker = calls.who()
+        patient = bool(asker is not None and asker.patient)
         with self.sessions() as session:
             accounts = session.scalars(
                 select(ProviderAccount).where(
@@ -320,22 +330,38 @@ class Models:
                     ProviderAccount.state.in_(("ready", "unchecked", "limited")),
                 )
             ).all()
-            ready = [
+            usable = [
                 account
                 for account in accounts
-                if account.id not in besides
-                and (not model or model in (account.models or []))
-                and not (
-                    account.state == "limited"
-                    and account.limited_until is not None
-                    and _aware(account.limited_until) > now
-                )
+                if account.id not in besides and (not model or model in (account.models or []))
             ]
-            ready.sort(
+            closed = {
+                account.id: until
+                for account in usable
+                if (until := calls.closed_until(account, now)) is not None
+            }
+            full = {
+                account.id: calls.lane_full(session, account, asked or model or "", now)
+                for account in usable
+                if account.id not in closed
+            }
+            ready = sorted(
+                (account for account in usable if account.id not in closed),
                 key=lambda a: (
+                    full[a.id],
                     a.id != prefer,
                     _aware(a.last_used_at) if a.last_used_at else _EPOCH,
-                )
+                ),
+            )
+            # The lanes that are closed, the one that opens first before the others.
+            ready += sorted(
+                (
+                    account
+                    for account in usable
+                    if account.id in closed
+                    and (patient or (closed[account.id] - now).total_seconds() <= MAX_WAIT)
+                ),
+                key=lambda a: closed[a.id],
             )
             for account in ready:
                 try:
@@ -367,6 +393,13 @@ class Models:
         with self.sessions.begin() as session:
             account = session.get(ProviderAccount, account_id)
             if account is None:
+                return
+            if state == "ready" and calls.closed_until(account, now) is not None:
+                # A call that was out when the provider said it is busy came back: the
+                # lane stays closed for as long as the provider asked.
+                account.checked_at = now
+                if used:
+                    account.last_used_at = now
                 return
             account.state = state
             account.state_reason = reason[:300] if reason else None
@@ -456,20 +489,20 @@ class Models:
     async def _patient(
         self, held: _Held, model: str, question: Question, prompt: str, *, retry: bool = True
     ) -> Wire:
-        """One call to an account, with its ticket: when it was sent, when it came back
-        and how. Nothing waits for the ticket."""
+        """One call to an account, with its ticket: when it joined the account's lane,
+        when it was sent, when it came back and how. It is sent when its turn comes."""
         ticket = await asyncio.to_thread(
-            calls.sent, self.sessions, provider=held.provider.key, model=model, account=held.id
+            calls.joined, self.sessions, provider=held.provider.key, model=model, account=held.id
         )
         try:
-            wire = await self._waited(held, model, question, prompt, retry=retry)
+            wire = await self._waited(held, model, question, prompt, ticket, retry=retry)
         except WireError as error:
             used = error.metered
             await asyncio.to_thread(
                 calls.ended,
                 self.sessions,
                 ticket,
-                outcome=error.kind or "failed",
+                outcome="no_room" if isinstance(error, self._NoTurn) else error.kind or "failed",
                 tokens=used.read + used.written if used is not None else None,
             )
             raise
@@ -481,17 +514,84 @@ class Models:
         return wire
 
     async def _waited(
-        self, held: _Held, model: str, question: Question, prompt: str, *, retry: bool = True
+        self,
+        held: _Held,
+        model: str,
+        question: Question,
+        prompt: str,
+        ticket: UUID | None = None,
+        *,
+        retry: bool = True,
     ) -> Wire:
-        """One call, waiting and asking again while the provider is only busy."""
-        for wait in (*BUSY_WAITS, None) if retry else (None,):
+        """One call, sent when its turn in the account's lane comes, and sent again
+        while the provider is only busy.
+
+        A provider that says it is busy closes the lane for as long as it asked: nothing
+        else is sent to the account meanwhile, and the call that was refused is the first
+        to go when the time is over. That one call finds out whether the lane is open
+        again. An asker that waits in the line for as long as its turn takes is sent
+        again whether or not it asks twice otherwise: a refusal is not an answer."""
+        asker = calls.who()
+        patient = bool(asker is not None and asker.patient)
+        longest = PATIENT_MAX_WAIT if patient else MAX_WAIT
+        probe = False
+        for wait in (*BUSY_WAITS, None) if retry or patient else (None,):
+            await self._turn(ticket, held, question, probe=probe, patient=patient)
             try:
-                return await self._call(held, model, question, prompt, retry=retry)
+                wire = await self._call(held, model, question, prompt, retry=retry)
+                if probe:
+                    # The call that was refused was answered: the lane is open again.
+                    await asyncio.to_thread(calls.opened, self.sessions, held.id)
+                return wire
             except WireError as error:
                 if error.kind != "busy" or wait is None:
                     raise
-                await self._sleep(min(MAX_WAIT, max(wait, error.retry_after or 0.0)))
+                pause = min(longest, max(wait, error.retry_after or 0.0))
+                await asyncio.to_thread(
+                    calls.back, self.sessions, ticket, held.id, pause=pause, reason=error.detail
+                )
+                await self._sleep(pause)
+                probe = True
         raise AssertionError("unreachable")  # pragma: no cover
+
+    class _NoTurn(WireError):
+        """The call was never sent: the lane of its account had no room for it within
+        the time its asker waits. The provider said nothing, so the account is not
+        closed for it."""
+
+    async def _turn(
+        self, ticket: UUID | None, held: _Held, question: Question, *, probe: bool, patient: bool
+    ) -> None:
+        """Wait until the call may be sent: until the lane of its account is open, has
+        room, and it is this call's turn. An asker that does not wait for as long as its
+        turn takes gives up after a minute, as it does when the provider is busy."""
+        started = time.monotonic()
+        while True:
+            seen = calls.moves()
+            admitted, look_again = await asyncio.to_thread(
+                calls.enter,
+                self.sessions,
+                ticket,
+                held.id,
+                seconds=question.seconds,
+                probe=probe,
+            )
+            if admitted:
+                return
+            if look_again == calls.GONE:
+                raise self._NoTurn(
+                    "busy", f"{held.name} was paused or signed out while the call waited for it."
+                )
+            if not patient and time.monotonic() - started >= MAX_WAIT:
+                raise self._NoTurn(
+                    "busy", f"{held.name} took no more calls for a minute: it has no room now."
+                )
+            # Until a call of this process comes back, or the time to look again.
+            until = time.monotonic() + max(0.05, min(look_again, calls.POLL_SECONDS * 4))
+            # A ticket is written from a thread of its own, where no event of this loop
+            # may be set: the count of what moved is looked at instead.
+            while time.monotonic() < until and calls.moves() == seen:  # noqa: ASYNC110
+                await asyncio.sleep(0.05)
 
     # --- a question ----------------------------------------------------------------------
 
@@ -558,6 +658,7 @@ class Models:
                     model
                     if provider == "openrouter" or question.native_score is not None
                     else None,
+                    model,
                 )
                 if held is None:
                     break
@@ -676,9 +777,14 @@ class Models:
                         )
                         LOG.warning("model_key_refused", account=held.name)
                     elif error.kind == "busy":
-                        await asyncio.to_thread(
-                            self._learn, held.id, state="limited", reason=error.detail, rest=True
-                        )
+                        if not isinstance(error, self._NoTurn):
+                            await asyncio.to_thread(
+                                self._learn,
+                                held.id,
+                                state="limited",
+                                reason=error.detail,
+                                rest=True,
+                            )
                         busy.append(error.detail)
                     else:
                         # Another account cannot repair a declined or truncated request.

@@ -66,13 +66,13 @@ def test_a_question_to_an_api_account_leaves_a_ticket(world: Any) -> None:  # no
             raise said
         return said
 
-    models._waited = answer  # type: ignore[method-assign]
+    models._call = answer  # type: ignore[method-assign]
 
     async def ask() -> None:
         with calls.asking("connection_review", run=uuid4(), about="batch 3"):
             await models._patient(held, "gpt", ASKED, "p")
             with pytest.raises(WireError):
-                await models._patient(held, "gpt", ASKED, "p")
+                await models._patient(held, "gpt", ASKED, "p", retry=False)
         # Nobody named: the call is made all the same, and its ticket says so.
         answers.append(Wire("{}", "gpt", 1, 1, 0))
         await models._patient(held, "gpt", ASKED, "p")
@@ -91,12 +91,12 @@ def test_a_question_to_an_api_account_leaves_a_ticket(world: Any) -> None:  # no
         "batch 3",
         150,
     )
-    assert done.sent_at == done.joined_at and done.ended_at is not None
+    assert done.sent_at >= done.joined_at and done.ended_at is not None
     assert (busy.state, busy.outcome, busy.tokens) == ("failed", "busy", None)
     assert (unnamed.workflow, unnamed.state) == ("", "done")
     # A ticket that cannot be written never stops the call.
     nowhere = Models(None, b"k" * 32)  # type: ignore[arg-type]
-    nowhere._waited = answer  # type: ignore[method-assign]
+    nowhere._call = answer  # type: ignore[method-assign]
     answers.append(Wire("{}", "gpt", 1, 1, 0))
     assert asyncio.run(nowhere._patient(held, "gpt", ASKED, "p")).read == 1
 

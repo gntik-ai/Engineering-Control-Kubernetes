@@ -1201,6 +1201,12 @@ class Runs:
                         continue
                 if running + given.get(account.id, 0) >= account.max_concurrent:
                     continue
+                # A model that has a lane of its own on the account waits for that lane
+                # too: "this model, one at a time".
+                if step.account_id is None and calls.model_lane_full(
+                    session, account, wanted_model
+                ):
+                    continue
                 # The line: an account that has room goes to the call that joined
                 # first among those that would take it. A step that names its account
                 # is the administrator trying it, and does not wait behind the work.

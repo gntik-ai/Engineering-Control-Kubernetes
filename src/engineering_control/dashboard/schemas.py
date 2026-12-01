@@ -314,6 +314,11 @@ class AccountUpdateInput(DashboardModel):
     endpoint: str | None = Field(default=None, pattern=r"^[a-z]{2,20}$")
     # What a million tokens cost on each model: read, written, read again from the cache.
     prices: dict[str, dict[str, float | None]] | None = None
+    # The lane of an account with an API key: how many questions it takes at once.
+    questions_at_once: int | None = Field(default=None, ge=1, le=64)
+    # The models that have a lane of their own, each with how many calls it takes at
+    # once. All of them are given: a model left out has no lane of its own any more.
+    model_lanes: dict[str, int] | None = None
 
 
 class AccountSignInInput(DashboardModel):

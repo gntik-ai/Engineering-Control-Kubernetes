@@ -1238,6 +1238,12 @@ class ModelCall(UUIDPrimaryKey, Base):
     # While it waits: when it last asked for its turn (migration 0110). The line does
     # not hold a place for a call nobody asks for any more.
     seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the provider sent it back as busy (migration 0114): it waits again, in front
+    # of the calls that were never sent.
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # For a question that is out: until when it holds its place in the lane. One whose
+    # asker is gone gives the place back by itself at that time.
+    held_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ModelCallMark(Base):
@@ -2048,6 +2054,11 @@ class ProviderAccount(UUIDPrimaryKey, Timestamps, Base):
     catalog_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     models: Mapped[list[str] | None] = mapped_column(JSON)
     prices: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # The line of calls (migration 0114). How many questions an account with an API key
+    # takes at once; not set: the platform's own number. And the models of the account
+    # that have a lane of their own, narrower than the account's: ``{model: at once}``.
+    questions_at_once: Mapped[int | None] = mapped_column(Integer)
+    model_lanes: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     __table_args__ = (
         CheckConstraint(
             "state IN ('signed_out', 'unchecked', 'ready', 'limited', 'sign_in_required')",

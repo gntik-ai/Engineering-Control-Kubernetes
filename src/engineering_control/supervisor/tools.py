@@ -883,7 +883,10 @@ class Toolbox:
                         "paused",
                         "max_concurrent",
                         "limited_until",
+                        "questions_at_once",
+                        "model_lanes",
                     )
+                    if key in account
                 }
                 for account in self.accounts.listing()["items"]
             ]

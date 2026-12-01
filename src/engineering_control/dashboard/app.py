@@ -4974,6 +4974,8 @@ def create_app(
                 paused=body.paused,
                 endpoint=body.endpoint,
                 prices=body.prices,
+                questions_at_once=body.questions_at_once,
+                model_lanes=body.model_lanes,
             ),
             event="dashboard.account_changed",
             entity="account",

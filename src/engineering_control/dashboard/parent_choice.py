@@ -44,7 +44,7 @@ from engineering_control.db.models import (
 from engineering_control.models import calls
 from engineering_control.models.providers import family_of, maker
 from engineering_control.models.service import ModelError, Models, Question, Reply
-from engineering_control.models.subscriptions import SUBSCRIPTIONS, is_subscription
+from engineering_control.models.subscriptions import is_subscription
 
 log = logging.getLogger(__name__)
 
@@ -1058,41 +1058,53 @@ _TROUBLE: dict[UUID, int] = {}
 _WAIT: dict[UUID, float] = {}
 
 
-# However many sandboxes its accounts allow, no more questions than this are out to one
-# subscription at once.
+# However many its accounts allow, no more questions of one run than this are out to
+# one provider at once.
 AT_ONCE_MOST: Final = 8
+# How many of a run's records are looked at for one whose provider has room.
+LOOKED_PAST: Final = 60
 
 
-def room(db: Session, provider: str) -> int:
-    """How many sandboxes the accounts of a subscription allow at once: of those that
-    are signed in, not paused and not refused for now. It is the administrator's own
-    number, set on each account."""
+def rooms(db: Session) -> dict[str, int]:
+    """How many questions the accounts of each provider take at once: the sandboxes of
+    a subscription's accounts that are signed in, the lanes of the accounts that have an
+    API key; of those that are not paused and not closed for now. They are the
+    administrator's own numbers, set on each account."""
     now = datetime.now(UTC)
-    found = 0
+    found: dict[str, int] = {}
     for account in db.scalars(
         select(ProviderAccount).where(
-            ProviderAccount.provider == provider,
             ProviderAccount.archived_at.is_(None),
-            ProviderAccount.credential_generation > 0,
             ProviderAccount.paused.is_(False),
             ProviderAccount.state.in_(("unchecked", "ready", "limited")),
         )
     ):
-        limited = account.state == "limited" and (
-            account.limited_until is None or account.limited_until.replace(tzinfo=UTC) > now
-        )
-        found += 0 if limited else account.max_concurrent
-    return min(found, AT_ONCE_MOST)
+        if is_subscription(account.provider):
+            if account.credential_generation <= 0:
+                continue
+            limited = account.state == "limited" and (
+                account.limited_until is None or account.limited_until.replace(tzinfo=UTC) > now
+            )
+            wide = 0 if limited else account.max_concurrent
+        else:
+            if account.sealed_key is None:
+                continue
+            wide = 0 if calls.closed_until(account, now) is not None else calls.width_of(account)
+        found[account.provider] = found.get(account.provider, 0) + wide
+    return {provider: min(wide, AT_ONCE_MOST) for provider, wide in found.items()}
+
+
+def room(db: Session, provider: str) -> int:
+    """How many questions the accounts of one provider take at once (see ``rooms``)."""
+    return rooms(db).get(provider, 0)
 
 
 def _fits(db: Session, run: UUID, provider: str) -> bool:
-    """Whether a run that has a question out may put another: only to a subscription,
-    whose answers take a minute each, and only while it has fewer questions out or
-    waiting there than the subscription's accounts take at once. Which of the questions
-    of all runs are sent, and in what order, is the line's to say, where they wait for
-    an account: a run only keeps enough in it to take every turn it is given."""
-    if not is_subscription(provider):
-        return False
+    """Whether a run that has a question out may put another to that provider: only
+    while it has fewer questions out or waiting there than the provider's accounts take
+    at once. Which of the questions of all runs are sent, and in what order, is the
+    line's to say, where they wait for an account: a run only keeps enough in it to take
+    every turn it is given."""
     mine = db.scalar(
         select(func.count())
         .select_from(ChoiceReview)
@@ -1103,6 +1115,29 @@ def _fits(db: Session, run: UUID, provider: str) -> bool:
         )
     )
     return (mine or 0) < room(db, provider)
+
+
+def _affords(db: Session, spec: Any, run: ChoiceRun, provider: str, flying: int) -> bool:
+    """Whether a run that has questions out to accounts that are paid in dollars may put
+    another beside them without passing a limit in dollars.
+
+    A limit in dollars is checked before a question is asked, against what was paid: with
+    several out at once, what they cost is not paid yet. So each question out is counted
+    at twice what the run's questions cost on average so far, and another goes out only
+    while the run's own limit and the project's limit for a month would still hold. Until
+    its first answer came back the run does not know what a question costs, and asks one
+    at a time. A subscription is not paid by the question."""
+    if is_subscription(provider):
+        return True
+    back = run.priced + run.first_asked + run.judge_asked + run.third_asked
+    if not back:
+        return False
+    paid = _paid(run)
+    out = flying * 2 * paid / back
+    if in_dollars(spec):
+        return run.dollar_cap is None or paid + out < run.dollar_cap
+    total, _since = review_settings.spent(db, run.project_id)
+    return total + out < review_settings.of(db, run.project_id).dollars
 
 
 def _release(db: Session, now: datetime) -> None:
@@ -1166,8 +1201,8 @@ def _prepare(sessions: sessionmaker[Session]) -> _Call | str:
             .order_by(ChoiceRun.created_at, ChoiceRun.id)
         ).all()
         # Looked up once: a run that has as many questions in the line as any
-        # subscription takes at once is left alone, without a lock on it.
-        most = max((room(db, provider) for provider in SUBSCRIPTIONS), default=0)
+        # provider takes at once is left alone, without a lock on it.
+        most = max(rooms(db).values(), default=0)
         for key in sorted(asking, key=lambda run: out.get(run, 0)):
             if out.get(key, 0) >= max(most, 1):
                 continue
@@ -1201,7 +1236,7 @@ def _next(db: Session, key: UUID) -> _Call | str | None:
         _finish(db, run, "failed", "This kind of run is no longer known.")
         return _MOVED
     flying = out_of(run)
-    review = db.scalar(
+    waiting = db.scalars(
         select(ChoiceReview)
         .where(
             ChoiceReview.run_id == run.id,
@@ -1209,16 +1244,31 @@ def _next(db: Session, key: UUID) -> _Call | str | None:
             ChoiceReview.claimed_at.is_(None),
         )
         .order_by(ChoiceReview.created_at, ChoiceReview.id)
-        .limit(1)
-    )
-    if review is None:
+        .limit(LOOKED_PAST if flying else 1)
+    ).all()
+    if not waiting:
         if flying:
             # Everything left is out: it ends when that comes back.
             return None
         _finish(db, run, "complete")
         return _MOVED
-    if flying and not _fits(db, run.id, _asked_next(run, review)):
-        return None
+    review = waiting[0]
+    if flying:
+        # Each of the run's models waits in its own lane: a record whose next question
+        # goes to a provider that takes no more of this run now is looked past, so that
+        # the judge's lane being full does not hold the answers back.
+        fits: dict[str, bool] = {}
+        for found in waiting:
+            provider = _asked_next(run, found)
+            if provider not in fits:
+                fits[provider] = _fits(db, run.id, provider) and _affords(
+                    db, spec, run, provider, flying
+                )
+            if fits[provider]:
+                review = found
+                break
+        else:
+            return None
     scope = spec.scope(db, project)
     child = scope.record(review.child_id)
     if child is None:
@@ -1555,22 +1605,41 @@ def _settle(
             )
 
 
-async def tick(sessions: sessionmaker[Session], models: Models) -> bool:
-    """Ask one question of one run. Whether something was done."""
-    call = await asyncio.to_thread(_prepare, sessions)
-    if isinstance(call, str):
-        return call == _MOVED
-    if not await asyncio.to_thread(_admit, sessions, call):
-        return True
-    if call.asked.choices and is_subscription(call.asked.choices[0][0]):
-        # A subscription answers in a sandbox, which takes a minute: its run stays
-        # claimed while it is asked, and the other runs go on meanwhile.
-        task = asyncio.create_task(_asked(sessions, models, call))
-        _SLOW.add(task)
-        task.add_done_callback(_done)
-        return True
-    await _asked(sessions, models, call)
-    return True
+async def tick(sessions: sessionmaker[Session], models: Models, *, wait: bool = True) -> bool:
+    """Put the questions that may go out now. Whether something was done.
+
+    A question is asked in a task of its own: its record stays claimed while it is out,
+    and the other runs go on meanwhile. To a subscription it takes a minute in a sandbox;
+    to an API account it may wait its turn in the lane, and for as long as a provider
+    that said it is busy asked. So the worker waits for none (``wait`` False). Asked to
+    wait, as the tests do, the questions to API accounts of this pass are put side by
+    side and are back when it returns."""
+    together: list[_Call] = []
+    moved = False
+    while len(together) < AT_ONCE_MOST * 2:
+        call = await asyncio.to_thread(_prepare, sessions)
+        if isinstance(call, str):
+            moved = moved or call == _MOVED
+            break
+        moved = True
+        if not await asyncio.to_thread(_admit, sessions, call):
+            break
+        if not wait or (call.asked.choices and is_subscription(call.asked.choices[0][0])):
+            task = asyncio.create_task(_asked(sessions, models, call))
+            _SLOW.add(task)
+            task.add_done_callback(_done)
+            if not together:
+                return True
+            continue
+        together.append(call)
+    if together:
+        ended = await asyncio.gather(
+            *(_asked(sessions, models, call) for call in together), return_exceptions=True
+        )
+        for problem in ended:
+            if isinstance(problem, BaseException):
+                raise problem
+    return moved
 
 
 _SLOW: set[asyncio.Task[None]] = set()
@@ -1581,7 +1650,7 @@ _HELD: set[UUID] = set()
 def _done(task: asyncio.Task[None]) -> None:
     _SLOW.discard(task)
     if not task.cancelled() and task.exception() is not None:
-        log.error("A question to a subscription failed", exc_info=task.exception())
+        log.error("A question of a run failed", exc_info=task.exception())
 
 
 async def _asked(sessions: sessionmaker[Session], models: Models, call: _Call) -> None:
@@ -1620,7 +1689,7 @@ async def _answered(sessions: sessionmaker[Session], models: Models, call: _Call
 async def worker(sessions: sessionmaker[Session], models: Models) -> None:
     while True:
         try:
-            if await tick(sessions, models):
+            if await tick(sessions, models, wait=False):
                 continue
         except Exception:
             log.exception("A run that chooses parents failed")

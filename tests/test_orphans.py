@@ -414,7 +414,10 @@ def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow
                 )
             )
         with repo.sessions() as db:
-            assert parent_choice.room(db, "chatgpt") == 2 and parent_choice.room(db, "fixture") == 0
+            # An account with an API key takes four questions at once unless it says
+            # otherwise; a provider nobody has an account of takes none.
+            assert parent_choice.room(db, "chatgpt") == 2 and parent_choice.room(db, "fixture") == 4
+            assert parent_choice.room(db, "nobody") == 0
 
         def budget() -> tuple[int, int]:
             with repo.sessions() as db:

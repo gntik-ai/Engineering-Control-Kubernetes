@@ -467,7 +467,7 @@ def test_a_judge_answers_unseen_and_what_differs_goes_back_once(
             }
         )
         run(repo, readers)
-        assert readers.calls == [
+        expected = [
             ("analysis", 41, False),
             ("other", 41, False),
             ("analysis", 42, False),
@@ -479,6 +479,14 @@ def test_a_judge_answers_unseen_and_what_differs_goes_back_once(
             ("analysis", 43, True),
             ("analysis", 45, False),
         ]
+        # The questions about different issues go out side by side, so their order among
+        # each other is the line's; what is asked about one issue keeps its order.
+        assert sorted(readers.calls) == sorted(expected)
+        for number in (41, 42, 43, 45):
+            assert [call for call in readers.calls if call[1] == number] == [
+                call for call in expected if call[1] == number
+            ]
+        assert readers.calls[0] == expected[0], "one at a time until the first is paid"
         listed = client.get(BASE + "orphans", params={"page_size": 50}).json()
         done = listed["run"]
         assert (done["state"], done["done"], done["total"], done["failed"]) == ("complete", 4, 4, 0)

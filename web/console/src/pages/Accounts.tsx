@@ -310,6 +310,28 @@ function priceLines(prices: Record<string, ModelPrice> | undefined): string {
     .join('\n');
 }
 
+function laneLines(lanes: Record<string, number> | undefined): string {
+  return Object.entries(lanes ?? {})
+    .map(([model, wide]) => `${model}  ${wide}`)
+    .join('\n');
+}
+
+/** The lanes of single models: one model per line, then how many calls it takes at once. */
+function readLanes(text: string): { lanes: Record<string, number>; problem: string | null } {
+  const lanes: Record<string, number> = {};
+  for (const line of text.split('\n')) {
+    const words = line.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) continue;
+    const [model = '', amount = '1', ...more] = words;
+    const wide = Number(amount);
+    if (more.length || !Number.isInteger(wide) || wide < 1 || wide > 64) {
+      return { lanes, problem: `${model}: write how many calls it takes at once, from 1 to 64.` };
+    }
+    lanes[model] = wide;
+  }
+  return { lanes, problem: null };
+}
+
 function readPrices(text: string): { prices: Record<string, ModelPrice>; problem: string | null } {
   const prices: Record<string, ModelPrice> = {};
   for (const line of text.split('\n')) {
@@ -528,14 +550,29 @@ function EditAccountDialog({
   const [atOnce, setAtOnce] = useState(String(account.max_concurrent));
   const [endpoint, setEndpoint] = useState(account.endpoint ?? '');
   const [prices, setPrices] = useState(priceLines(account.prices));
+  const [questions, setQuestions] = useState(String(account.questions_at_once ?? 4));
+  const [lanes, setLanes] = useState(laneLines(account.model_lanes));
   const read = readPrices(prices);
+  const ownLanes = readLanes(lanes);
+  const wide = Number(questions);
+  const wideProblem =
+    api && (!Number.isInteger(wide) || wide < 1 || wide > 64) ? 'Write a number from 1 to 64.' : null;
   const { pending, problem, submit, reset } = useSubmit(
     () =>
       postJson<Account>(
         `accounts/${account.id}/update`,
         api
-          ? { name, prices: read.prices, ...(endpoint && endpoint !== account.endpoint ? { endpoint } : {}) }
-          : { name, max_concurrent: Number(atOnce) },
+          ? {
+              name,
+              prices: read.prices,
+              model_lanes: ownLanes.lanes,
+              // Left as it is while it is the number every account has.
+              ...(account.questions_at_once_set || wide !== (account.questions_at_once ?? 4)
+                ? { questions_at_once: wide }
+                : {}),
+              ...(endpoint && endpoint !== account.endpoint ? { endpoint } : {}),
+            }
+          : { name, max_concurrent: Number(atOnce), model_lanes: ownLanes.lanes },
       ),
     () => {
       onSaved();
@@ -548,6 +585,8 @@ function EditAccountDialog({
     setAtOnce(String(account.max_concurrent));
     setEndpoint(account.endpoint ?? '');
     setPrices(priceLines(account.prices));
+    setQuestions(String(account.questions_at_once ?? 4));
+    setLanes(laneLines(account.model_lanes));
     reset();
     // Only when it opens: the form shows the account as it is.
   }, [open]);
@@ -563,7 +602,7 @@ function EditAccountDialog({
             <DialogTitle>Change {account.name}</DialogTitle>
             <DialogDescription>
               {api
-                ? 'Its name, the address its key is used at, and what its models cost.'
+                ? 'Its name, the address its key is used at, how many questions it takes at once, and what its models cost.'
                 : 'Its name, and how many sandboxes may work with it at the same time.'}
             </DialogDescription>
           </DialogHeader>
@@ -589,6 +628,23 @@ function EditAccountDialog({
                     </FieldDescription>
                   </Field>
                 ) : null}
+                <Field>
+                  <FieldLabel>Questions at once</FieldLabel>
+                  <Input
+                    name="questions_at_once"
+                    className="w-24"
+                    inputMode="numeric"
+                    value={questions}
+                    onValueChange={setQuestions}
+                    maxLength={2}
+                  />
+                  <FieldDescription>
+                    Its lane: how many questions are out to this key at the same time. Four unless you say
+                    otherwise; the others wait their turn. When the provider says it is busy, nothing is sent
+                    for as long as it asked, whatever this number.
+                  </FieldDescription>
+                  {wideProblem ? <p className="text-[12px] text-destructive">{wideProblem}</p> : null}
+                </Field>
                 <Field>
                   <FieldLabel>What its models cost</FieldLabel>
                   <Textarea
@@ -628,12 +684,37 @@ function EditAccountDialog({
                 </FieldDescription>
               </Field>
             )}
+            <Field>
+              <FieldLabel>Models with a lane of their own</FieldLabel>
+              <Textarea
+                name="model_lanes"
+                className="font-mono text-[12px]"
+                value={lanes}
+                onValueChange={setLanes}
+                rows={2}
+                maxRows={8}
+                spellCheck={false}
+                placeholder={'model-name  1'}
+              />
+              <FieldDescription>
+                One model per line: its name as it is asked for, then how many calls to it may be out at once
+                through this account. “model-name 1” is that model, one at a time. A call waits for the model’s
+                lane and for the account’s; the other models are not held back. Empty: no model has its own.
+              </FieldDescription>
+              {ownLanes.problem ? <p className="text-[12px] text-destructive">{ownLanes.problem}</p> : null}
+            </Field>
           </DialogBody>
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" loading={pending} disabled={!name.trim() || (api && read.problem !== null)}>
+            <Button
+              type="submit"
+              loading={pending}
+              disabled={
+                !name.trim() || (api && read.problem !== null) || wideProblem !== null || ownLanes.problem !== null
+              }
+            >
               Save
             </Button>
           </DialogFooter>
@@ -756,7 +837,14 @@ function AccountRow({
           </div>
         ) : null}
       </TableCell>
-      <TableCell className={mono}>{api ? '' : account.max_concurrent}</TableCell>
+      <TableCell className={mono}>
+        {api ? (account.questions_at_once ?? '') : account.max_concurrent}
+        {Object.entries(account.model_lanes ?? {}).map(([model, wide]) => (
+          <div key={model} className="text-[12px] text-muted-foreground">
+            {model}: {wide}
+          </div>
+        ))}
+      </TableCell>
       <TableCell>
         <When value={account.last_used_at} />
       </TableCell>
@@ -964,7 +1052,7 @@ export function AccountsPage() {
                   account: r => r.name,
                   provider: r => r.provider_name,
                   state: r => r.paused ? 'Paused' : r.state,
-                  atOnce: r => r.kind === 'api' ? null : r.max_concurrent,
+                  atOnce: r => r.kind === 'api' ? (r.questions_at_once ?? null) : r.max_concurrent,
                   used: r => r.last_used_at,
                 }).map((account) => (
                       <AccountRow

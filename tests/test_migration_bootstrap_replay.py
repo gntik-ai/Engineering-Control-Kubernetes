@@ -92,7 +92,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0111 keeps what the administrator said of a run's place in the line.
     # 0112 keeps where a version of the supervisor's definition stands, and its cases.
     # 0113 keeps how Argo CD is read, and the environments of a project it deploys.
-    assert (head, parent) == ("0113", "0112")
+    # 0114 keeps how wide an API account's lane is, and the lanes of single models.
+    assert (head, parent) == ("0114", "0113")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -216,9 +217,14 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert {"retirement_search", "retirement_accepted"} <= replaced
     assert "project_deployments" in inspect(engine).get_table_names()
     assert "found" in {c["name"] for c in inspect(engine).get_columns("project_services")}
+    lanes = {"questions_at_once", "model_lanes"}
+    assert lanes <= {c["name"] for c in inspect(engine).get_columns("provider_accounts")}
+    command.downgrade(config, parent)
+    assert not lanes & {c["name"] for c in inspect(engine).get_columns("provider_accounts")}
+    assert "held_until" not in {c["name"] for c in inspect(engine).get_columns("model_calls")}
     environments = {"argo_connections", "project_environments"}
     assert environments <= set(inspect(engine).get_table_names())
-    command.downgrade(config, parent)
+    command.downgrade(config, "0112")
     assert not environments & set(inspect(engine).get_table_names())
     assert "supervisor_case_runs" in inspect(engine).get_table_names()
     command.downgrade(config, "0111")

@@ -106,7 +106,7 @@ Reported by the administrator on the list "Every link and proposal of this conne
 
 **What it was.** A run had one question out at a time. A subscription answers in a sandbox, which takes about a minute, and with a judge every record is asked about twice: a run of 2,000 records took more than a day. Several runs were already asked side by side; one run was not.
 
-**What it is.** The question that is out is kept with the record it asks about (migration 0107), not with the run. A run with nothing out may always ask, as before. A run that has a question out may put another only to a subscription, and only while the questions out to that subscription from all runs are fewer than its accounts allow sandboxes at once: the number set on each account under Accounts ("Sandboxes at once", 2 unless changed), counted over the accounts that are signed in, not paused and not refused for now, and never more than 8. Runs with nothing out come first, so what room there is beyond one question a run is shared. A model of an API account is asked one question at a time, as before.
+**What it is.** The question that is out is kept with the record it asks about (migration 0107), not with the run. A run with nothing out may always ask, as before. A run that has a question out may put another only to a subscription, and only while the questions out to that subscription from all runs are fewer than its accounts allow sandboxes at once: the number set on each account under Accounts ("Sandboxes at once", 2 unless changed), counted over the accounts that are signed in, not paused and not refused for now, and never more than 8. Runs with nothing out come first, so what room there is beyond one question a run is shared. A model of an API account was asked one question at a time until 1 December 2026; see "The lanes of API accounts" below.
 
 **What stays true.** Every question holds its tokens until it reports what it used. A run at its limit of tokens or dollars waits for what it has out and stops then. A run that is ended with questions out counts what they used when they come back and keeps no answer of them. A question that never comes back is given up after eight minutes: what it held goes back, and its record is asked again when the run is resumed. The page of a run says how many questions are out.
 
@@ -151,6 +151,20 @@ Routes: `GET` and `POST /api/dashboard/projects/{name}/staging`, `POST …/stagi
 - `reproduction.judged(said, runs)` is the verdict, from the two runs' last lines and exit codes; the agent's own answer only tells "does not show" from "cannot tell" when both runs show nothing.
 - The task has the catalogue flag `staging` (not `application`): a flow that has it starts for a project with no application address too, and the run carries the application only where one is set (`traits()["stages"]`).
 - `Staging.confirm` sets `bug_records.confirmed_at` when the bug shows; `bug_section.why_no_fix(…, confirms)` lets a new bug start where `_engine(...)["confirms"]`; `fix_of` and `triage_of` read `run.data["reproduction"]` for the standings `cannot_reproduce` and `needs_report`.
+
+## The lanes of API accounts (1 December 2026)
+
+**What it is for.** An API takes calls side by side, and until now every run asked an API account one question at a time. And when a provider said it was busy, every caller waited and asked again for itself: each asking one more call to a provider that had asked for fewer.
+
+**What it is.** An account with an API key is a lane, like a subscription's account (migration 0114):
+
+- It takes **four questions at once** unless it is given its own number under Accounts, Change, "Questions at once".
+- **A model can have a lane of its own,** narrower than the account's: "Models with a lane of their own", one model per line with how many calls at once ("model-name 1" is that model, one at a time). It holds for questions and for agents in sandboxes, on API keys and subscriptions.
+- **A provider that says it is busy closes the lane** for as long as it asked. Nothing is sent meanwhile; the call that was refused goes first when the time is over, and when it is answered the rest follow. A run waits and goes on by itself; it is no longer paused for the administrator because its account rested.
+- **A run puts its questions side by side,** as many as the lanes take, and each of its models (answer, judge, third) waits in its own lane.
+- **Limits in dollars hold as before:** what is out is counted at twice the run's average so far, and a run asks one at a time until its first answer is paid.
+
+The page "Calls" shows each lane's width, the models with their own, and when a lane is closed and why. The plan and what was tested are in `supervisor-queues-and-bug-flow.md`, "L3 as built".
 
 ## The plans
 

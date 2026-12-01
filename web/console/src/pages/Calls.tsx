@@ -23,6 +23,11 @@ type Lane = {
   kind: 'subscription' | 'api' | 'waiting';
   width: number | null;
   paused: boolean;
+  /** Its provider said it is busy: nothing is sent to it before then. */
+  closed_until: string | null;
+  closed_why: string | null;
+  /** The models that have a lane of their own, each with how many calls at once. */
+  model_lanes: Record<string, number>;
   out: number;
   waiting: number;
   calls: number;
@@ -258,7 +263,7 @@ function Runs({ runs, reload }: { runs: LineRun[] | undefined; reload: () => voi
 }
 
 /** The calls to models: what is out and what waits now, account by account, and what
- * the last day was like. Nothing is held back by this page yet. */
+ * the last day was like. */
 export function CallsPage() {
   const calls = useResource<Calls>(apiUrl('calls'), 5_000, { keepPreviousData: true });
   const data = calls.data;
@@ -266,9 +271,11 @@ export function CallsPage() {
     <Page title="Calls">
       <p className="text-[13px] text-muted-foreground">
         Every call to a model leaves a ticket here: who asked, which model through which account, when it was sent
-        and when it came back. A call to a subscription waits its turn: an account takes as many at once as it is
-        set to under Accounts (“Sandboxes at once”), and when one comes back the call whose turn it is is sent. A
-        call to an API key is not held back yet.
+        and when it came back. Every call waits its turn in the lane of its account: an account takes as many at once
+        as it is set to under Accounts (the sandboxes of a subscription, the questions of an API key, four unless
+        it says otherwise), and when one comes back the call whose turn it is is sent. A model can have a narrower
+        lane of its own. When a provider says it is busy, the lane is closed for as long as it asked; the call
+        that was refused goes first when it opens.
         {data && data.unnamed > 0
           ? ` ${whole(data.unnamed)} of the last day’s ${whole(data.counted)} calls did not say who asked.`
           : ''}
@@ -316,11 +323,26 @@ export function CallsPage() {
                           Paused
                         </Badge>
                       ) : null}
+                      {lane.closed_until ? (
+                        <div className="text-[12px] text-muted-foreground" title={lane.closed_why ?? undefined}>
+                          <Badge tone="warning" size="sm">
+                            Closed
+                          </Badge>{' '}
+                          until <When value={lane.closed_until} />: the provider said it is busy
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       {KIND[lane.kind]} · {lane.provider}
                     </TableCell>
-                    <TableCell className={mono + ' text-right'}>{lane.width ?? 'No limit'}</TableCell>
+                    <TableCell className={mono + ' text-right'}>
+                      {lane.width ?? ''}
+                      {Object.entries(lane.model_lanes ?? {}).map(([model, wide]) => (
+                        <div key={model} className="text-[12px] text-muted-foreground">
+                          {model}: {wide}
+                        </div>
+                      ))}
+                    </TableCell>
                     <TableCell className={mono + ' text-right'}>{whole(lane.out)}</TableCell>
                     <TableCell className={mono + ' text-right'}>{whole(lane.waiting)}</TableCell>
                     <TableCell className={mono + ' text-right'}>{whole(lane.calls)}</TableCell>

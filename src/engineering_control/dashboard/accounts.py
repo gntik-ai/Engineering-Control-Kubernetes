@@ -35,6 +35,7 @@ from engineering_control.dashboard.project_records import (
     ProjectNotFound,
 )
 from engineering_control.db.models import ProviderAccount
+from engineering_control.models import calls
 from engineering_control.models.pricelist import PriceList, renewed
 from engineering_control.models.providers import API_PROVIDERS, clean_prices, host_of
 from engineering_control.models.providers import BY_KEY as API_BY_KEY
@@ -293,9 +294,15 @@ def _row(account: ProviderAccount) -> dict[str, Any]:
                 for entry in (account.model_catalog or {}).values()
             ),
             "prices": dict(account.prices or {}),
+            # Its lane: how many questions it takes at once, and whether that is the
+            # number every account with an API key has unless it is given its own.
+            "questions_at_once": calls.width_of(account),
+            "questions_at_once_set": account.questions_at_once is not None,
         }
     return {
         **of_api,
+        # The models that have a lane of their own: "this model, one at a time".
+        "model_lanes": dict(account.model_lanes) if isinstance(account.model_lanes, dict) else {},
         "kind": kind.kind if kind else "subscription",
         "id": str(account.id),
         "name": account.name,
@@ -396,9 +403,27 @@ class Accounts:
         paused: bool | None = None,
         endpoint: str | None = None,
         prices: dict[str, Any] | None = None,
+        questions_at_once: int | None = None,
+        model_lanes: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self.sessions.begin() as session:
             account = self._one(session, account_id, lock=True)
+            if questions_at_once is not None:
+                if account.provider not in API_BY_KEY:
+                    raise ProjectInvalid(
+                        "Only an account with an API key takes questions side by side: a "
+                        "subscription's account takes as many as it serves sandboxes"
+                    )
+                if not 1 <= questions_at_once <= calls.WIDEST:
+                    raise ProjectInvalid(
+                        f"An account takes between 1 and {calls.WIDEST} questions at once"
+                    )
+                account.questions_at_once = questions_at_once
+            if model_lanes is not None:
+                try:
+                    account.model_lanes = calls.clean_lanes(model_lanes)
+                except ValueError as error:
+                    raise ProjectInvalid(str(error)) from error
             if endpoint is not None or prices is not None:
                 if account.provider not in API_BY_KEY:
                     raise ProjectInvalid("Only an account with an API key has an address or prices")

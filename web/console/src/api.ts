@@ -1115,6 +1115,12 @@ export interface Account {
   decision_models?: number;
   /** US dollars per million tokens, by model. */
   prices?: Record<string, ModelPrice>;
+  /** For an account with an API key: how many questions it takes at once, and whether
+   * that number is its own or the one every such account has. */
+  questions_at_once?: number;
+  questions_at_once_set?: boolean;
+  /** The models that have a lane of their own, each with how many calls at once. */
+  model_lanes?: Record<string, number>;
 }
 
 /** Questions handed to a provider as one batch: answered within hours, at a lower price. */
