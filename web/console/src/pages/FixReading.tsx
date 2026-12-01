@@ -230,14 +230,22 @@ export function BugReading({ project }: { project: string }) {
       <CardBody className="grid gap-3 text-sm">
         <p className="text-[13px] text-muted-foreground">
           In “Fix a bug, weighed” an agent of the other subscription reads the fix and answers four questions, each
-          with a passage that is checked to be in the change. What it passes is weighed by{' '}
+          with a passage that is checked to be in the change.{' '}
           {models.decision ? (
-            <span className="text-foreground">{shown(models.decision)}</span>
+            <>
+              What it passes is weighed by <span className="text-foreground">{shown(models.decision)}</span>, which
+              has to be {whole(models.sure)}% sure.{' '}
+            </>
           ) : (
-            'no decision model (none is named)'
+            'No decision model is named: what the reader passes stands. '
           )}
-          , which has to be {whole(models.sure)}% sure; what stays in doubt is read by{' '}
-          {models.third ? <span className="text-foreground">{shown(models.third)}</span> : 'no third model (none is named)'}.{' '}
+          {models.third ? (
+            <>
+              What stays in doubt is read by <span className="text-foreground">{shown(models.third)}</span>.{' '}
+            </>
+          ) : (
+            'No third model is named: a doubt goes to you as it is. '
+          )}
           <Link href={settings}>Choose the models under Reviews, Settings.</Link>
         </p>
         <p>

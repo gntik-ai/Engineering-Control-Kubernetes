@@ -1250,7 +1250,9 @@ class CollectChange:
                 "bundle_failed", f"The change could not be collected: {_tail(commands[-1])}"
             )
         paths = [str(file.get("path")) for file in bundle["files"]]
-        refused = deliver.protected_paths(paths)
+        # A fix of the past that is only read, in a measurement, is not an agent's change
+        # on its way to GitHub: what it touched is what it touched.
+        refused = [] if ctx.data.get("measure") else deliver.protected_paths(paths)
         if refused:
             return Failed(
                 "protected_files",
