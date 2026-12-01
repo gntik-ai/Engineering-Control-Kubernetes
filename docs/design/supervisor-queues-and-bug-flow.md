@@ -372,6 +372,8 @@ Done when: a model set to one at a time has never two calls out; a lane that was
 - **No room is not "busy".** An asker that does not wait in the line and finds no room for a minute is told so and is asked again later, as when a provider is busy; but the provider said nothing, so the account is not closed for it, and its ticket says "no_room". A question that waits and that nobody looked after for ten minutes (the process that asked was restarted) is closed as lost, and a question that is out holds its place for three times what it may take and a minute, not for ever.
 - **The page "Calls"** shows an API key's lane with its width, the models that have their own, and "Closed until" with the provider's words while it is closed.
 
+**Read on live after the deploy (image 34551c30, migration 0114), nothing pressed.** The four accounts with an API key (Anthropic, OpenAI, OpenRouter, Google) each show a lane four wide, the two subscriptions two; no model has a lane of its own, no lane is closed, nothing is out or waits. The pages Calls and Accounts answer without an error. No run asked an API account since, so the lanes have not carried a real call yet: the two runs of Falcone that are held are held for review tokens, and ask subscriptions.
+
 **Not as planned, and what is left.**
 
 - A subscription "that says until when it is limited" already closed its account for the steps in sandboxes (the launcher gives no step a limited account until that time); that is unchanged. What is new is the API side, and that the refused call goes first.
