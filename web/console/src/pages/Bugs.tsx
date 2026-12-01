@@ -28,6 +28,7 @@ import { BASE, RouterLink, automationUrl, navigate, queueUrl } from '../router';
 import { BugChecks, BugHelp } from './BugHelp';
 import { BugLinks } from './BugLinks';
 import { BugNumbers, SEVERE, SEVERITIES, type Narrowed, type Severity } from './BugNumbers';
+import { BugSuspects } from './BugSuspects';
 import { some, whole } from './ChoiceRun';
 
 type Triage =
@@ -1009,6 +1010,7 @@ export function BugsPage({ project }: { project: string }) {
           <BugHelp project={project} onChanged={done} />
           {data.can_report ? <BugChecks project={project} onChanged={done} /> : null}
           <BugNumbers project={project} onShow={show} />
+          <BugSuspects project={project} />
           {data.linked ? <BugLinks project={project} onChanged={reload} /> : null}
           <Card id="bug-list" className="scroll-mt-20">
             <CardHeader>

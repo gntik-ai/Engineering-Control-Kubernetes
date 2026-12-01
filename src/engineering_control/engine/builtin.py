@@ -467,6 +467,27 @@ COMMANDS_CHECK: Final = parse(
 )
 
 
+# What measuring the ranking of likely files runs: the clone, and one task that asks
+# the map of the code about every closed bug whose fix is known. No agent and no model
+# works in it. It is not a flow of the library: a run that measures carries it.
+MEASURE_SUSPECTS: Final = parse(
+    {
+        "format": FORMAT,
+        "key": "measure-suspects",
+        "name": "Measure where bugs are looked for",
+        "summary": "Clone the repository and ask the map of its code, for every closed "
+        "bug whose fix is known, which files the bug is most likely in: what the ranking "
+        "of likely files is then measured on. No agent works in it and no model is asked.",
+        "start": "prepare",
+        "tasks": [
+            {"id": "prepare", "task": "workspace.clone", "next": {"ok": "gather"}},
+            {"id": "gather", "task": "code.suspects_measured", "next": {}},
+        ],
+        "budgets": {"minutes": 120},
+    }
+)
+
+
 def summarise_code(
     *,
     provider: str,

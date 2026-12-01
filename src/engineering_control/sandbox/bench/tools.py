@@ -437,6 +437,22 @@ def named_paths(text: str, files: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+_MENTIONS: dict[str, dict[str, int]] = {}
+
+
+def mentions(term: str, files: dict[str, dict[str, Any]]) -> dict[str, int]:
+    """In which files a word is, and how often. Looked up once: when many questions are
+    asked of the same checkout, they share most of their words."""
+    if term not in _MENTIONS:
+        counts: dict[str, int] = {}
+        for line in git("grep", "-I", "-i", "-c", "-F", "-e", term, "--", ".").splitlines():
+            where, _, number = line.rpartition(":")
+            if where in files and number.isdigit():
+                counts[where] = int(number)
+        _MENTIONS[term] = counts
+    return _MENTIONS[term]
+
+
 def find(question: dict[str, Any]) -> dict[str, Any]:
     document = index()
     files: dict[str, dict[str, Any]] = document["files"]
@@ -469,11 +485,7 @@ def find(question: dict[str, Any]) -> dict[str, Any]:
             add(str(hint["path"]), amount, f"its summary speaks of {said}")
     used: list[dict[str, Any]] = []
     for term in terms_of(text):
-        counts: dict[str, int] = {}
-        for line in git("grep", "-I", "-i", "-c", "-F", "-e", term, "--", ".").splitlines():
-            where, _, number = line.rpartition(":")
-            if where in files and number.isdigit():
-                counts[where] = int(number)
+        counts = mentions(term, files)
         in_code = sum(1 for path in counts if path in code)
         # A word that is in a fifth of the code says nothing about where to look.
         common = in_code > max(40, total // 5)
@@ -560,6 +572,9 @@ def find(question: dict[str, Any]) -> dict[str, Any]:
                 "lines": files[path].get("lines", 0),
                 "test": files[path]["test"],
                 "why": why.get(path, []),
+                # What the file defines, where the question asks for it: what a reader
+                # that ranks the files by meaning is given beside the path.
+                **({"names": files[path].get("defs", [])[:NAMES]} if question.get("names") else {}),
             }
             for path in chosen
         ],
@@ -567,6 +582,54 @@ def find(question: dict[str, Any]) -> dict[str, Any]:
         "indexed": document["summary"],
         # How many commits said which files change together; none when the clone read none.
         "history": commits,
+    }
+
+
+NAMES = 40
+
+
+def _once(function: Any) -> Any:
+    """Keep what a reading of the checkout gave for the rest of this call."""
+    kept: dict[str, Any] = {}
+
+    def read(*given: Any) -> Any:
+        if "said" not in kept:
+            kept["said"] = function(*given)
+        return kept["said"]
+
+    return read
+
+
+def suspects(question: dict[str, Any]) -> dict[str, Any]:
+    """For each of many questions, the files it is most likely about: what ``find`` says
+    of each, the files told once. It is how a ranking of likely files is measured on
+    bugs whose fix is known: no model is asked, and the same checkout gives the same."""
+    limit = max(1, min(int(question.get("limit") or 40), 80))
+    # Nothing changes the checkout while this runs: its map and its history are read once.
+    globals()["index"], globals()["together"] = _once(index), _once(together)
+    cards: dict[str, dict[str, Any]] = {}
+    found: dict[str, list[list[Any]]] = {}
+    asked = [entry for entry in question.get("questions") or [] if isinstance(entry, dict)]
+    answer: dict[str, Any] = {}
+    for entry in asked[:600]:
+        answer = find({"text": str(entry.get("text") or ""), "limit": limit, "names": True})
+        listed = []
+        for file in answer["files"]:
+            cards.setdefault(
+                file["path"],
+                {"names": file.get("names", []), "test": file["test"], "lines": file["lines"]},
+            )
+            listed.append([file["path"], file["score"], (file["why"] or [""])[0]])
+        found[str(entry.get("key"))] = listed
+    every = index()["files"]
+    return {
+        "files": cards,
+        "found": found,
+        # Every path of the checkout that is code: a file a fix changed that is not
+        # among them is gone, and cannot be found by anything.
+        "code": sorted(path for path, entry in every.items() if entry["lang"]),
+        "indexed": answer.get("indexed") or index()["summary"],
+        "history": answer.get("history", 0),
     }
 
 
@@ -1216,10 +1279,11 @@ def apply(question: dict[str, Any]) -> dict[str, Any]:
 
 
 def main(arguments: list[str]) -> int:
-    known = ("find", "read", "index", "apply", "tests", "digest")
+    known = ("find", "read", "index", "apply", "tests", "digest", "suspects")
     if len(arguments) != 3 or arguments[0] not in known:
         print(
-            "usage: tools.py find|read|index|apply|tests|digest <question.json> <answer.json>",
+            "usage: tools.py find|read|index|apply|tests|digest|suspects "
+            "<question.json> <answer.json>",
             file=sys.stderr,
         )
         return 2
@@ -1235,12 +1299,15 @@ def main(arguments: list[str]) -> int:
         answer = tests(question)
     elif arguments[0] == "digest":
         answer = digest(question)
+    elif arguments[0] == "suspects":
+        answer = suspects(question)
     else:
         answer = {"indexed": index()["summary"]}
     os.makedirs(os.path.dirname(arguments[2]), exist_ok=True)
     with open(arguments[2], "w", encoding="utf-8") as handle:
         json.dump(answer, handle, separators=(",", ":"))
-    said = {key: value for key, value in answer.items() if key not in ("files", "ran", "gone")}
+    kept_out = ("files", "ran", "gone", "found", "code")
+    said = {key: value for key, value in answer.items() if key not in kept_out}
     print(json.dumps({**said, "files": len(answer.get("files", []))})[:4000])
     return 0
 

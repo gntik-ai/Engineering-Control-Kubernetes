@@ -53,6 +53,30 @@ BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,180}$")
 FILE_MODES = frozenset({"100644", "100755", "120000"})
 
 
+# How much of the record of a closed issue is read to find what fixed it, and how many of
+# the files that changed are kept.
+FIX_PAGES: Final = 3
+FIX_FILES: Final = 300
+
+
+def _fix_files(listed: Any) -> tuple[list[dict[str, Any]], bool]:
+    """The files of a commit or a pull request as they are kept: the path, what became
+    of it, and how many lines were added and removed."""
+    files: list[dict[str, Any]] = []
+    for entry in listed if isinstance(listed, list) else []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
+            continue
+        files.append(
+            {
+                "path": entry["filename"][:500],
+                "status": str(entry.get("status") or "modified")[:16],
+                "additions": int(entry.get("additions") or 0),
+                "deletions": int(entry.get("deletions") or 0),
+            }
+        )
+    return files[:FIX_FILES], len(files) > FIX_FILES
+
+
 class GitHubAppError(RuntimeError):
     """Something the administrator can read; never a token, a key or a response body."""
 
@@ -931,6 +955,106 @@ class GitHubApp:
         if not isinstance(merged, dict) or merged.get("merged") is not True:
             raise GitHubAppError("GitHub did not say that the pull request is merged")
         return str(made or "")
+
+    async def issue_fix(self, full_name: str, number: int) -> dict[str, Any] | None:
+        """How a closed issue was fixed, as GitHub's record of the issue says: the commit
+        that closed it, or else the merged pull request of the same repository that
+        names it, with the files that changed. None where the record names neither.
+
+        Read with a token that may read issues, pull requests and contents of that
+        repository and nothing else. Nothing is written."""
+        token = await self.repository_token(
+            full_name, {"issues": "read", "pull_requests": "read", "contents": "read"}
+        )
+        missing = f"{full_name} has no issue {number}"
+        try:
+            events: list[dict[str, Any]] = []
+            for page in range(1, FIX_PAGES + 1):
+                got = await self._request(
+                    "GET",
+                    f"/repos/{full_name}/issues/{number}/timeline",
+                    token=token,
+                    not_found=missing,
+                    params={"per_page": 100, "page": page},
+                )
+                listed = [entry for entry in got if isinstance(entry, dict)] if got else []
+                events += listed
+                if not isinstance(got, list) or len(got) < 100:
+                    break
+            closed_at, closing = None, None
+            merged: list[dict[str, Any]] = []
+            for event in events:
+                if event.get("event") == "closed":
+                    # An issue may be closed more than once: the last time counts.
+                    closed_at = str(event.get("created_at") or "") or None
+                    sha = str(event.get("commit_id") or "")
+                    closing = sha if COMMIT.fullmatch(sha) else None
+                elif event.get("event") == "cross-referenced":
+                    source = (event.get("source") or {}).get("issue") or {}
+                    pull = source.get("pull_request") or {}
+                    home = str((source.get("repository") or {}).get("full_name") or full_name)
+                    if (
+                        isinstance(source.get("number"), int)
+                        and pull.get("merged_at")
+                        and home.lower() == full_name.lower()
+                    ):
+                        merged.append(
+                            {
+                                "number": source["number"],
+                                "title": " ".join(str(source.get("title") or "").split())[:300],
+                                "merged_at": str(pull["merged_at"]),
+                            }
+                        )
+            if closing is not None:
+                commit = await self._request(
+                    "GET",
+                    f"/repos/{full_name}/commits/{closing}",
+                    token=token,
+                    not_found=f"{full_name} does not have the commit {closing[:12]}",
+                )
+                message = str(((commit or {}).get("commit") or {}).get("message") or "")
+                files, more = _fix_files((commit or {}).get("files"))
+                return {
+                    "source": "commit",
+                    "pull": None,
+                    "sha": closing,
+                    "title": " ".join(message.split("\n", 1)[0].split())[:300],
+                    "at": closed_at,
+                    "files": files,
+                    "more": more,
+                }
+            if not merged:
+                return None
+            # Of the pull requests that name the issue, the one merged last before the
+            # issue was closed; one merged after it did not close it.
+            before = [pull for pull in merged if not closed_at or pull["merged_at"] <= closed_at]
+            chosen = max(before or merged, key=lambda pull: (pull["merged_at"], pull["number"]))
+            files, more = [], False
+            for page in range(1, FIX_PAGES + 1):
+                got = await self._request(
+                    "GET",
+                    f"/repos/{full_name}/pulls/{chosen['number']}/files",
+                    token=token,
+                    not_found=f"{full_name} has no pull request {chosen['number']}",
+                    params={"per_page": 100, "page": page},
+                )
+                some, _cut = _fix_files(got)
+                files += some
+                if not isinstance(got, list) or len(got) < 100:
+                    break
+                more = page == FIX_PAGES
+            return {
+                "source": "pull",
+                "pull": chosen["number"],
+                "sha": None,
+                "title": chosen["title"],
+                "at": chosen["merged_at"],
+                "files": files[:FIX_FILES],
+                "more": more or len(files) > FIX_FILES,
+                "others": sorted(p["number"] for p in merged if p["number"] != chosen["number"]),
+            }
+        finally:
+            await self.revoke(token)
 
     async def _request(
         self,

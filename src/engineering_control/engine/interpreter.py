@@ -83,11 +83,14 @@ class Engine:
         agents: Agents | None = None,
         summaries: Summaries | None = None,
         staging: Staging | None = None,
+        ranker: Any = None,
     ) -> None:
         # The agents the administrator defined, for the tasks that name one.
         self.agents = agents
         self.runs = runs
-        self.services = Services(runs, github, backlog, Checkouts(github), summaries, staging)
+        self.services = Services(
+            runs, github, backlog, Checkouts(github), summaries, staging, ranker
+        )
         # Where a version of a flow other than the platform's own is read from.
         self.documents = documents
 

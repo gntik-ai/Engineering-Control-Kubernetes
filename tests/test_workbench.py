@@ -581,6 +581,9 @@ def test_three_tasks_look_at_code_in_the_workbench_without_an_agent() -> None:
     assert TASKS["code.run"].outcomes == ("passed", "failed")
     assert set(bench_tasks.BENCH) == {
         "code.find",
+        # Ranked there and on the platform: the map in the checkout, the rest outside.
+        "code.suspects",
+        "code.suspects_measured",
         "code.read",
         "code.run",
         "code.tests",

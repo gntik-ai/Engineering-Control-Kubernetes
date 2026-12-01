@@ -192,6 +192,14 @@ class DashboardService:
             )
         )
 
+    async def measure_suspects(self, project: str) -> dict[str, object]:
+        """Ask the map of the project's code about every closed bug whose fix is known."""
+        return await asyncio.to_thread(
+            lambda: self.repository.runs.start_suspects_measure(
+                project, toolchain=toolchain_for(project).as_dict()
+            )
+        )
+
     async def set_application(
         self,
         project: str,

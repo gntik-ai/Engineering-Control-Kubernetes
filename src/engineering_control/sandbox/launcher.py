@@ -30,6 +30,7 @@ from sqlalchemy.orm import sessionmaker
 from engineering_control.cluster import Cluster, ClusterError
 from engineering_control.config import Settings, get_settings
 from engineering_control.dashboard.backlog_items import BacklogItems
+from engineering_control.dashboard.ranking import Ranker
 from engineering_control.dashboard.staging import Staging
 from engineering_control.engine.agents import Agents
 from engineering_control.engine.evaluations import Evaluations
@@ -166,6 +167,7 @@ class Launcher:
         grant_key: bytes | None = None,
         models: Models | None = None,
         bench_transport: httpx.AsyncBaseTransport | None = None,
+        ranker: Any = None,
     ) -> None:
         # The sandbox a run keeps for its small jobs.
         self.workbench: Workbench | None = Workbench(
@@ -207,6 +209,8 @@ class Launcher:
             # What is installed on a project's staging is read where its password can
             # be opened: here, never in a sandbox.
             Staging(sessions, getattr(models, "sealing_key", None)) if sessions else None,
+            # The ranking service reads texts for the tasks that rank: no model is asked.
+            ranker,
         )
         self.flows: dict[str, Flow] = {
             "account_check": AccountCheck(),
@@ -1091,6 +1095,7 @@ async def serve(settings: Settings | None = None) -> None:
         backlog=BacklogItems(sessions),
         grant_key=read_grant_key(resolved.sandbox_egress_grant_key_file),
         models=Models(sessions, read_sealing_key(resolved.model_keys_key_file)),
+        ranker=Ranker(resolved.ranker_url) if resolved.ranker_url else None,
     )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

@@ -649,6 +649,44 @@ _TASKS: Final = (
         ),
     ),
     TaskType(
+        "code.suspects",
+        "Code",
+        "Where the bug most likely is",
+        "Ranks the files of the code by how likely the item's bug is in them, and leaves "
+        "the ten most likely, each with why, as a note for the agents after it; with them "
+        "the fixes of the closed bugs most like this one, where their fix is known. "
+        "Three readings are put together: the map of the code in the run's own checkout, "
+        "how close the report lies to each file, and the ranking service's second reader. "
+        "No model is asked, and the same report and checkout give the same ten. It is "
+        "where to start reading, not a finding.",
+        where="bench",
+        needs=("checkout",),
+        produces=("suspects",),
+        outcomes=("found", "none"),
+        params=(
+            Param(
+                "words",
+                "line",
+                "",
+                "Words to rank by beside the ones of the run's item.",
+                high=300,
+            ),
+        ),
+    ),
+    TaskType(
+        "code.suspects_measured",
+        "Code",
+        "Gather what the map says of past bugs",
+        "Asks the map of the code, for every closed bug of the project whose fix is "
+        "known, which files the bug is most likely in, and keeps the answers. The "
+        "platform then ranks them as it does for a new bug and counts how often a file "
+        "the fix changed is among the ten. No model is asked.",
+        where="bench",
+        needs=("checkout",),
+        produces=("candidates",),
+        outcomes=("gathered", "none"),
+    ),
+    TaskType(
         "code.read",
         "Code",
         "Read the files",

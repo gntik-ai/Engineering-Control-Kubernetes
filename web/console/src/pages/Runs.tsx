@@ -363,6 +363,52 @@ function DecideDialog({
   );
 }
 
+interface SuspectsFound {
+  files?: { place: number; path: string; why: string[] }[];
+  alike?: { number: number | null; title: string; pull: number | null; files: string[]; more_files?: number }[];
+}
+
+/** Where the bug most likely is, as a step ranked it: the files, and how bugs like it were fixed. */
+function Suspects({ found }: { found: SuspectsFound }) {
+  const files = found.files ?? [];
+  const alike = found.alike ?? [];
+  if (!files.length) return null;
+  return (
+    <div className="grid gap-2">
+      <div>
+        <div className="text-[12px] font-medium text-muted-foreground">Where the bug most likely is</div>
+        <ol className="mt-1 grid gap-0.5 text-[13px]">
+          {files.map((file) => (
+            <li key={file.path}>
+              <span className="text-muted-foreground">{file.place}. </span>
+              <span className="font-mono text-[12px] text-foreground">{file.path}</span>
+              {file.why.length ? <span className="text-muted-foreground"> · {file.why.join('; ')}</span> : null}
+            </li>
+          ))}
+        </ol>
+      </div>
+      {alike.length ? (
+        <div>
+          <div className="text-[12px] font-medium text-muted-foreground">Bugs like it that were fixed before</div>
+          <ul className="mt-1 grid gap-0.5 text-[13px]">
+            {alike.map((bug) => (
+              <li key={bug.number ?? bug.title}>
+                #{bug.number} {bug.title}
+                <span className="text-muted-foreground">
+                  {' '}
+                  · {bug.pull ? `pull request #${bug.pull}` : 'a commit'} ·{' '}
+                  <span className="font-mono text-[12px]">{bug.files.join(', ')}</span>
+                  {bug.more_files ? ` and ${bug.more_files} more` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function Step({ step, producer = false }: { step: RunStep; producer?: boolean }) {
   // The output of the step that is running, or that failed, is what one came to see.
   const [open, setOpen] = useState(step.state === 'running' || step.state === 'failed');
@@ -416,6 +462,7 @@ function Step({ step, producer = false }: { step: RunStep; producer?: boolean })
           </span>
         </div>
         {step.detail ? <p className="text-[13px] text-muted-foreground">{step.detail}</p> : null}
+        {step.output?.suspects ? <Suspects found={step.output.suspects as SuspectsFound} /> : null}
         {typeof step.output?.report === 'string' && step.output.report ? (
           <div>
             <div className="text-[12px] font-medium text-muted-foreground">What it reported</div>

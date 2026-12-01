@@ -1585,6 +1585,52 @@ class BugRecord(UUIDPrimaryKey, Timestamps, Base):
     __table_args__ = (UniqueConstraint("project_id", "item_id", name="uq_bug_records_item"),)
 
 
+class BugFix(Timestamps, Base):
+    """How a closed bug was fixed, as GitHub's record of its issue says (migration 0116):
+    the commit that closed it or the merged pull request that names it, and the files
+    that changed. Read, never typed. ``state`` is ``found``, ``none`` where the record
+    names neither, or ``failed`` where GitHub could not be read, which is tried again."""
+
+    __tablename__ = "bug_fixes"
+    # The backlog item that is the bug's issue.
+    item_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    state: Mapped[str] = mapped_column(String(8), index=True)
+    # ``commit`` or ``pull``.
+    source: Mapped[str | None] = mapped_column(String(8))
+    pull: Mapped[int | None] = mapped_column(Integer)
+    sha: Mapped[str | None] = mapped_column(String(40))
+    title: Mapped[str | None] = mapped_column(String(300))
+    fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The files that changed: path, what became of it, lines added and removed.
+    files: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    detail: Mapped[str | None] = mapped_column(String(300))
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SuspectMeasurement(UUIDPrimaryKey, Timestamps, Base):
+    """How well the ranking of likely files does on bugs whose fix is known (migration
+    0116): for a run that gathered what the map of the code says of each closed bug, how
+    often a file the fix changed is among the ten, by each way of ranking. ``state`` is
+    ``done`` or ``failed``."""
+
+    __tablename__ = "suspect_measurements"
+    project_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    # The run that gathered the candidates: one measurement of each.
+    run_id: Mapped[UUID] = mapped_column(Uuid, unique=True)
+    state: Mapped[str] = mapped_column(String(8))
+    detail: Mapped[str | None] = mapped_column(String(300))
+    # By way of ranking: on how many bugs, how often among the ten, the five, first.
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # For each bug: where the first file of its fix stands, by way of ranking.
+    cases: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ReviewSettings(UUIDPrimaryKey, Timestamps, Base):
     """What one project's reviews are set to (migration 0088): a limit in US dollars a
     month and since when it counts, the models that answer and judge unless a run says

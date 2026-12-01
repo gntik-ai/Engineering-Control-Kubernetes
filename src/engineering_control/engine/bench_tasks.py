@@ -13,9 +13,12 @@ import asyncio
 import json
 from typing import Any, Final
 
+from sqlalchemy import select
+
 from engineering_control import argo
 from engineering_control.dashboard.project_records import ProjectNotFound
 from engineering_control.dashboard.staging import StagingUnknown
+from engineering_control.engine import suspects
 from engineering_control.engine.catalogue import TASKS, loop_steps
 from engineering_control.engine.tasks import (
     Concluded,
@@ -42,6 +45,8 @@ RELATED_MINUTES: Final = 10
 # How much text of files the picker hands back at a time, in all its groups.
 DIGEST_CHARACTERS: Final = 1_200_000
 FOUND_KEPT: Final = 80
+# How long asking the map about every past bug may take.
+MEASURE_SECONDS: Final = 3000
 
 
 def tool_job(
@@ -170,6 +175,172 @@ class Find:
 def paths_of(value: Any) -> list[str]:
     """The paths a task names, as written on one line."""
     return [part for part in str(value or "").replace(",", " ").split() if part]
+
+
+def suspect_text(ctx: Context) -> str:
+    """What is known of the bug, as the files are ranked against it: the item's words,
+    and what was seen and tried where the bug was shown on staging."""
+    parts = [question_of(ctx)]
+    shown = ctx.data.get("reproduction")
+    if isinstance(shown, dict):
+        parts.append(str(shown.get("observed") or ""))
+        parts += [str(step) for step in shown.get("tried") or []][:20]
+    return "\n".join(part for part in parts if part.strip())[:QUESTION_CHARACTERS]
+
+
+class Suspects:
+    """Rank where the item's bug most likely is, and leave it as a note."""
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        question: dict[str, Any] = {
+            "text": suspect_text(ctx),
+            "limit": suspects.CANDIDATES,
+            "neighbours": True,
+            "names": True,
+        }
+        summaries = ctx.services.summaries
+        if summaries is not None and ctx.data.get("project"):
+            question["hints"] = await asyncio.to_thread(
+                summaries.hints, str(ctx.data["project"]), question["text"]
+            )
+        return _bench(tool_job("find", question, max_bytes=2_000_000))
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        found = _answer(commands, log, "find")
+        if isinstance(found, str):
+            return Failed("find_failed", f"The files could not be looked for: {found}")
+        files = [entry for entry in found.get("files") or [] if isinstance(entry, dict)]
+        if not files:
+            return Done("none", "none", "The map of the code names no file for this report.")
+        text, project = suspect_text(ctx), str(ctx.data.get("project") or "")
+        kept: dict[str, str] = {}
+        if ctx.services.summaries is not None and project:
+            said = await asyncio.to_thread(
+                ctx.services.summaries.of, project, [str(entry.get("path")) for entry in files]
+            )
+            kept = {path: str(entry.get("summary") or "") for path, entry in said.items()}
+        unread = ""
+        try:
+            orders = await suspects.ranked(ctx.services.ranker, text, files, summaries=kept)
+        except Exception as error:  # noqa: BLE001 - the map's own order stands without it
+            orders = await suspects.ranked(None, text, files)
+            unread = f" The ranking service could not be asked ({str(error)[:120]})."
+        method, order = suspects.best(orders)
+        listed = suspects.said(order, files, method)
+        alike: list[dict[str, Any]] = []
+        sessions = getattr(ctx.services.runs, "sessions", None)
+        item = await asyncio.to_thread(ctx.services.runs.item_of, ctx.item.run_id)
+        if sessions is not None and item is not None:
+            alike = await asyncio.to_thread(_alike, sessions, item)
+        # A task that is gone back to replaces what it said before.
+        earlier = [
+            note
+            for note in ctx.data.get("notes") or []
+            if isinstance(note, dict) and note.get("task") != ctx.node.id
+        ]
+        told = suspects.note(listed, alike, method)[: deliver.NOTE_CHARACTERS]
+        notes = [*earlier, {"task": ctx.node.id, "text": told}]
+        kept_out = {"files": listed, "alike": alike, "method": method}
+        return Done(
+            "found",
+            "found",
+            f"{len(listed)} files given, the most likely first: {listed[0]['path']}. "
+            f"{suspects.METHODS[method]}."
+            + (
+                f" {len(alike)} bug{' like it was' if len(alike) == 1 else 's like it were'} "
+                "fixed before."
+                if alike
+                else ""
+            )
+            + unread,
+            output={"suspects": kept_out, "candidates": len(files)},
+            data={"suspects": kept_out, "notes": notes[-deliver.NOTES_KEPT :]},
+        )
+
+
+def _cases(sessions: Any, project: str) -> list[dict[str, Any]]:
+    """The closed bugs of the project whose fix is known and changed code."""
+    from engineering_control.dashboard import bug_fixes
+    from engineering_control.db.models import ProjectRecord
+
+    with sessions() as db:
+        record = db.scalar(select(ProjectRecord).where(ProjectRecord.name == project))
+        return bug_fixes.cases(db, record.id) if record is not None else []
+
+
+class SuspectsMeasured:
+    """Ask the map of the code about every closed bug whose fix is known."""
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        sessions = getattr(ctx.services.runs, "sessions", None)
+        known = (
+            await asyncio.to_thread(_cases, sessions, str(ctx.data.get("project") or ""))
+            if sessions is not None
+            else []
+        )
+        if not known:
+            return _bench({"commands": [{"name": "nothing", "argv": ["true"]}]})
+        question = {
+            "questions": [{"key": case["key"], "text": case["text"]} for case in known],
+            "limit": suspects.CANDIDATES,
+        }
+        job = tool_job("suspects", question, max_bytes=16_000_000, seconds=MEASURE_SECONDS)
+        return _bench(job, seconds=MEASURE_SECONDS + 300)
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        sessions = getattr(ctx.services.runs, "sessions", None)
+        known = (
+            await asyncio.to_thread(_cases, sessions, str(ctx.data.get("project") or ""))
+            if sessions is not None
+            else []
+        )
+        if not known:
+            return Done(
+                "none",
+                "none",
+                "No closed bug of this project has a fix that is known and changed code.",
+            )
+        found = _answer(commands, log, "suspects")
+        if isinstance(found, str):
+            return Failed("gather_failed", f"The map could not be asked: {found}")
+        code = set(found.get("code") or [])
+        asked = found.get("found") or {}
+        gathered = []
+        for case in known:
+            if case["key"] not in asked:
+                # Closed, and its fix read, after the map was asked: the next time.
+                continue
+            gathered.append(
+                {
+                    "key": case["key"],
+                    "number": case["number"],
+                    "title": str(case["title"])[:200],
+                    # The files of its fix that are still code of the checkout: one that
+                    # is gone can be found by nothing.
+                    "fix": [path for path in case["fix"] if path in code],
+                    "gone": sum(path not in code for path in case["fix"]),
+                    "found": asked[case["key"]],
+                }
+            )
+        indexed = found.get("indexed") or {}
+        return Done(
+            "gathered",
+            "gathered",
+            f"The map was asked about {len(gathered)} closed bugs whose fix is known. It "
+            f"has {indexed.get('code', 0):,} files of code. The ranking is measured by the "
+            "console, which says the result under Bugs.",
+            output={"cases": gathered, "files": found.get("files") or {}, "indexed": indexed},
+        )
+
+
+def _alike(sessions: Any, item: Any) -> list[dict[str, Any]]:
+    """The closed bugs most like the run's item whose fix is known."""
+    from engineering_control.dashboard import bug_fixes
+    from engineering_control.db.models import BacklogItem
+
+    with sessions() as db:
+        bug = db.get(BacklogItem, item)
+        return bug_fixes.similar(db, bug.project_id, bug.id) if bug is not None else []
 
 
 class Read:
@@ -720,6 +891,8 @@ class StagingVersion:
 BENCH: Final[dict[str, SandboxTask]] = {
     "staging.version": StagingVersion(),
     "code.find": Find(),
+    "code.suspects": Suspects(),
+    "code.suspects_measured": SuspectsMeasured(),
     "code.read": Read(),
     "code.run": Run(),
     "code.tests": RelatedTests(),

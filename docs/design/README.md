@@ -180,6 +180,18 @@ The page "Calls" shows each lane's width, the models with their own, and when a 
 
 Left as it was: the evidence review holds when it prepares a call. The plan, what was tested and what is not as planned are in `supervisor-queues-and-bug-flow.md`, "L4 as built".
 
+## How closed bugs were fixed, and where a bug is looked for (1 December 2026)
+
+**What it is for.** An agent that fixes a bug started from the top of the repository. Where bugs like it were mended before, and which files the report most likely means, was known to nobody.
+
+**What it is.**
+
+- **How a closed bug was fixed** is read from GitHub's record of its issue, by itself: the commit that closed it or the merged pull request that names it, and the files that changed (migration 0116). Nothing is typed and nothing is written to GitHub.
+- **"Where the bug most likely is"**, a task for flows: the ten most likely files with why, and the fixes of the three closed bugs most like this one, left as a note for the agents after it. Ranked from the map of the code, how close the report lies to each file, and a second reader; no model is asked.
+- **"Measure on past fixes"**, on the Bugs page under "Where a bug is looked for": how often a file a past fix changed is among the ten, by each way of ranking.
+
+The task is not in the flow "Fix a bug" yet: what of Q3 is put in force is decided from its comparison. The plan and what was tried are in `supervisor-queues-and-bug-flow.md`, "Q3, first part, as built".
+
 ## The plans
 
 | Plan | About | Built |

@@ -15,6 +15,7 @@ from engineering_control.dashboard.auth import PasswordService
 from engineering_control.dashboard.auto_checks import AutoChecks
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.bring_over import BringOver
+from engineering_control.dashboard.bug_fixes import BugFixes
 from engineering_control.dashboard.bug_section import BugSection
 from engineering_control.dashboard.bug_triage import BugTriage
 from engineering_control.dashboard.bugs import Bugs
@@ -65,6 +66,7 @@ from engineering_control.dashboard.session_store import (
 from engineering_control.dashboard.signals import Signals
 from engineering_control.dashboard.staging import Staging
 from engineering_control.dashboard.structure import Structure
+from engineering_control.dashboard.suspect_measures import SuspectMeasures
 from engineering_control.dashboard.workspace_import import WorkspaceImports
 from engineering_control.dashboard.workspace_issues import WorkspaceIssueInventory
 from engineering_control.dashboard.workspace_metrics import WorkspaceMetrics
@@ -254,6 +256,8 @@ class DashboardRepository:
         self.tasks = TaskLibrary(self.sessions, self.flows)
         self.agents = Agents(self.sessions, self.flows)
         self.summaries = Summaries(self.sessions)
+        self.bug_fixes = BugFixes(self.sessions)
+        self.suspect_measures = SuspectMeasures(self.sessions)
         self.evaluations = Evaluations(self.sessions, self.runs)
         self.budgets = Budgets(self.sessions)
         self.queues = Queues(self.sessions, self.runs, self.budgets)

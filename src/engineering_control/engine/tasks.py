@@ -61,6 +61,9 @@ class Services:
     summaries: Summaries | None = None
     # The projects' staging environments, read from Argo CD.
     staging: Staging | None = None
+    # The ranking service, where the installation has one: it reads texts, no model
+    # is asked.
+    ranker: Any = None
 
 
 @dataclass

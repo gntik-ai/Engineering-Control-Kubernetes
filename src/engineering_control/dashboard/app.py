@@ -33,6 +33,7 @@ from engineering_control.cluster import Cluster, ClusterError
 from engineering_control.config import Settings, get_settings
 from engineering_control.dashboard import (
     bug_checks,
+    bug_fixes,
     bug_numbers,
     doc_inventory,
     evidence_verdicts,
@@ -43,6 +44,7 @@ from engineering_control.dashboard import (
     scorer,
     signals,
     stats,
+    suspect_measures,
 )
 from engineering_control.dashboard.auth import (
     LOGIN_CSRF_COOKIE,
@@ -693,7 +695,23 @@ def create_app(
                 keepers.append(asyncio.create_task(scorer.worker(resolved_repository.scorer)))
                 keepers.append(asyncio.create_task(keep_reorganization_fresh(resolved_repository)))
                 keepers.append(asyncio.create_task(keep_agreed_applied(resolved_repository)))
+            # What a run gathered about past bugs is ranked and counted as it ends; the
+            # ranking service reads the texts where the installation has one.
+            keepers.append(
+                asyncio.create_task(
+                    suspect_measures.worker(
+                        resolved_repository.suspect_measures,
+                        Ranker(resolved.ranker_url) if resolved.ranker_url else None,
+                    )
+                )
+            )
             if resolved_github is not None:
+                # How the closed bugs were fixed is read from GitHub, a few at a time.
+                keepers.append(
+                    asyncio.create_task(
+                        bug_fixes.worker(resolved_repository.bug_fixes, resolved_github)
+                    )
+                )
                 # The documentation of each project is read when its branch moved.
                 keepers.append(
                     asyncio.create_task(
@@ -2385,6 +2403,25 @@ def create_app(
             lambda: repo(request).bug_section.listing(
                 name, state, search, sort, page, page_size, severity, area, mark
             ),
+        )
+
+    @app.get("/api/dashboard/projects/{name}/bugs/suspects")
+    async def bug_suspects_api(name: str, request: Request) -> Response:
+        """How many closed bugs have a fix that is known, and how well the ranking of
+        likely files does on them."""
+        return await documents_read(request, lambda: repo(request).suspect_measures.shown(name))
+
+    @app.post("/api/dashboard/projects/{name}/bugs/suspects/measure")
+    async def measure_bug_suspects_api(name: str, request: Request) -> Response:
+        """Start a run that asks the map of the code about every closed bug whose fix is
+        known. No agent works in it and no model is asked."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _body: service(request).measure_suspects(name),
+            event="dashboard.bug_suspects_measured",
+            subject=name,
+            status_code=201,
         )
 
     @app.get("/api/dashboard/projects/{name}/bugs/numbers")

@@ -94,7 +94,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0113 keeps how Argo CD is read, and the environments of a project it deploys.
     # 0114 keeps how wide an API account's lane is, and the lanes of single models.
     # 0115 keeps what a call holds when it is sent, and the switch that empties the line.
-    assert (head, parent) == ("0115", "0114")
+    # 0116 keeps how a closed bug was fixed.
+    assert (head, parent) == ("0116", "0115")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -220,10 +221,14 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert "found" in {c["name"] for c in inspect(engine).get_columns("project_services")}
     lanes = {"questions_at_once", "model_lanes"}
     assert lanes <= {c["name"] for c in inspect(engine).get_columns("provider_accounts")}
+    fixes = {"bug_fixes", "suspect_measurements"}
+    assert fixes <= set(inspect(engine).get_table_names())
+    command.downgrade(config, parent)
+    assert not fixes & set(inspect(engine).get_table_names())
     holds = {"hold", "held", "hold_key"}
     assert holds <= {c["name"] for c in inspect(engine).get_columns("model_calls")}
     assert "model_line" in inspect(engine).get_table_names()
-    command.downgrade(config, parent)
+    command.downgrade(config, "0114")
     assert not holds & {c["name"] for c in inspect(engine).get_columns("model_calls")}
     assert "model_line" not in inspect(engine).get_table_names()
     command.downgrade(config, "0113")
