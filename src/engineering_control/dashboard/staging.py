@@ -278,6 +278,29 @@ class Staging:
             raise StagingUnknown(problem or "Staging could not be read.")
         return found
 
+    def confirm(self, project: str, item_id: Any) -> bool:
+        """The bug showed on staging: it is confirmed by that, where nobody confirmed it
+        before. Its severity stays the administrator's to give."""
+        with self.sessions.begin() as db:
+            record = active_project(db, project)
+            item = db.get(BacklogItem, item_id) if item_id else None
+            if item is None or item.project_id != record.id:
+                return False
+            if not issue_types.is_bug(db, record.id, item.id):
+                return False
+            bug = db.scalar(
+                select(BugRecord).where(
+                    BugRecord.project_id == record.id, BugRecord.item_id == item.id
+                )
+            )
+            if bug is None:
+                bug = BugRecord(project_id=record.id, item_id=item.id)
+                db.add(bug)
+            if bug.confirmed_at is not None:
+                return False
+            bug.confirmed_at = datetime.now(UTC)
+            return True
+
     def seen(self, project: str, item_id: Any, found: dict[str, Any]) -> bool:
         """Fill a bug's "Seen in" from what is installed, where nobody said it yet."""
         with self.sessions.begin() as db:
@@ -299,6 +322,19 @@ class Staging:
                 return False
             bug.seen_in = argo.said(found)[:200]
             return True
+
+
+def has_staging(db: Session, project: ProjectRecord) -> bool:
+    """Whether a bug of the project can be shown on staging: an application of Argo CD
+    is named for it, and somebody said where the application answers."""
+    return bool(project.application_url) and (
+        db.scalar(
+            select(ProjectEnvironment.id).where(
+                ProjectEnvironment.project_id == project.id, ProjectEnvironment.name == STAGING
+            )
+        )
+        is not None
+    )
 
 
 def require_environment(db: Session, project: ProjectRecord) -> ProjectEnvironment:

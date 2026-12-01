@@ -102,7 +102,10 @@ def _admit(
             left.append(_left(item, "held", str(held)))
         elif kind == "bug":
             refused = engine["refused"] or bug_section.why_no_fix(
-                item, records.get(item.id), bug_section.fix_of(item, fixes.get(item.id))
+                item,
+                records.get(item.id),
+                bug_section.fix_of(item, fixes.get(item.id)),
+                engine["confirms"],
             )
             if refused:
                 left.append(_left(item, "bug_not_ready", str(refused)))

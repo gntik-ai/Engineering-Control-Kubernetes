@@ -666,6 +666,19 @@ class StagingVersion:
                 found, problem = await staging.read(project), None
             except (StagingUnknown, ProjectNotFound) as error:
                 found, problem = None, str(error) or "The project has no staging."
+        if found is not None and not (ctx.data.get("application") or {}).get("url"):
+            # Read, and kept; but no step of this run can look at it.
+            problem = (
+                "Staging is named, but nobody said where its application answers, so no "
+                "step can look at it. Say so on the project's page, in the card Application."
+            )
+            return Done(
+                "unknown",
+                "unknown",
+                problem,
+                output={"staging": argo.said(found), "why": problem},
+                data={"staging": None},
+            )
         if found is None or staging is None:
             return Done(
                 "unknown",

@@ -2339,6 +2339,8 @@ def create_app(
             "new",
             "confirmed",
             "in_progress",
+            "cannot_reproduce",
+            "needs_report",
             "fixed",
             "duplicate",
             "wont_fix",

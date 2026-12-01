@@ -145,6 +145,13 @@ Routes: `POST /api/dashboard/supervisor/cases` (`again`, `aside`) and `POST /api
 
 Routes: `GET` and `POST /api/dashboard/projects/{name}/staging`, `POST …/staging/read`, `POST /api/dashboard/argo`, `POST /api/dashboard/argo/forget`.
 
+**Whether a bug shows there** (`engine/reproduction.py`, task `staging.reproduce` in `engine/tasks.py`, prompt `staging_reproducer`).
+
+- The step's job: clear the script's folder, the agent (a reader: what it changes in the checkout is reset), then two commands `again 1` and `again 2` that run the script the agent left at `/workspace/.run/staging/reproduce.cjs`, and one that hands the script back.
+- `reproduction.judged(said, runs)` is the verdict, from the two runs' last lines and exit codes; the agent's own answer only tells "does not show" from "cannot tell" when both runs show nothing.
+- The task has the catalogue flag `staging` (not `application`): a flow that has it starts for a project with no application address too, and the run carries the application only where one is set (`traits()["stages"]`).
+- `Staging.confirm` sets `bug_records.confirmed_at` when the bug shows; `bug_section.why_no_fix(…, confirms)` lets a new bug start where `_engine(...)["confirms"]`; `fix_of` and `triage_of` read `run.data["reproduction"]` for the standings `cannot_reproduce` and `needs_report`.
+
 ## The plans
 
 | Plan | About | Built |

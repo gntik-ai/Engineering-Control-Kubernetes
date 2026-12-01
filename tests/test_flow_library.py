@@ -72,6 +72,7 @@ def test_a_document_says_what_its_items_do_and_its_drawing_is_not_what_it_says()
         "produces": True,
         "publishes": False,
         "browses": False,
+        "stages": False,
     }
     assert library.section_action(audit) == "Start an audit"
     assert library.section_action(BUILTIN["deliver-issue"]) is None

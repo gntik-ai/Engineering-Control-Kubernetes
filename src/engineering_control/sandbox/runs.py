@@ -579,7 +579,9 @@ class Runs:
                 raise ProjectInvalid(
                     "Say where the project's application runs first, on the project's page"
                 )
-            if traits(document)["browses"]:
+            if traits(document)["browses"] or (
+                traits(document)["stages"] and project.application_url
+            ):
                 common = {**common, "application": application_of(project)}
             if mode == "scope":
                 run.data = {

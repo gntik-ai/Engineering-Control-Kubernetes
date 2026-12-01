@@ -30,7 +30,16 @@ import { BugLinks } from './BugLinks';
 import { BugNumbers, SEVERE, SEVERITIES, type Narrowed, type Severity } from './BugNumbers';
 import { some, whole } from './ChoiceRun';
 
-type Triage = 'new' | 'confirmed' | 'in_progress' | 'fixed' | 'duplicate' | 'wont_fix' | 'closed';
+type Triage =
+  | 'new'
+  | 'confirmed'
+  | 'in_progress'
+  | 'cannot_reproduce'
+  | 'needs_report'
+  | 'fixed'
+  | 'duplicate'
+  | 'wont_fix'
+  | 'closed';
 type PartKey = 'happens' | 'expected' | 'steps' | 'seen_in';
 interface Overview {
   repository: string | null;
@@ -47,6 +56,8 @@ interface Overview {
     section: string | null;
     flow: { key: string; name: string } | null;
     refused: string | null;
+    /** A fix shows the bug on the project's staging first, which confirms a bug that is new. */
+    confirms?: boolean;
     ready: number;
   };
 }
@@ -65,6 +76,19 @@ interface Fix {
   waits: boolean;
   pull_request: { number: number; url: string | null; merged: boolean } | null;
   not_reproduced: boolean;
+  /** The last fix ended because the bug showed neither on staging nor in a test. */
+  cannot_reproduce?: boolean;
+  /** The last fix ended because it could not be told whether the bug shows on staging. */
+  cannot_tell?: boolean;
+  /** What staging said in the last run, where the run asked it. */
+  staging?: {
+    outcome: 'shows' | 'does_not_show' | 'cannot_tell';
+    why: string | null;
+    observed: string | null;
+    tried: string[];
+    missing: string | null;
+    version: string | null;
+  } | null;
   in_progress: boolean;
   says: string;
   /** Why a fix cannot be started now; null when it can. */
@@ -105,7 +129,7 @@ interface Listing {
   page: number;
   pages: number;
 }
-type Shown = 'open' | 'new' | 'confirmed' | 'in_progress' | 'closed' | '';
+type Shown = 'open' | 'new' | 'confirmed' | 'in_progress' | 'cannot_reproduce' | 'needs_report' | 'closed' | '';
 type Sort = 'newest' | 'oldest' | 'updated' | 'severity';
 type Reason = 'fixed' | 'wont_fix' | 'duplicate';
 
@@ -113,6 +137,8 @@ const STATE_TONE: Record<Triage, 'success' | 'info' | 'neutral' | 'warning'> = {
   new: 'warning',
   confirmed: 'info',
   in_progress: 'info',
+  cannot_reproduce: 'warning',
+  needs_report: 'warning',
   fixed: 'success',
   duplicate: 'neutral',
   wont_fix: 'neutral',
@@ -632,7 +658,11 @@ function Row({
         />
       ) : null}
       {fix && fix.says ? (
-        <p className={fix.waits || fix.not_reproduced ? 'text-foreground' : 'text-muted-foreground'}>
+        <p
+          className={
+            fix.waits || fix.not_reproduced || fix.cannot_tell ? 'text-foreground' : 'text-muted-foreground'
+          }
+        >
           {fix.says}{' '}
           {fix.run ? (
             <Link href={`${BASE}/run?id=${fix.run.id}`}>{fix.under_way ? 'See the run' : 'The run'}</Link>
@@ -646,6 +676,30 @@ function Row({
             </>
           ) : null}
         </p>
+      ) : null}
+      {fix?.staging && !fix.under_way ? (
+        <details className="text-muted-foreground">
+          <summary>
+            On staging{fix.staging.version ? ` (${fix.staging.version})` : ''}:{' '}
+            {fix.staging.outcome === 'shows'
+              ? 'the bug shows'
+              : fix.staging.outcome === 'does_not_show'
+                ? 'the bug does not show'
+                : 'it could not be told'}
+          </summary>
+          <div className="mt-2 grid gap-1">
+            {fix.staging.why ? <p>{fix.staging.why}</p> : null}
+            {fix.staging.observed ? <p>What was seen: {fix.staging.observed}</p> : null}
+            {fix.staging.tried.length ? (
+              <ol className="list-decimal pl-5">
+                {fix.staging.tried.map((step, place) => (
+                  <li key={place}>{step}</li>
+                ))}
+              </ol>
+            ) : null}
+            {fix.staging.missing ? <p>What the report lacks: {fix.staging.missing}</p> : null}
+          </div>
+        </details>
       ) : null}
       {open ? (
         <div className="grid gap-1 rounded-md bg-muted/40 p-3 text-foreground">
@@ -916,9 +970,13 @@ export function BugsPage({ project }: { project: string }) {
                 ) : (
                   <>
                     <p className="text-muted-foreground">
-                      A fix is started from a confirmed bug, with <span className="text-foreground">Fix</span> on its
-                      row. The bug goes to the section {data.fixing.section} of the engine, and that section&rsquo;s
-                      flow runs: <span className="text-foreground">{data.fixing.flow?.name}</span>.{' '}
+                      A fix is started from {data.fixing.confirms ? 'an open bug, new or confirmed' : 'a confirmed bug'},
+                      with <span className="text-foreground">Fix</span> on its row. The bug goes to the section{' '}
+                      {data.fixing.section} of the engine, and that section&rsquo;s flow runs:{' '}
+                      <span className="text-foreground">{data.fixing.flow?.name}</span>.{' '}
+                      {data.fixing.confirms
+                        ? 'It first finds out whether the bug shows on this project’s staging: a script says so, and the platform runs it twice more without an agent. A bug that shows there is confirmed by that; one that cannot be told waits for its reporter. '
+                        : ''}
                       {data.fixing.flow?.key === 'fix-bug'
                         ? 'It writes a test that fails because of the bug, fixes the bug so that the test passes, and waits for your word before a pull request is opened. The bug is fixed when you merge that pull request on GitHub. A bug no test can show says so. '
                         : ''}
@@ -927,8 +985,10 @@ export function BugsPage({ project }: { project: string }) {
                     <div className="flex flex-wrap items-center gap-3">
                       <span className="text-foreground">
                         {data.fixing.ready
-                          ? `${some(data.fixing.ready, 'confirmed bug waits', 'confirmed bugs wait')} for a fix.`
-                          : 'No confirmed bug waits for a fix.'}
+                          ? data.fixing.confirms
+                            ? `A fix can be started for ${some(data.fixing.ready, 'open bug', 'open bugs')}.`
+                            : `${some(data.fixing.ready, 'confirmed bug waits', 'confirmed bugs wait')} for a fix.`
+                          : `No ${data.fixing.confirms ? 'open' : 'confirmed'} bug waits for a fix.`}
                       </span>
                       {data.fixing.ready > 1 ? (
                         <Button size="sm" variant="secondary" loading={starting === 'queue'} onClick={queue}>
@@ -964,6 +1024,18 @@ export function BugsPage({ project }: { project: string }) {
                     ['new', `New (${whole(states.new ?? 0)})`],
                     ['confirmed', `Confirmed (${whole(states.confirmed ?? 0)})`],
                     ['in_progress', `In progress (${whole(states.in_progress ?? 0)})`],
+                    ...((states.cannot_reproduce ?? 0)
+                      ? ([['cannot_reproduce', `Cannot reproduce (${whole(states.cannot_reproduce ?? 0)})`]] as [
+                          Shown,
+                          string,
+                        ][])
+                      : []),
+                    ...((states.needs_report ?? 0)
+                      ? ([['needs_report', `Wait for their reporter (${whole(states.needs_report ?? 0)})`]] as [
+                          Shown,
+                          string,
+                        ][])
+                      : []),
                     ['closed', `Closed (${whole(data.counts.closed)})`],
                     ['', 'All'],
                   ]}

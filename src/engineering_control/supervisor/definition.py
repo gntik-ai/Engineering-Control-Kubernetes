@@ -466,7 +466,8 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "enhancement development, so a request that covers both makes two queues. The "
         "platform says what type each issue is, by its tags and its place in the plan, "
         "and leaves out what may not be worked on: an issue with no type yet, a closed one, one in "
-        "another queue, a bug that is not confirmed. Every issue left out is returned "
+        "another queue, a bug that is not confirmed and that no staging can show. Every "
+        "issue left out is returned "
         "with the reason: say them to the administrator. The queues are drafts: nothing "
         "runs until they are started. Give the reason for the order as a whole and, for "
         "each item, why it stands where it does: what it depends on, its risk, its "
@@ -885,9 +886,11 @@ DEFAULT_SKILLS: Final[tuple[dict[str, Any], ...]] = (
             "items that will run is better than one of thirty.\n"
             "4. Tell the administrator what was made, in what order and why, and every "
             "issue that was left out with its reason. An issue with no type yet waits to "
-            "be classified; a bug that is not confirmed waits for its severity. The "
-            "queues are drafts: the administrator starts them, reorders them or discards "
-            "them. Start one yourself only if they asked."
+            "be classified. A bug that is not confirmed waits for its severity, unless "
+            "the project has a staging the bug can be shown on: then include it, and "
+            "showing it there is what confirms it. The queues are drafts: the "
+            "administrator starts them, reorders them or discards them. Start one "
+            "yourself only if they asked."
         ),
         "enabled": True,
     },
@@ -1004,6 +1007,26 @@ FORMER_BODIES: Final[dict[str, tuple[str, ...]]] = {
         "better than one of thirty.\n"
         "4. Tell the administrator the order and why. The queue is a draft: they "
         "start it, reorder it or discard it. Start it yourself only if they asked.",
+        # As it read between the first part of Q1 and staging (1 December 2026).
+        "When asked what to work on next, or to queue up work:\n"
+        "1. Read the open items of the project (list_items) and what is already "
+        "queued or running (list_queues, list_runs). Leave out items that are in a "
+        "queue, have a run under way, or have no section whose flow can run.\n"
+        "2. Order by, first, what other items depend on; then what is small and safe "
+        "before what is large or risky; then what the administrator said matters "
+        "most. When you cannot tell, keep the backlog's order and say so.\n"
+        "3. Make the queues (make_queue) with one reason for the whole order and one "
+        "per item. Give it the issues the request is about, bugs and enhancements "
+        "alike: it makes a queue for bug fixing and one for enhancement development, "
+        "and never puts the two in one. Do not say yourself what type an issue is and "
+        "do not leave issues out because you think they are of the wrong type: the "
+        "platform reads their type from their tags. Keep it short: a queue of five "
+        "items that will run is better than one of thirty.\n"
+        "4. Tell the administrator what was made, in what order and why, and every "
+        "issue that was left out with its reason. An issue with no type yet waits to "
+        "be classified; a bug that is not confirmed waits for its severity. The "
+        "queues are drafts: the administrator starts them, reorders them or discards "
+        "them. Start one yourself only if they asked.",
     ),
 }
 

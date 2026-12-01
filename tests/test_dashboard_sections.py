@@ -250,7 +250,8 @@ def test_the_brief_is_what_the_supervisor_reads(tmp_path: Path) -> None:
             "What belongs here: Bugs: something that should work and does not.",
             "- Signing in fails when the session cookie has expired.",
             "belongs here without further judgement: bug, defect, regression.",
-            "Flow: Fix a bug. Write a test that fails because of the bug",
+            "Flow: Fix a bug. Show the bug on the project's staging where it has one, write "
+            "a test that fails because of the bug",
         ):
             assert part in bugs, part
         ui_audit = brief[brief.index("## UI audit") : brief.index("## UX audit")]

@@ -128,7 +128,6 @@ FIX_BUG: Final = Process(
             "In the version installed on staging: it shows, it does not, or it cannot be "
             "told. What does not show there and at the head of the default branch ends "
             "here as “Cannot reproduce”.",
-            built=False,
         ),
         Step(
             "test",

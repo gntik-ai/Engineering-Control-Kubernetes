@@ -19,7 +19,6 @@ def test_a_step_may_be_taken_only_with_what_it_needs() -> None:
     assert fix.missing("confirm", {"deployed"}) == ("script",)
     # What is decided and not built yet says so.
     assert [step.key for step in fix.steps if not step.built] == [
-        "reproduce",
         "checks",
         "merge",
         "deploy",

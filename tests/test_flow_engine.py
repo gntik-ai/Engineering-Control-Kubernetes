@@ -147,7 +147,7 @@ def test_every_task_of_the_catalogue_says_what_it_is() -> None:
 
 def test_every_task_an_agent_works_in_takes_a_model_and_a_reasoning_level() -> None:
     agents = [task for task in TASKS.values() if task.account]
-    assert len(agents) == 12
+    assert len(agents) == 13
     for task in agents:
         param = next((p for p in task.params if p.name == "models"), None)
         assert param is not None and param.kind == "models" and param.default == {}, task.key

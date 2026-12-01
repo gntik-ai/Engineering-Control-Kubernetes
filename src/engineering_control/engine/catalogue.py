@@ -107,6 +107,9 @@ class TaskType:
     loops: bool = False
     approval: bool = False  # the administrator decides here
     application: bool = False  # it looks at the project's running application in a browser
+    # It looks at the project's staging where the project has one: unlike ``application``
+    # it does not keep a flow from starting for a project that has none.
+    staging: bool = False
     needs: tuple[str, ...] = ()
     produces: tuple[str, ...] = ()
     outcomes: tuple[str, ...] = ("ok",)
@@ -136,6 +139,7 @@ class TaskType:
             "loops": self.loops,
             "approval": self.approval,
             "application": self.application,
+            "staging": self.staging,
             "needs": list(self.needs),
             "produces": list(self.produces),
             "outcomes": list(self.outcomes),
@@ -499,6 +503,28 @@ _TASKS: Final = (
         "bench",
         produces=("staging",),
         outcomes=("read", "unknown"),
+    ),
+    TaskType(
+        "staging.reproduce",
+        "Staging",
+        "Reproduce on staging",
+        "An agent is given the bug, what is installed on staging and where staging "
+        "answers, and finds out whether the bug shows there. It writes one script that "
+        "says so by itself, against the application's own hosts and with the test "
+        "identity; it can change nothing in the repository and has no rights in the "
+        "cluster. The platform then runs the script twice more without the agent: only "
+        "a script that says the bug shows both times, with the same line, counts as "
+        "showing it. It ends one of three ways: the bug shows, it does not show, or it "
+        "cannot be told, with what was tried and what the report lacks. A bug that "
+        "shows is confirmed by that.",
+        "sandbox",
+        account=True,
+        staging=True,
+        needs=("checkout", "staging"),
+        produces=("reproduction",),
+        outcomes=("shows", "does_not_show", "cannot_tell"),
+        params=(_PROVIDERS, _MODELS, _MINUTES),
+        prompt="staging_reproducer",
     ),
     TaskType(
         "workspace.checkout",

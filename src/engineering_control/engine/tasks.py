@@ -25,6 +25,7 @@ from engineering_control.agent_models import flags
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.project_records import ProjectNotFound, application_host
 from engineering_control.dashboard.staging import Staging
+from engineering_control.engine import reproduction
 from engineering_control.engine.catalogue import (
     AUDITING,
     CHECKS_MINUTES,
@@ -1418,6 +1419,114 @@ def _browsing(ctx: Context, plan: Plan) -> Plan:
     )
 
 
+class Reproduce:
+    """Whether the bug shows on the project's staging. An agent leaves a script that
+    says so; the platform runs it twice more in the same sandbox, without the agent,
+    and what those two runs say is what counts (``engine/reproduction.py``)."""
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        data = ctx.data
+        issue = _about(data)
+        prompt = ctx.prompt(
+            {
+                "application": data.get("application"),
+                "repository": data["repository"],
+                "subject": deliver.subject(data.get("issue") or issue, data["repository"]),
+                "issue": issue,
+                "staging": data.get("staging"),
+            }
+        )
+        plan = _reader(ctx, lease, prompt, reproduction.SCHEMA)
+        url = str((data.get("application") or {}).get("url") or "")
+        again = {
+            "argv": [
+                "bash",
+                "-c",
+                f"test -f {reproduction.SCRIPT} || exit 97; exec node {reproduction.SCRIPT}",
+            ],
+            "cwd": reproduction.FOLDER,
+            "env": {**deliver.TOOLS, "APPLICATION_URL": url},
+            "timeout": reproduction.RUN_SECONDS,
+            "echo": 20_000,
+            "allow_failure": True,
+        }
+        job = {
+            **plan.job,
+            "commands": [
+                # What an earlier try left is not this try's script.
+                {
+                    "name": "clear",
+                    "argv": [
+                        "bash",
+                        "-euc",
+                        f"rm -rf {reproduction.FOLDER} && mkdir -p {reproduction.FOLDER}",
+                    ],
+                    "timeout": 30,
+                },
+                *plan.job.get("commands", []),
+                # The platform's own two runs of the script, after the agent is gone.
+                {**again, "name": "again 1"},
+                {**again, "name": "again 2"},
+                {
+                    "name": "script",
+                    "argv": ["cat", reproduction.SCRIPT],
+                    "timeout": 30,
+                    "echo": reproduction.SCRIPT_CHARACTERS,
+                    "allow_failure": True,
+                },
+            ],
+        }
+        seconds = plan.deadline_seconds + 2 * reproduction.RUN_SECONDS
+        return _browsing(ctx, dataclasses.replace(plan, job=job, deadline_seconds=seconds))
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        answer, instead = _answer(ctx, commands, who="The agent that was to show the bug")
+        if answer is None:
+            return instead or Failed("no_answer", "The agent gave no answer.")
+        by_name = {str(command.get("name")): command for command in commands}
+        runs = [by_name[name] for name in ("again 1", "again 2") if name in by_name]
+        said = str(answer.get("answer") or "")
+        outcome, why, how = reproduction.judged(said, runs)
+        kept = by_name.get("script") or {}
+        script = str(kept.get("stdout") or "") if kept.get("exit_code") == 0 else ""
+        summary = _words(answer.get("summary"), 700)
+        missing = _words(answer.get("missing"), 500)
+        found = {
+            "outcome": outcome,
+            # What the two runs said, or why they say nothing.
+            "why": why,
+            "runs": how,
+            # What the agent said, which decides nothing by itself.
+            "said": said,
+            "summary": summary,
+            "observed": _words(answer.get("observed"), 500),
+            "tried": [_words(step, 300) for step in (answer.get("tried") or [])[:30]],
+            "missing": missing,
+            "staging": (ctx.data.get("staging") or {}).get("version"),
+            # Kept for the last check, after the fix is deployed.
+            "script": script[: reproduction.SCRIPT_CHARACTERS] if outcome == "shows" else "",
+        }
+        if outcome == "shows" and not ctx.dry and ctx.services.staging is not None:
+            # Shown on staging, the bug is one to be dealt with: that confirms it.
+            item_id = await asyncio.to_thread(ctx.services.runs.item_of, ctx.item.run_id)
+            if item_id is not None:
+                await asyncio.to_thread(
+                    ctx.services.staging.confirm, str(ctx.data.get("project") or ""), item_id
+                )
+        detail = {
+            "shows": f"The bug shows on staging. {why}",
+            "does_not_show": f"The bug does not show on staging. {why}",
+            "cannot_tell": f"{why}" + (f" What the report lacks: {missing}" if missing else ""),
+        }[outcome]
+        return Done(
+            outcome,
+            outcome,
+            detail[:900],
+            output={key: value for key, value in found.items() if key != "script"},
+            data={"reproduction": found},
+        )
+
+
 class Audit:
     async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
         data = ctx.data
@@ -1865,6 +1974,7 @@ SANDBOX: Final[dict[str, SandboxTask]] = {
     # prompt and what the step may reach follow from that.
     "agent.audit_application": Audit(),
     "agent.verify_application": Verify(),
+    "staging.reproduce": Reproduce(),
     "agent.discover": Discover(),
     "agent.review_proposals": ReviewProposals(),
 }

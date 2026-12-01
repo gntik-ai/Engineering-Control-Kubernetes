@@ -263,12 +263,12 @@ def test_a_task_keeps_what_is_installed_and_says_where_a_bug_was_seen(tmp_path: 
             db.flush()
             bug_id, other_id = bug.id, other.id
 
-        def ctx(item: UUID, dry: bool = False) -> Any:
+        def ctx(item: UUID, dry: bool = False, reached: str = "https://shop.example.com/") -> Any:
             return SimpleNamespace(
                 services=SimpleNamespace(
                     staging=repo.staging, runs=SimpleNamespace(item_of=lambda _run: item)
                 ),
-                data={"project": P},
+                data={"project": P, **({"application": {"url": reached}} if reached else {})},
                 item=SimpleNamespace(run_id=item),
                 dry=dry,
             )
@@ -282,6 +282,12 @@ def test_a_task_keeps_what_is_installed_and_says_where_a_bug_was_seen(tmp_path: 
         assert connect(client).status_code == 200
         assert post(client, P, "staging", application="shop-staging").status_code == 200
 
+        # Read, but nobody said where the application answers: no step could look at
+        # it, so the flow goes on as for a project with no staging, and says why.
+        unreached = asyncio.run(task.conclude(ctx(bug_id, reached=""), [], ""))
+        assert unreached.outcome == "unknown" and "where its application answers" in (
+            unreached.detail
+        )
         read = asyncio.run(task.conclude(ctx(bug_id), [], ""))
         assert (read.outcome, read.detail) == (
             "read",

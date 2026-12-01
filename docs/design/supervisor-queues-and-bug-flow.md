@@ -167,7 +167,39 @@ Done when: for the first project, the console shows what is installed on staging
 - **On the project's page, the card "Staging":** connect Argo CD, name the application, "Save and read", "Read again". It shows what is installed and from where, the images, and the hosts Argo CD names that a sandbox may not reach yet, with one button that adds them to the application's hosts. A reading that fails says why and leaves what was read before, said to be from then.
 - **Task "What is installed on staging"** (`staging.version`): a task of a flow with no agent. The platform reads Argo CD as above and the run keeps the reading for the tasks after it. Where the run is about a bug nobody said where it was seen, the bug's "Seen in" is filled ("falcone-staging: sha-eabbbb0 (deployed from a7f1d7b1)"). A project with no staging, or one that cannot be read just now, goes on by the outcome "unknown" with the reason. The password never enters a sandbox: the task asks the sandbox for nothing but to be there.
 
-**Still to build in Q2.** The task "Reproduce on staging" with its three answers and the check that runs the script again without an agent; the bug state "Cannot reproduce"; the flow "Fix a bug" with staging before the test; and that showing a new bug on staging confirms it.
+**Set on live on the administrator's word (1 December 2026), and read back.**
+
+- Argo CD is connected at `https://argocd.musematic.ai` with the account they named; the password is sealed in the database.
+- Falcone's staging is the application `falcone-staging`. Read from it: the project's own images (control plane, its executor, the web console, the workflow worker) at `sha-eabbbb0`, which names commit `eabbbb0` of `gntik-ai/falcone`; deployed from `gntik-ai/falcone-charts`, `charts/in-falcone`, at `a7f1d7b1`, into `in-falcone-staging`; synchronized 20 November, Synced and Healthy; 20 images run in all; Argo CD synchronizes it when it is told to.
+- Falcone's application is `https://baas.musematic.ai/` with the hosts `api.`, `iam.` and `realtime.baas.musematic.ai`, taken from what Argo CD names. All four have a public address, which is what the sandboxes' proxy opens tunnels to. The test user they gave is stored as the application's test identity, in the cluster.
+
+**Q2, second part, as built (1 December 2026): whether the bug shows on staging.**
+
+- **Task "Reproduce on staging"** (`staging.reproduce`). An agent of a subscription is given the bug, the version installed, where staging answers and the test identity (as two files). It may reach the application's own hosts through the browser of the sandbox and nothing else of the project; what it writes in the checkout is thrown away, it cannot push and has no rights in the cluster. It leaves one script and answers one of three: shows, does not show, cannot tell, with what it saw, what it tried and what the report lacks.
+- **The script says it by itself.** Its last line is `BUG SHOWS: <what was seen>` with exit code 3, or `BUG DOES NOT SHOW: <what was seen>` with exit code 0. Anything else says the script could not find out.
+- **Checked without the agent.** After the agent is gone, the same sandbox runs the script twice more. What those two runs say decides, whatever the agent believed:
+
+  | The two runs | The agent said | Outcome |
+  |---|---|---|
+  | Both say the bug shows, with the same line | anything | shows |
+  | Both say it shows, with different lines | anything | cannot tell: what was seen is not one thing |
+  | Both say it does not show | shows or does not show | does not show |
+  | Both say it does not show | cannot tell | cannot tell |
+  | Anything else (once in two, a crash, no script, not in time) | anything | cannot tell, with how each run ended |
+
+  "For the bug's reason" is what the line says was seen, the same twice. Whether that is the bug the report means is not judged by a program: it is what the checker of the change is for (Q3), and the script is kept with the run for it.
+- **What each outcome does.**
+  - *Shows:* the bug is confirmed by that, where nobody had confirmed it (its severity stays the administrator's to give), and the run goes on to the test. The script is kept for the check after the fix is deployed (Q5).
+  - *Does not show:* the test is written all the same, at the head of the default branch. If it fails there, the bug is newer than staging and is fixed. If it passes too, the run ends and the bug stands as **Cannot reproduce**, with what was tried.
+  - *Cannot tell:* the run ends there, and the bug stands as **Waits for its reporter**, with what the report would have to say.
+  Both standings are read from the bug's last run, like "In progress": a later run, or the bug being closed, takes them away.
+- **The flow "Fix a bug"** now goes: clone, install, tests, *what is installed on staging*, *reproduce on staging*, the failing test, the fix, the same test, review, tests, scan, collection, the administrator's word, pull request. A project with no staging, or with one nobody said the address of, skips the two new tasks and runs as before.
+- **A bug that is new may be started and queued** where the project has a staging and the flow of its section Bugs shows the bug there first: showing it is what confirms it. Elsewhere a fix still starts from a bug the administrator confirmed with a severity. The supervisor's skill for making a queue says so, and `make_queue` admits such a bug.
+- **On the Bugs page:** the two standings with their counts and filters; for each bug what staging said in its last run, with what was seen and tried; and the card Fixing says that a fix starts from an open bug, new or confirmed, where staging confirms.
+
+**Not yet seen with a real agent.** Everything above was tried here end to end with the launcher, a made-up cluster, a made-up Argo CD and a client that answers as told. No fix has been started on live with the new flow: that spends a subscription and is the administrator's. So two things are not known yet: that a sandbox's browser reaches Falcone's staging through the proxy from inside the same cluster, and how well an agent writes such a script for a real report. The plan's "three known bugs end in the three answers" waits for those runs.
+
+**Left out, and why.** A step with rights in the cluster "beyond reading" was planned as none at all, and is none: the agent sees staging only as its users do, through its addresses. Reading logs of staging's pods for a bug that leaves no trace a user can see is not built; a bug of that kind ends as "cannot tell".
 
 ### Q3. Maker and checker, with a rerank and a decision model (B)
 

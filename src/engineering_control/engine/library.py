@@ -69,6 +69,8 @@ def traits(document: Document) -> dict[str, bool]:
         "produces": any("items" in task.produces for task in tasks),
         "publishes": any(task.publishes for task in tasks),
         "browses": any(task.application for task in tasks),
+        # It looks at the project's staging where the project has one.
+        "stages": any(task.staging for task in tasks),
     }
 
 

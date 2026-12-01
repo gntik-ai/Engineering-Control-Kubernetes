@@ -350,6 +350,8 @@ def test_a_fix_is_started_from_a_confirmed_bug_and_the_bug_follows_it(tmp_path: 
             "section": "Bugs",
             "flow": {"key": "fix-bug", "name": "Fix a bug"},
             "refused": None,
+            # The project has no staging: a bug is confirmed by the administrator.
+            "confirms": False,
             "ready": 0,
         }
         # A new bug is triaged first: a fix starts from a confirmed one.
@@ -531,6 +533,24 @@ async def _bugs_test(stage: Any, run_id: str, name: str, answer: dict[str, Any])
     return cast(dict[str, Any], step)
 
 
+async def _installed(stage: Any, run_id: str) -> dict[str, Any]:
+    """What is installed on staging is asked, in the workbench and without an agent. The
+    project of these tests has no staging, so the flow goes on to the test at once."""
+    stage.door.answers = [_log([_ran("staging", "")])]
+    await stage.launcher.tick()
+    pod = _bench_pod(stage, run_id)
+    assert pod is not None
+    _running(pod)
+    for _ in range(3):
+        await stage.launcher.tick()
+        step = _steps(stage, run_id).get("installed")
+        if step is not None and step["state"] == "succeeded":
+            break
+    assert step is not None and (step["state"], step["outcome"]) == ("succeeded", "unknown")
+    assert "has no staging" in step["detail"]
+    return cast(dict[str, Any], step)
+
+
 def _step_pod(stage: Any, name: str) -> dict[str, Any]:
     """The sandbox of a step. The run's workbench stays beside it."""
     (pod,) = [
@@ -572,15 +592,13 @@ async def test_a_bug_is_fixed_by_way_of_a_test_that_fails_first(stage: Any) -> N
     run = stage.runs.start_item(stage.item_id, toolchain=stage.toolchain)
     assert run["data"]["flow"]["key"] == "fix-bug"
     await stage.step("prepare", _prepared())
+    await _installed(stage, run["id"])
 
     # An agent writes the test, told to fix nothing. It is the bug's report it reads.
-    await stage.launcher.tick()
-    job = stage.job()
+    job = await _sandbox(stage, "reproduce", _implemented())
     asked = job["commands"][0]["stdin"]
     assert "Do not fix it. Write one automated test that shows it" in asked
     assert "Signing in fails with an expired cookie" in asked
-    stage.fake.finish(_implemented())
-    await stage.launcher.tick()
     assert _steps(stage, run["id"])["reproduce"]["state"] == "succeeded"
 
     # The test has to fail before the fix. What it is asked: the tests the run wrote.
@@ -624,6 +642,7 @@ async def test_a_bug_is_fixed_by_way_of_a_test_that_fails_first(stage: Any) -> N
         "prepare",
         "install",
         "tests",
+        "installed",
         "reproduce",
         "shown",
         "fix",
@@ -644,13 +663,15 @@ async def test_a_bug_no_test_shows_ends_the_run_and_says_so(stage: Any) -> None:
     _to_bugs(stage)
     run = stage.runs.start_item(stage.item_id, toolchain=stage.toolchain)
     await stage.step("prepare", _prepared())
-    await stage.step("reproduce", _implemented())
-    # What was written for the bug passes: it shows nothing, and nothing is fixed.
-    shown = await _bugs_test(
-        stage, run["id"], "shown", {**FOUND, "ran": [_ran_test(0)], "passed": True}
-    )
+    await _installed(stage, run["id"])
+    await _sandbox(stage, "reproduce", _implemented())
+    # What was written for the bug passes: it shows nothing, and nothing is fixed. The
+    # run's workbench is there already, so the check and the run's end take one pass.
+    stage.door.answers = [_tool_log("tests", {**FOUND, "ran": [_ran_test(0)], "passed": True})]
+    for _ in range(3):
+        await stage.launcher.tick()
+    shown = _steps(stage, run["id"])["shown"]
     assert (shown["state"], shown["outcome"]) == ("succeeded", "not_reproduced")
-    await stage.launcher.tick()
     ended = stage.run(run["id"])
     assert (ended["state"], ended["outcome"]) == ("succeeded", "not_reproduced")
     assert ended["detail"].startswith("The bug is not shown: what was written for it passes")

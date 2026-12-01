@@ -101,10 +101,11 @@ _FIX: Final[dict[str, Any]] = {
     "format": FORMAT,
     "key": "fix-bug",
     "name": "Fix a bug",
-    "summary": "Write a test that fails because of the bug, fix the bug so that the test "
-    "passes, have the change reviewed by the other subscription, run the tests, and "
-    "publish it as a pull request that resolves the bug's issue, once the administrator "
-    "agrees. A bug no test can show ends the run, and says so.",
+    "summary": "Show the bug on the project's staging where it has one, write a test "
+    "that fails because of the bug, fix the bug so that the test passes, have the change "
+    "reviewed by the other subscription, run the tests, and publish it as a pull request "
+    "that resolves the bug's issue, once the administrator agrees. A bug that cannot be "
+    "told on staging, or that no test can show, ends the run, and says so.",
     "start": "prepare",
     "tasks": [
         {"id": "prepare", "task": "workspace.clone", "next": {"ok": "install"}},
@@ -113,7 +114,24 @@ _FIX: Final[dict[str, Any]] = {
             # What already fails is known before anything is changed.
             "id": "tests",
             "task": "check.tests",
-            "next": {"passed": "reproduce", "failed": "reproduce"},
+            "next": {"passed": "installed", "failed": "installed"},
+        },
+        {
+            # What runs on staging now, read from Argo CD. A project with no staging
+            # goes on to the test at once, as before there was this task.
+            "id": "installed",
+            "task": "staging.version",
+            "next": {"read": "staging", "unknown": "reproduce"},
+        },
+        {
+            # Whether the bug shows there. Shown or not, a test is written next: staging
+            # says the bug is real where it runs, the test says the fix is one. A bug
+            # that shows neither there nor in a test ends as one that cannot be
+            # reproduced. What cannot be told ends the run here, with the question.
+            "id": "staging",
+            "task": "staging.reproduce",
+            "with": {"providers": _PROVIDERS},
+            "next": {"shows": "reproduce", "does_not_show": "reproduce"},
         },
         {
             # A test that shows the bug, and nothing else. An agent that cannot write

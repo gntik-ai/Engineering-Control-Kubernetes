@@ -49,7 +49,7 @@ import numpy
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from engineering_control.dashboard import ranking
+from engineering_control.dashboard import ranking, staging
 from engineering_control.dashboard.backlog_items import clean_description, clean_title
 from engineering_control.dashboard.issue_types import bugs_with_optional_stories
 from engineering_control.dashboard.planning import PlanningRecords
@@ -79,7 +79,7 @@ from engineering_control.db.models import (
     WorkspaceAction,
     WorkspaceSource,
 )
-from engineering_control.engine.library import document_in_force, plan_for_item
+from engineering_control.engine.library import document_in_force, plan_for_item, traits
 from engineering_control.flow_library import WORK_KINDS
 from engineering_control.github_app import GitHubApp, GitHubAppError
 
@@ -104,6 +104,10 @@ STATES: Final = {
     "new": "New",
     "confirmed": "Confirmed",
     "in_progress": "In progress",
+    # Where the last fix ended before any change: the bug showed neither on staging
+    # nor in a test; or it could not be told on staging, and the report says too little.
+    "cannot_reproduce": "Cannot reproduce",
+    "needs_report": "Waits for its reporter",
     "fixed": "Fixed",
     "duplicate": "Duplicate",
     "wont_fix": "Not going to be fixed",
@@ -212,6 +216,10 @@ def triage_of(
         return {"completed": "fixed", "not_planned": "wont_fix"}.get(str(reason), "closed")
     if fix is not None and fix["in_progress"]:
         return "in_progress"
+    if fix is not None and fix.get("cannot_reproduce"):
+        return "cannot_reproduce"
+    if fix is not None and fix.get("cannot_tell"):
+        return "needs_report"
     return "confirmed" if record is not None and record.confirmed_at is not None else "new"
 
 
@@ -251,6 +259,14 @@ def fix_of(item: BacklogItem, run: SandboxRun | None) -> dict[str, Any]:
         and not opened_here
         and (shown is False or (shown is None and run.outcome == "blocked"))
     )
+    # What staging said, where the run asked it: the bug shows there, it does not, or it
+    # could not be told.
+    kept = data.get("reproduction")
+    staged: dict[str, Any] = kept if isinstance(kept, dict) else {}
+    on_staging = str(staged.get("outcome") or "")
+    ended = run is not None and not under_way and not opened_here
+    cannot_tell = ended and on_staging == "cannot_tell"
+    cannot_reproduce = not_reproduced and on_staging == "does_not_show"
     open_pull = pull is not None and not pull["merged"] and _stands(item) == "open"
     # The pull request resolves the bug's issue: GitHub closes the issue, as completed,
     # when it is merged, whoever merges it.
@@ -269,6 +285,23 @@ def fix_of(item: BacklogItem, run: SandboxRun | None) -> dict[str, Any]:
     elif _stands(item) == "closed":
         # Closed some other way: what a run once did says nothing of it any more.
         says = ""
+    elif cannot_tell:
+        missing = " ".join(str(staged.get("missing") or "").split())[:300]
+        says = (
+            "It could not be told whether the bug shows on staging"
+            + (f": {' '.join(str(staged.get('why') or '').split())[:300]}" if staged else ".")
+            + (f" The report would have to say: {missing}" if missing else "")
+        )
+    elif cannot_reproduce:
+        says = (
+            "Cannot reproduce: the bug does not show on staging"
+            + (f" ({staged['staging']})" if staged.get("staging") else "")
+            + ", and no test could show it at the head of the default branch."
+        )
+    elif not_reproduced and on_staging == "shows":
+        says = "The bug shows on staging, but no test could show it" + (
+            f": {detail}" if detail else "."
+        )
     elif not_reproduced:
         says = "No test could show the bug" + (f": {detail}" if detail else ".")
     elif run is not None and run.state == "failed":
@@ -295,6 +328,19 @@ def fix_of(item: BacklogItem, run: SandboxRun | None) -> dict[str, Any]:
         "waits": bool(under_way and run is not None and run.state == "waiting"),
         "pull_request": pull,
         "not_reproduced": not_reproduced,
+        "cannot_reproduce": bool(cannot_reproduce and _stands(item) != "closed"),
+        "cannot_tell": bool(cannot_tell and _stands(item) != "closed"),
+        # What staging said in the last run, for the bug's page.
+        "staging": {
+            "outcome": on_staging,
+            "why": staged.get("why"),
+            "observed": staged.get("observed"),
+            "tried": staged.get("tried") or [],
+            "missing": staged.get("missing"),
+            "version": staged.get("staging"),
+        }
+        if on_staging
+        else None,
         "in_progress": bool(under_way or open_pull),
         "says": says,
     }
@@ -323,13 +369,17 @@ def _runs(db: Session, project: ProjectRecord) -> dict[UUID, SandboxRun]:
     return found
 
 
-def why_no_fix(item: BacklogItem, record: BugRecord | None, fix: dict[str, Any]) -> str | None:
-    """Why a fix of the bug cannot be started now; None when it can."""
+def why_no_fix(
+    item: BacklogItem, record: BugRecord | None, fix: dict[str, Any], confirms: bool = False
+) -> str | None:
+    """Why a fix of the bug cannot be started now; None when it can. ``confirms`` says
+    that the flow shows the bug on the project's staging first: a bug that is new may
+    then start, and showing it there is what confirms it."""
     if item.issue_number is None or _stands(item) != "open":
         return "A fix starts from a bug whose issue is open on GitHub."
     if fix["under_way"]:
         return "A fix of this bug is under way."
-    if record is None or record.confirmed_at is None:
+    if (record is None or record.confirmed_at is None) and not confirms:
         return "Give the bug a severity first: a fix starts from a confirmed bug."
     return None
 
@@ -488,6 +538,7 @@ def _row(
     known: dict[UUID, BacklogItem],
     alike: list[tuple[float, UUID]],
     run: SandboxRun | None = None,
+    confirms: bool = False,
 ) -> dict[str, Any]:
     stands = _stands(item)
     updated = _when(item.issue_updated_at)
@@ -525,7 +576,7 @@ def _row(
         "closed_at": closed.isoformat() if closed else None,
         "problem": problems.get(item.id),
         # Where fixing it stands, and why a fix cannot be started now, when it cannot.
-        "fix": {**fix, "refused": why_no_fix(item, record, fix)},
+        "fix": {**fix, "refused": why_no_fix(item, record, fix, confirms)},
     }
 
 
@@ -561,6 +612,11 @@ def _engine(db: Session, project: ProjectRecord) -> dict[str, Any]:
         "section": section.name if section is not None else None,
         "flow": {"key": found[0].key, "name": found[0].name} if found is not None else None,
         "refused": why,
+        # Whether a fix shows the bug on staging first, which is what confirms a bug
+        # that is new: the flow has that task and the project has a staging.
+        "confirms": bool(
+            found is not None and traits(found[0])["stages"] and staging.has_staging(db, project)
+        ),
     }
 
 
@@ -670,6 +726,7 @@ class BugSection:
             found = _bugs(db, project)
             records = _records(db, project)
             runs = _runs(db, project)
+            fixing = _engine(db, project)
             fixable = 0
             counts = {"open": 0, "closed": 0, "creating": 0, "draft": 0}
             states: Counter[str] = Counter()
@@ -681,7 +738,7 @@ class BugSection:
                 counts[stands] += 1
                 fix = fix_of(item, runs.get(item.id))
                 states[triage_of(item, record, fix)] += 1
-                fixable += why_no_fix(item, record, fix) is None
+                fixable += why_no_fix(item, record, fix, fixing["confirms"]) is None
                 area = area_of(item, record)
                 if area:
                     areas[area] += 1
@@ -719,7 +776,7 @@ class BugSection:
                 "parts": [{"key": key, "heading": heading} for key, heading in PARTS],
                 # Whether a fix can be started here, by which flow, and how many
                 # confirmed bugs wait for one.
-                "fixing": {**_engine(db, project), "ready": fixable},
+                "fixing": {**fixing, "ready": fixable},
             }
 
     def listing(
@@ -798,6 +855,7 @@ class BugSection:
             alike = alike_by_meaning(
                 db, project, [item for item in every if _stands(item) == "open"]
             )
+            confirms = bool(_engine(db, project)["confirms"])
             return {
                 "items": [
                     _row(
@@ -808,6 +866,7 @@ class BugSection:
                         known,
                         alike.get(item.id, []),
                         runs.get(item.id),
+                        confirms,
                     )
                     for item in shown
                 ],
@@ -1219,7 +1278,9 @@ class BugSection:
                     BugRecord.project_id == project.id, BugRecord.item_id == item.id
                 )
             )
-            refused = why_no_fix(item, record, fix_of(item, _runs(db, project).get(item.id)))
+            refused = why_no_fix(
+                item, record, fix_of(item, _runs(db, project).get(item.id)), engine["confirms"]
+            )
             if refused:
                 raise ProjectConflict(refused)
             self._to_section(db, project, item)
@@ -1254,7 +1315,13 @@ class BugSection:
                 for item in _bugs(db, project)
                 if item.id not in queued
                 and item.state in ("proposed", "accepted")
-                and why_no_fix(item, records.get(item.id), fix_of(item, runs.get(item.id))) is None
+                and why_no_fix(
+                    item,
+                    records.get(item.id),
+                    fix_of(item, runs.get(item.id)),
+                    engine["confirms"],
+                )
+                is None
             ]
             ready.sort(
                 key=lambda item: (
