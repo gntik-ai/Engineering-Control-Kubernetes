@@ -199,6 +199,15 @@ Done when: for the first project, the console shows what is installed on staging
 
 **Not yet seen with a real agent.** Everything above was tried here end to end with the launcher, a made-up cluster, a made-up Argo CD and a client that answers as told. No fix has been started on live with the new flow: that spends a subscription and is the administrator's. So two things are not known yet: that a sandbox's browser reaches Falcone's staging through the proxy from inside the same cluster, and how well an agent writes such a script for a real report. The plan's "three known bugs end in the three answers" waits for those runs.
 
+**Read on live after the deploy (image 13df3cbd, migration 0113), nothing pressed.**
+
+- The flow "Fix a bug" in force is the platform's own, so it has the two new tasks; the catalogue of tasks lists "What is installed on staging" and "Reproduce on staging".
+- Falcone: a fix shows the bug on staging first, and a fix can be started for all 7 of its open bugs, which are all new (one has a severity). Before, none could start.
+- musematic has no staging: its 3 new bugs still wait for a severity, as before.
+- The card Fixing on Falcone's Bugs page says that a fix starts from an open bug, new or confirmed, and what staging is asked first.
+
+**Q2 is built and on live; what it does with a real bug is not seen yet.** That takes a fix started on live, which is the administrator's.
+
 **Left out, and why.** A step with rights in the cluster "beyond reading" was planned as none at all, and is none: the agent sees staging only as its users do, through its addresses. Reading logs of staging's pods for a bug that leaves no trace a user can see is not built; a bug of that kind ends as "cannot tell".
 
 ### Q3. Maker and checker, with a rerank and a decision model (B)
