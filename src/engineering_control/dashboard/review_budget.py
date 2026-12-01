@@ -6,14 +6,14 @@ import asyncio
 import json
 from dataclasses import replace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import Select, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_control.dashboard import review_flows
 from engineering_control.dashboard.project_records import ProjectConflict, active_project
-from engineering_control.dashboard.workspace_costs import record_project_usage
+from engineering_control.dashboard.workspace_costs import add_project_usage
 from engineering_control.db.models import ProjectReviewBudget
 from engineering_control.models import calls, shape
 from engineering_control.models.service import ModelError, Models, Question, Reply, with_shape
@@ -119,32 +119,133 @@ def reservation_size(question: Question) -> int:
     return len(text.encode("utf-8")) + question.max_tokens + 256
 
 
-def reserve(sessions: sessionmaker[Session], project_id: UUID, needed: int) -> int:
-    from engineering_control.dashboard import review_settings
-
-    with sessions.begin() as db:
-        # The limit in dollars comes first: it holds whatever the tokens say.
-        reached = review_settings.over(db, project_id)
-        if reached:
-            raise ReviewBudgetHeld(reached)
-        row = locked_budget(db, project_id)
-        if not row:
-            return 0
-        if row.required is None and row.token_limit - row.used - row.reserved >= needed:
-            row.reserved += needed
-            return needed
-        row.required = row.required or needed
-        required = row.required
-        room = max(row.token_limit - row.used - row.reserved, 0)
-    # Commit the hold before reporting it. Every scheduler sees it after a restart.
-    # What is asked for is what is short: the limit is raised by that and the hold ends.
-    raise ReviewBudgetHeld(
+def _short(row: ProjectReviewBudget, needed: int) -> ReviewBudgetHeld:
+    """Why the question is not admitted, having written on the row what is short: every
+    scheduler sees it after a restart, and the limit is raised by that."""
+    row.required = row.required or needed
+    required = row.required
+    room = max(row.token_limit - row.used - row.reserved, 0)
+    return ReviewBudgetHeld(
         f"The project's review tokens are used up: {room:,} are left and the next question "
         f"holds {required:,}. Raise the limit by at least {max(required - room, 1):,} tokens "
         "under Reviews, Settings.",
         required=required,
         room=room,
     )
+
+
+class NotYet(ReviewBudgetHeld):
+    """The project has no room for the call beside what its other calls hold, and has
+    room for it without them: it waits until they come back, and looks again. Nothing is
+    written as short, and the project is not held."""
+
+
+def taken(
+    db: Session, project_id: UUID, needed: int, *, hold: bool = True
+) -> ReviewBudgetHeld | None:
+    """Hold ``needed`` of the project's review tokens, inside what the caller writes: a
+    call does this when it is sent. Why not, where the project has no room; what is
+    short is then written on its row, and the caller commits it. With ``hold`` False
+    nothing is held: it only says whether the question would be admitted now.
+
+    What the project's calls hold now comes back: those that are out, and those that
+    came back and are counted an instant later. A call holds far more than it uses, so
+    most of it is not used. Where the call would fit without it, it is not refused but
+    told to wait for them (``NotYet``): the project is held only when the call would
+    not fit even alone."""
+    from engineering_control.dashboard import review_settings
+
+    # The limit in dollars comes first: it holds whatever the tokens say.
+    reached = review_settings.over(db, project_id)
+    if reached:
+        return ReviewBudgetHeld(reached)
+    row = locked_budget(db, project_id)
+    if not row:
+        return None
+    if row.required is None and row.token_limit - row.used - row.reserved >= needed:
+        if hold:
+            row.reserved += needed
+        return None
+    # Read with the project's row locked: whoever counts what a call used writes both
+    # in one, so what is held and what the calls hold are of the same moment.
+    coming_back = calls.holding(db, project_id)
+    if (
+        coming_back > 0
+        and row.required is None
+        and row.token_limit - row.used - row.reserved + coming_back >= needed
+    ):
+        return NotYet("It waits for what the project's other calls hold to come back.")
+    return _short(row, needed)
+
+
+def reserve(sessions: sessionmaker[Session], project_id: UUID, needed: int) -> int:
+    """Hold ``needed`` now, for a call that is made at once."""
+    with sessions.begin() as db:
+        refused = taken(db, project_id, needed)
+        held = db.get(ProjectReviewBudget, project_id) is not None and refused is None
+    # Commit what is short before reporting it.
+    if refused is not None:
+        raise refused
+    return needed if held else 0
+
+
+def admitted(sessions: sessionmaker[Session], project_id: UUID, needed: int) -> bool:
+    """Whether a question that holds ``needed`` when it is sent may join the line now:
+    refused where the project has no room for it. Nothing is held: a call that waits
+    holds nothing, so the calls that wait do not stop a project at its limit. Returns
+    whether the project has a limit of review tokens at all."""
+    with sessions.begin() as db:
+        refused = taken(db, project_id, needed, hold=False)
+        limited = db.get(ProjectReviewBudget, project_id) is not None
+    if refused is not None and not isinstance(refused, NotYet):
+        raise refused
+    return limited
+
+
+def refusal(sessions: sessionmaker[Session], project_id: UUID, said: str) -> ReviewBudgetHeld:
+    """A call was not sent because the project had no room for it: the same refusal as
+    when a question is not admitted, with what is short as its row says now."""
+    with sessions() as db:
+        row = db.get(ProjectReviewBudget, project_id)
+        if row is None or row.required is None:
+            return ReviewBudgetHeld(said)
+        return ReviewBudgetHeld(
+            said,
+            required=row.required,
+            room=max(row.token_limit - row.used - row.reserved, 0),
+        )
+
+
+# How a call ended without the provider having worked on it: what it held goes back.
+NOT_ASKED = ("no_key", "no_account", "configuration", "held", "taken")
+
+
+def settle_review(
+    sessions: sessionmaker[Session],
+    project_id: UUID,
+    key: UUID | None,
+    model: str,
+    reply: Reply | None,
+    label: str,
+    workflow: str,
+    run_id: UUID | None,
+    budgeted: bool,
+) -> None:
+    """Count what the call used against what it held when it was sent. Without an
+    answer: what it held goes back where no inference ran, and stays reserved where
+    nobody can say (the request went out and how it ended is not known)."""
+    with sessions.begin() as db:
+        held = calls.held_by(db, key)
+        if reply is not None:
+            add_project_usage(
+                db, project_id, model, reply, workflow, held, run_id, counted=budgeted
+            )
+        elif held and label in NOT_ASKED:
+            db.execute(
+                update(ProjectReviewBudget)
+                .where(ProjectReviewBudget.project_id == project_id)
+                .values(reserved=ProjectReviewBudget.reserved - held)
+            )
 
 
 async def ask_review(
@@ -158,7 +259,12 @@ async def ask_review(
     run_id: UUID | None = None,
     stage: str = "all",
     budgeted: bool = True,
+    patient: bool = False,
 ) -> Reply:
+    """Ask one question of a review. It is admitted while the project has room for it,
+    waits its turn in the line holding nothing, and holds its share of the project's
+    review tokens from when it is sent. ``patient`` says its asker waits for as long as
+    its turn takes: one whose claim on the work does not lapse meanwhile."""
     if run_id:
         question = await asyncio.to_thread(
             review_flows.question_for_run, sessions, project_id, run_id, stage, question
@@ -167,34 +273,44 @@ async def ask_review(
     if refused:
         # Nothing was asked: the project's texts stay where its settings allow.
         raise ModelError("configuration", refused)
-    reserved = (
-        await asyncio.to_thread(reserve, sessions, project_id, reservation_size(question))
-        if budgeted
-        else 0
-    )
-    reply = None
+    needed = reservation_size(question) if budgeted else 0
+    key = uuid4() if budgeted else None
+    # A project that has a limit is asked once: a second request would be held for again.
+    limited = budgeted and await asyncio.to_thread(admitted, sessions, project_id, needed)
+    reply, label = None, ""
     try:
-        with calls.asking(workflow, project=project_id, run=run_id):
-            reply = await models.ask(question, retry=retry and not reserved)
+        with calls.asking(
+            workflow,
+            project=project_id,
+            run=run_id,
+            patient=patient,
+            hold=needed,
+            hold_key=key,
+        ):
+            reply = await models.ask(question, retry=retry and not limited)
         return reply
     except ModelError as exc:
-        reply = exc.metered
-        if reserved and reply is None and exc.label in ("no_key", "no_account", "configuration"):
-            # No inference ran. An ambiguous transport failure keeps its reservation.
-            await asyncio.to_thread(release_unused, sessions, project_id, reserved)
+        reply, label = exc.metered, exc.label
+        if exc.label == "held":
+            # Its turn came and the project had no room for it: it was not sent.
+            raise await asyncio.to_thread(refusal, sessions, project_id, exc.detail) from None
+        raise
+    except BaseException:
+        label = "interrupted"
         raise
     finally:
-        if reply is not None:
-            await asyncio.to_thread(
-                record_project_usage,
-                sessions,
-                project_id,
-                question.choices[0][1],
-                reply,
-                workflow,
-                reserved,
-                run_id,
-            )
+        await asyncio.to_thread(
+            settle_review,
+            sessions,
+            project_id,
+            key,
+            question.choices[0][1],
+            reply,
+            label,
+            workflow,
+            run_id,
+            budgeted,
+        )
 
 
 def not_sent(
@@ -237,6 +353,7 @@ async def ask_judge(
     run_id: UUID | None = None,
     stage: str = "all",
     budgeted: bool = True,
+    patient: bool = False,
 ) -> Reply | None:
     """Ask the project's judge the question another model just answered, without showing
     it the answer. None where the project names no judge for that model, or the judge
@@ -260,6 +377,7 @@ async def ask_judge(
             replace(question, choices=(judge,)),
             workflow + "_judge",
             budgeted=budgeted,
+            patient=patient,
         )
     except (ModelError, ReviewBudgetHeld):
         return None

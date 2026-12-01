@@ -10,7 +10,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -129,6 +129,7 @@ from engineering_control.dashboard.schemas import (
     ItemRouteInput,
     ItemStateInput,
     JudgeTrialRunInput,
+    LineSwitchInput,
     ManagedCoverageInput,
     MissingStoryInput,
     ModelTrialRunInput,
@@ -442,28 +443,39 @@ def create_app(
             await asyncio.sleep(0.2 if worked else 5)
 
     async def review_new_planning(records: DashboardRepository, available: Models) -> None:
-        report_at = 0.0
-        while True:
-            try:
-                if asyncio.get_running_loop().time() >= report_at:
-                    report_at = asyncio.get_running_loop().time() + 900
+        """The automatic reviews, each in a loop of its own: one that waits its turn in
+        the line of calls keeps none of the others, and not the supervisor's own
+        question, from going on."""
+
+        async def report() -> None:
+            while True:
+                try:
                     LOGGER.info(
                         "Automatic review queues %s",
                         json.dumps(
                             await asyncio.to_thread(records.planning_analysis.active_counts)
                         ),
                     )
-                planned, reviewed, coverage, advice = await asyncio.gather(
-                    records.execution_plans.tick(available),
-                    records.planning_analysis.tick(available),
-                    records.workspace_imports.tick_coverage(available),
-                    supervisor_advice.tick(records.sessions, available),
-                )
-                worked = planned or reviewed or coverage or advice
-            except Exception as error:  # noqa: BLE001 - an expired lease is resumed on the next pass
-                log_failure("planning-review", "Automatic planning review could not run", error)
-                worked = False
-            await asyncio.sleep(0.2 if worked else 5)
+                except Exception as error:  # noqa: BLE001 - a count that cannot be read is not said
+                    log_failure("planning-review", "Automatic review queues not counted", error)
+                await asyncio.sleep(900)
+
+        async def loop(tick: Callable[[], Awaitable[Any]]) -> None:
+            while True:
+                try:
+                    worked = await tick()
+                except Exception as error:  # noqa: BLE001 - an expired lease is resumed on the next pass
+                    log_failure("planning-review", "Automatic planning review could not run", error)
+                    worked = False
+                await asyncio.sleep(0.2 if worked else 5)
+
+        await asyncio.gather(
+            report(),
+            loop(lambda: records.execution_plans.tick(available)),
+            loop(lambda: records.planning_analysis.tick(available)),
+            loop(lambda: records.workspace_imports.tick_coverage(available)),
+            loop(lambda: supervisor_advice.tick(records.sessions, available)),
+        )
 
     async def keep_model_catalogs_current(available: Models) -> None:
         while True:
@@ -5594,6 +5606,19 @@ def create_app(
         if isinstance(authenticated, Response):
             return authenticated
         return JSONResponse(await service(request).calls(max(1, min(hours, 168))))
+
+    @app.post("/api/dashboard/calls/line")
+    async def line_switch_api(request: Request) -> Response:
+        """Empty the line of calls, or let it go again. While it is being emptied
+        nothing new is sent and what is out comes back: what a deployment needs."""
+        return await project_change(
+            request,
+            LineSwitchInput,
+            lambda body: service(request).line_switch(body.draining),
+            event="dashboard.calls_line_switched",
+            subject="the line of calls",
+            entity="calls",
+        )
 
     @app.post("/api/dashboard/calls/runs/{run_id}/{action}")
     async def mark_calls_api(run_id: UUID, action: str, request: Request) -> Response:

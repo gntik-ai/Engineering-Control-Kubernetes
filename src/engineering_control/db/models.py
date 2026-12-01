@@ -1244,6 +1244,23 @@ class ModelCall(UUIDPrimaryKey, Base):
     # For a question that is out: until when it holds its place in the lane. One whose
     # asker is gone gives the place back by itself at that time.
     held_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The tokens of the project's review allowance the call holds: ``hold`` is what it
+    # takes when it is sent, ``held`` what it holds now. A call that waits holds nothing.
+    # ``hold_key`` is what its asker finds it by to count what was held: the record a
+    # run asks about, or a key made for the one call.
+    hold: Mapped[int | None] = mapped_column(BigInteger)
+    held: Mapped[int | None] = mapped_column(BigInteger)
+    hold_key: Mapped[UUID | None] = mapped_column(Uuid, index=True)
+
+
+class ModelLine(Base):
+    """The one switch of the line: while it is being emptied nothing new is sent, and
+    what is out comes back. A deployment is made when nothing is out."""
+
+    __tablename__ = "model_line"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    draining: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ModelCallMark(Base):

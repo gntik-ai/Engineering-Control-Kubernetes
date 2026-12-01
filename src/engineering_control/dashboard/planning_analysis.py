@@ -652,6 +652,8 @@ class PlanningAnalysis:
                     "automatic_review_screen" if work.screen else "automatic_review",
                     run_id=work.run_id,
                     stage=stage,
+                    # It waits its turn in the line for as long as that takes.
+                    patient=True,
                 )
                 answer = reply.data
                 # The parents a review names are linked without the administrator's
@@ -670,6 +672,8 @@ class PlanningAnalysis:
                         "automatic_review",
                         run_id=work.run_id,
                         stage=stage,
+                        # It waits its turn in the line for as long as that takes.
+                        patient=True,
                     )
                     if second is not None and isinstance(second.data, dict):
                         answer = {

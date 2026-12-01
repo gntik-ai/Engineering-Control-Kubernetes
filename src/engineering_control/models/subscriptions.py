@@ -141,6 +141,12 @@ async def ask(
     text = str(output.get("answer") or "")
     if found["state"] != "succeeded" or not text:
         outcome = str(found.get("step_outcome") or found.get("outcome") or "")
+        if outcome == "held":
+            # Its turn came and its project had no review tokens for it: it was not sent.
+            raise Refused("held", str(found.get("detail") or "The project has no room for it."))
+        if found["state"] == "cancelled" and sent is None:
+            # Stopped while it waited its turn: its run left the line.
+            raise Refused("taken", "The question was taken out of the line before it was sent.")
         label = "no_account" if outcome in ACCOUNT else "refused"
         raise Refused(label, str(found.get("detail") or "The subscription gave no answer."))
     data = shape.read_object(text)

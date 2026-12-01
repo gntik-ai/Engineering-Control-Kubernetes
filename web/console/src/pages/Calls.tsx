@@ -14,6 +14,7 @@ import {
 } from '@gntik-ai/ui';
 import { useState } from 'react';
 import { apiUrl, postJson, useResource } from '../api';
+import { Confirm } from '../confirm';
 import { LoadError, TableFrame, When, mono } from '../parts';
 
 type Lane = {
@@ -65,10 +66,15 @@ type LineRun = {
   waiting: number;
   mark: 'front' | 'held' | null;
   since: string | null;
+  /** How many calls go before the first of its own that waits, and about how long that is. */
+  in_front?: number | null;
+  about_seconds?: number | null;
 };
 type Calls = {
   hours: number;
   holding: boolean;
+  /** The one switch: while the line is being emptied nothing new is sent. */
+  line: { draining: boolean; since: string | null; out: number; waiting: number };
   lanes: Lane[];
   runs: LineRun[];
   open: Ticket[];
@@ -190,6 +196,8 @@ function Runs({ runs, reload }: { runs: LineRun[] | undefined; reload: () => voi
               <TableHead>Its turn</TableHead>
               <TableHead className="text-right">Out</TableHead>
               <TableHead className="text-right">Waiting</TableHead>
+              <TableHead className="text-right">Go before it</TableHead>
+              <TableHead className="text-right">About</TableHead>
               <TableHead>Since</TableHead>
               <TableHead className="w-64" />
             </TableRow>
@@ -213,6 +221,10 @@ function Runs({ runs, reload }: { runs: LineRun[] | undefined; reload: () => voi
                 </TableCell>
                 <TableCell className={mono + ' text-right'}>{whole(run.out)}</TableCell>
                 <TableCell className={mono + ' text-right'}>{whole(run.waiting)}</TableCell>
+                <TableCell className={mono + ' text-right'}>
+                  {run.in_front === null || run.in_front === undefined ? '' : whole(run.in_front)}
+                </TableCell>
+                <TableCell className={mono + ' text-right'}>{span(run.about_seconds ?? null)}</TableCell>
                 <TableCell>
                   <When value={run.since} />
                 </TableCell>
@@ -262,6 +274,79 @@ function Runs({ runs, reload }: { runs: LineRun[] | undefined; reload: () => voi
   );
 }
 
+/** The one switch of the line: emptied, nothing new is sent and what is out comes back. */
+function LineSwitch({ line, reload }: { line: Calls['line'] | undefined; reload: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!line) return null;
+  const letGo = () => {
+    setPending(true);
+    setProblem(null);
+    postJson('calls/line', { draining: false })
+      .then(reload)
+      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'It could not be changed.'))
+      .finally(() => setPending(false));
+  };
+  return (
+    <section className="grid gap-2 rounded-lg border border-border p-3">
+      <h2 className="text-sm font-semibold text-foreground">Emptying the line</h2>
+      {problem ? <Alert tone="destructive" title={problem} /> : null}
+      {line.draining ? (
+        <>
+          <Alert
+            tone={line.out === 0 ? 'success' : 'warning'}
+            title={
+              line.out === 0
+                ? 'The line is empty: nothing is out. A deployment loses no call now.'
+                : `The line is being emptied: ${line.out === 1 ? '1 call is' : whole(line.out) + ' calls are'} still out.`
+            }
+            description={
+              <>
+                Nothing new is sent since <When value={line.since} />.{' '}
+                {line.waiting
+                  ? `${line.waiting === 1 ? '1 call waits and keeps its place' : whole(line.waiting) + ' calls wait and keep their place'}; `
+                  : ''}
+                what waited when a process is restarted is asked again. Let it go again when the deployment is
+                made.
+              </>
+            }
+          />
+          <div>
+            <Button loading={pending} onClick={letGo}>
+              Let the line go again
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="text-[13px] text-muted-foreground">
+            Before a deployment: nothing new is sent, and what is out comes back and is counted. What waits keeps
+            its place and holds nothing. When nothing is out, restarting the platform loses no call. Now{' '}
+            {line.out === 1 ? '1 call is' : `${whole(line.out)} calls are`} out and {whole(line.waiting)}{' '}
+            {line.waiting === 1 ? 'waits' : 'wait'}.
+          </p>
+          <div>
+            <Button variant="secondary" onClick={() => setAsking(true)}>
+              Empty the line
+            </Button>
+          </div>
+        </>
+      )}
+      {asking ? (
+        <Confirm
+          title="Empty the line of calls?"
+          about="No call is sent to any model, for any project, until you let the line go again: runs, reviews, work on items and the supervisor all wait. What is out comes back and is counted."
+          action="Empty the line"
+          run={() => postJson('calls/line', { draining: true })}
+          onClose={() => setAsking(false)}
+          onDone={reload}
+        />
+      ) : null}
+    </section>
+  );
+}
+
 /** The calls to models: what is out and what waits now, account by account, and what
  * the last day was like. */
 export function CallsPage() {
@@ -275,12 +360,14 @@ export function CallsPage() {
         as it is set to under Accounts (the sandboxes of a subscription, the questions of an API key, four unless
         it says otherwise), and when one comes back the call whose turn it is is sent. A model can have a narrower
         lane of its own. When a provider says it is busy, the lane is closed for as long as it asked; the call
-        that was refused goes first when it opens.
+        that was refused goes first when it opens. A call holds its share of a project’s review tokens from when it
+        is sent, not while it waits; one that does not fit beside those that are out waits for them.
         {data && data.unnamed > 0
           ? ` ${whole(data.unnamed)} of the last day’s ${whole(data.counted)} calls did not say who asked.`
           : ''}
       </p>
       <LoadError resource={calls} />
+      <LineSwitch line={data?.line} reload={calls.reload} />
       <section className="grid gap-2">
         <h2 className="text-sm font-semibold text-foreground">Account by account, the last day</h2>
         <TableFrame>

@@ -568,7 +568,7 @@ class Models:
         started = time.monotonic()
         while True:
             seen = calls.moves()
-            admitted, look_again = await asyncio.to_thread(
+            turn = await asyncio.to_thread(
                 calls.enter,
                 self.sessions,
                 ticket,
@@ -576,15 +576,27 @@ class Models:
                 seconds=question.seconds,
                 probe=probe,
             )
-            if admitted:
+            if turn.sent:
                 return
-            if look_again == calls.GONE:
+            look_again = turn.again
+            if turn.why == "gone":
                 raise self._NoTurn(
                     "busy", f"{held.name} was paused or signed out while the call waited for it."
                 )
+            if turn.why == "held":
+                # Its turn came and its project has no review tokens for it: not sent.
+                raise self._NoTurn("held", turn.said)
+            if turn.why == "taken":
+                raise self._NoTurn(
+                    "taken", "The call was taken out of the line: its run stopped asking."
+                )
             if not patient and time.monotonic() - started >= MAX_WAIT:
                 raise self._NoTurn(
-                    "busy", f"{held.name} took no more calls for a minute: it has no room now."
+                    "busy",
+                    "The line of calls is being emptied: nothing is sent until it is let "
+                    "go again, under Calls."
+                    if turn.said == "emptied"
+                    else f"{held.name} took no more calls for a minute: it has no room now.",
                 )
             # Until a call of this process comes back, or the time to look again.
             until = time.monotonic() + max(0.05, min(look_again, calls.POLL_SECONDS * 4))
@@ -615,7 +627,9 @@ class Models:
             )
         except subscriptions.Refused as refused:
             raise ModelError(
-                refused.label, refused.detail, later=refused.label in ("busy", "no_account")
+                refused.label,
+                refused.detail,
+                later=refused.label in ("busy", "no_account", "held", "taken"),
             ) from None
         return Reply(
             found["data"],
@@ -771,6 +785,9 @@ class Models:
                         prompt = complaint(base, why, tuple(whys))
                         whys.append(why)
                 except WireError as error:
+                    if error.kind in ("held", "taken"):
+                        # Never sent, and no other account would be sent it either.
+                        raise ModelError(error.kind, error.detail, later=True) from error
                     if error.kind == "refused":
                         await asyncio.to_thread(
                             self._learn, held.id, state="sign_in_required", reason=error.detail

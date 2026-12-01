@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
 
+import structlog
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
@@ -65,6 +66,8 @@ from engineering_control.sandbox import deliver
 from engineering_control.sandbox.execution_order import eligible, reserve_dispatch
 from engineering_control.sandbox.pods import BENCH_PREFIX, identity_secret
 
+LOG = structlog.get_logger(__name__)
+
 ACTIVE: Final = ("queued", "running", "waiting")
 # The kind of run that is a turn of the supervisor's conversation.
 CONVERSATION: Final = "supervisor_turn"
@@ -103,6 +106,11 @@ class StepWork:
     attempt: int
     started_at: datetime | None
     input: dict[str, Any]
+
+
+class LeaseHeld(Exception):
+    """The step's turn came, and its project has no review tokens for its call: it is
+    given no account and is not sent. What is short says why."""
 
 
 @dataclass(frozen=True)
@@ -1115,6 +1123,7 @@ class Runs:
         signed in, not paused, not limited and below its limit of sandboxes.
         """
         now = datetime.now(UTC)
+        held_back: str | None = None
         with self.sessions.begin() as session:
             step = session.get(SandboxStep, step_id)
             if step is None or step.provider is None:
@@ -1127,6 +1136,9 @@ class Runs:
                 or ""
             )
             calls.quietly(session, calls.step_waits, step, asking, wanted_model)
+            if calls.draining(session):
+                # The line is being emptied: nothing new is sent. It keeps its place.
+                return None
             # A step may name the providers it accepts, most wanted first, and an account
             # it would rather have.
             preferred = str((step.input or {}).get("prefer_account") or "")
@@ -1220,6 +1232,20 @@ class Runs:
                     ),
                 ):
                     continue
+                # Its turn: its call takes what it holds of the project's review tokens
+                # now, not while it waited. Where the project has no room, it is not sent.
+                try:
+                    with session.begin_nested():
+                        held_back = calls.hold_for_step(session, step, asking, wanted_model)
+                except Exception as error:  # noqa: BLE001 - a ticket never stops its call
+                    LOG.warning("model_call_hold_failed", error=str(error)[:300])
+                    held_back = None
+                if held_back == calls.NOT_YET:
+                    # What a call that just came back held is being counted: the step
+                    # asks again on the next pass, and keeps its place.
+                    return None
+                if held_back is not None:
+                    break
                 step.account_id = account.id
                 # The step is the client's, whoever pays: what works in the sandbox is
                 # Claude Code or Codex, and the rules go by whose model that is.
@@ -1236,7 +1262,15 @@ class Runs:
                     account.credential_generation,
                     api=account.provider if account.provider in API_KEYS else None,
                 )
+        if held_back is not None:
+            # Said after what is short was written with the project's tokens.
+            raise LeaseHeld(held_back)
         return None
+
+    def line_emptied(self) -> bool:
+        """Whether the line of calls is being emptied: no step is given an account."""
+        with self.sessions() as session:
+            return calls.draining(session)
 
     def paid_by_key(
         self, step_id: UUID, used: dict[str, Any], client_cost: float | None = None

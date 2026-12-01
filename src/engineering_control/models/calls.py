@@ -17,16 +17,24 @@ import contextlib
 import threading
 from collections.abc import Iterator
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 from uuid import UUID
 
 import structlog
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from engineering_control.db.models import ModelCall, ModelCallMark, ProviderAccount, SandboxStep
+from engineering_control.db.models import (
+    ModelCall,
+    ModelCallMark,
+    ModelLine,
+    ProjectReviewBudget,
+    ProviderAccount,
+    SandboxRun,
+    SandboxStep,
+)
 from engineering_control.models.subscriptions import SUBSCRIPTIONS
 
 LOG = structlog.get_logger(__name__)
@@ -75,8 +83,22 @@ POLL_SECONDS: Final = 1.0
 GONE_AFTER: Final = timedelta(minutes=10)
 CLOSED_POLL_SECONDS: Final = 5.0
 _TURN: Final = threading.Lock()
-# What ``enter`` says instead of when to look again: the account takes no question now.
-GONE: Final = -1.0
+
+
+class Turn(NamedTuple):
+    """Whether a call is sent now; otherwise in how many seconds to look again, or why
+    it is not sent at all: ``gone`` (its account takes no question any more), ``held``
+    (its project has no review tokens for it; ``said`` is why), ``taken`` (its run left
+    the line)."""
+
+    sent: bool
+    again: float = 0.0
+    why: str = ""
+    said: str = ""
+
+
+# How long a call that waits sleeps while the line is being emptied.
+DRAIN_POLL_SECONDS: Final = 5.0
 # Counted up whenever a call of this process comes back or a lane changes: a question
 # that waits looks again at once, instead of when it would have looked next.
 _MOVES: list[int] = [0]
@@ -185,6 +207,10 @@ class Who:
     patient: bool = False
     # The class of its turn, where the asker knows it: a run that started itself says so.
     klass: str = ""
+    # What the call holds of its project's review tokens from when it is sent, and what
+    # its asker finds the hold by afterwards. A call that waits holds nothing.
+    hold: int = 0
+    hold_key: UUID | None = None
 
     def as_data(self) -> dict[str, str]:
         return {
@@ -203,12 +229,18 @@ class Who:
                 return None
 
         klass = str(data.get("klass") or "")
+        try:
+            hold = max(0, int(data.get("hold") or 0))
+        except (TypeError, ValueError):
+            hold = 0
         return Who(
             str(data["workflow"])[:64],
             key("project"),
             key("run"),
             str(data.get("about") or ""),
             klass=klass if klass in CLASSES else "",
+            hold=hold,
+            hold_key=key("hold_key"),
         )
 
 
@@ -242,13 +274,28 @@ def asking(
     about: str = "",
     patient: bool = False,
     klass: str = "",
+    hold: int = 0,
+    hold_key: UUID | None = None,
 ) -> Iterator[None]:
     """What is asked inside is asked by this. An asker that is named already, further
-    out, keeps its name: it knows better what the call is for."""
-    if _WHO.get() is not None:
-        yield
+    out, keeps its name: it knows better what the call is for. What the call holds is
+    said by who counts it, further in, and is added to the name."""
+    named = _WHO.get()
+    if named is not None:
+        if not hold or named.hold:
+            yield
+            return
+        token = _WHO.set(
+            replace(named, hold=hold, hold_key=hold_key, project=named.project or project)
+        )
+        try:
+            yield
+        finally:
+            _WHO.reset(token)
         return
-    token = _WHO.set(Who(workflow[:64], project, run, about[:300], patient, klass))
+    token = _WHO.set(
+        Who(workflow[:64], project, run, about[:300], patient, klass, max(0, hold), hold_key)
+    )
     try:
         yield
     finally:
@@ -307,9 +354,400 @@ def ended(
             if row is not None and row.state in OPEN:
                 row.state = "failed" if outcome else "done"
                 row.outcome, row.tokens, row.ended_at = outcome[:40], tokens, datetime.now(UTC)
+                if outcome in NEVER_ASKED:
+                    _give_back(db, row)
 
     _safe(write)
     _moved()
+
+
+# How a call ended that was certainly never worked on: what it held is given back at
+# once. A provider that was busy is not among them: it may have been one that did not
+# answer in time, and whoever asked says what becomes of what such a call held.
+NEVER_ASKED: Final = ("refused", "no_room", "held", "taken")
+# A hold nobody counted this long after its call ended: its asker is gone.
+HOLD_KEPT: Final = timedelta(minutes=15)
+
+
+def _give_back(db: Session, ticket: ModelCall) -> None:
+    """What the call holds goes back to its project's review tokens."""
+    if ticket.held and ticket.project_id is not None:
+        db.execute(
+            update(ProjectReviewBudget)
+            .where(ProjectReviewBudget.project_id == ticket.project_id)
+            .values(reserved=ProjectReviewBudget.reserved - int(ticket.held))
+        )
+    ticket.held = 0
+
+
+# What ``_take`` says where the call is neither sent nor refused: it looks again.
+NOT_YET: Final = "\x00not yet"
+# What came back is counted within an instant: it looks again soon.
+SETTLING_POLL_SECONDS: Final = 0.05
+
+
+def _take(db: Session, ticket: ModelCall) -> str | None:
+    """The call is about to be sent: it takes what it holds of its project's review
+    tokens now, not while it waited. Why it may not, where the project has no room for
+    it: it is then not sent."""
+    if not ticket.hold or ticket.held or ticket.project_id is None:
+        return None
+    # The admission of reviews is the dashboard's; this module is below it.
+    from engineering_control.dashboard import review_budget
+
+    # A call that does not fit beside what the project's other calls hold, and would
+    # without it, is not refused: it waits for them (see ``review_budget.taken``).
+    refused = review_budget.taken(db, ticket.project_id, int(ticket.hold))
+    if refused is None:
+        ticket.held = int(ticket.hold)
+        return None
+    if isinstance(refused, review_budget.NotYet):
+        return NOT_YET
+    return str(refused)
+
+
+def holding(db: Session, project: UUID) -> int:
+    """What the project's calls hold of its review tokens now: the calls that are out,
+    and those that came back and are not counted yet."""
+    return int(
+        db.scalar(
+            select(func.coalesce(func.sum(ModelCall.held), 0)).where(
+                ModelCall.project_id == project, ModelCall.held > 0
+            )
+        )
+        or 0
+    )
+
+
+def held_by(db: Session, key: UUID | None) -> int:
+    """What the calls of one asking hold now, taken off their tickets: their asker
+    counts it as used, or gives it back, in the same transaction."""
+    if key is None:
+        return 0
+    total = 0
+    for ticket in db.scalars(
+        select(ModelCall).where(ModelCall.hold_key == key, ModelCall.held > 0)
+    ):
+        total += int(ticket.held or 0)
+        ticket.held = 0
+    return total
+
+
+def sent_since(db: Session, key: UUID | None, since: datetime | None) -> bool:
+    """Whether a call of that asking went out since then and was not sent back: one
+    that only waited used nothing, and is simply asked again."""
+    if key is None:
+        return True
+    query = (
+        select(func.count())
+        .select_from(ModelCall)
+        .where(ModelCall.hold_key == key, ModelCall.sent_at.is_not(None))
+    )
+    if since is not None:
+        query = query.where(ModelCall.joined_at >= since - timedelta(minutes=1))
+    return (db.scalar(query) or 0) > 0
+
+
+def unasked(db: Session, key: UUID | None) -> None:
+    """The asking is given up before it was sent: its tickets leave the line."""
+    if key is None:
+        return
+    now = datetime.now(UTC)
+    for ticket in db.scalars(
+        select(ModelCall).where(ModelCall.hold_key == key, ModelCall.state == "waiting")
+    ):
+        ticket.state, ticket.outcome, ticket.ended_at = "failed", "taken", now
+        _give_back(db, ticket)
+        step = db.get(SandboxStep, ticket.step_id) if ticket.step_id is not None else None
+        asked = db.get(SandboxRun, step.run_id) if step is not None else None
+        if asked is not None and asked.kind == "question" and asked.finished_at is None:
+            asked.cancel_requested = True
+
+
+def draining(db: Session) -> bool:
+    """Whether the line is being emptied: nothing new is sent then."""
+    row = db.get(ModelLine, 1)
+    return bool(row is not None and row.draining)
+
+
+def drain(sessions: sessionmaker[Session], on: bool) -> dict[str, Any]:
+    """Empty the line, or let it go again. While it is emptied nothing new is sent and
+    what is out comes back; what waits keeps its place."""
+    with sessions.begin() as db:
+        row = db.get(ModelLine, 1)
+        if row is None:
+            row = ModelLine(id=1, draining=False)
+            db.add(row)
+        if bool(row.draining) != on:
+            row.draining, row.since = on, datetime.now(UTC)
+    _moved()
+    return {"draining": on}
+
+
+def take_away(db: Session, run: UUID, why: str = "taken") -> int:
+    """A run that stopped leaves the line: what it has waiting is taken away, and is
+    asked again when the run is resumed. What it has out still comes back. How many."""
+    now = datetime.now(UTC)
+    taken = 0
+    for ticket in db.scalars(
+        select(ModelCall).where(ModelCall.run_id == run, ModelCall.state == "waiting")
+    ):
+        ticket.state, ticket.outcome, ticket.ended_at = "failed", why[:40], now
+        _give_back(db, ticket)
+        taken += 1
+        step = db.get(SandboxStep, ticket.step_id) if ticket.step_id is not None else None
+        asked = db.get(SandboxRun, step.run_id) if step is not None else None
+        if asked is not None and asked.kind == "question" and asked.finished_at is None:
+            # A question to a subscription waits as a run of its own: it is stopped
+            # before a sandbox is started for it.
+            asked.cancel_requested = True
+    if taken:
+        _moved()
+    return taken
+
+
+# --- how long ------------------------------------------------------------------------------
+
+# What a lane's calls are measured over, and how many of the last of them.
+MEASURED_OVER: Final = timedelta(hours=24)
+MEASURED_CALLS: Final = 200
+
+
+def _naive(value: datetime) -> datetime:
+    return value.replace(tzinfo=None)
+
+
+def _typical(db: Session, accounts: list[UUID], now: datetime) -> float | None:
+    """How long a call to these accounts takes: the middle one of their last calls that
+    were answered, within a day. None where none was."""
+    if not accounts:
+        return None
+    took = sorted(
+        (_naive(ended) - _naive(sent)).total_seconds()
+        for sent, ended in db.execute(
+            select(ModelCall.sent_at, ModelCall.ended_at)
+            .where(
+                ModelCall.account_id.in_(accounts),
+                ModelCall.state == "done",
+                ModelCall.sent_at.is_not(None),
+                ModelCall.ended_at >= now - MEASURED_OVER,
+            )
+            .order_by(ModelCall.ended_at.desc())
+            .limit(MEASURED_CALLS)
+        )
+        if sent is not None and ended is not None
+    )
+    return took[len(took) // 2] if took else None
+
+
+def about_wait(
+    in_front: int, out: int, wide: int, typical: float | None, closed: float = 0.0
+) -> float | None:
+    """About how many seconds until a call is sent that has ``in_front`` calls waiting
+    before it, in a lane ``wide`` that has ``out`` out, where a call takes ``typical``.
+
+    It goes when as many came back as there are calls before it beyond the places that
+    are free. A lane gives back ``wide`` places in the time one call takes, and what is
+    out now is taken to be half done. ``closed`` is for how long the lane sends nothing.
+    None where it has to wait and nobody knows how long a call takes there."""
+    wide = max(1, wide)
+    needed = in_front - max(wide - out, 0) + 1
+    if needed <= 0:
+        return closed
+    if typical is None:
+        return None
+    rounds = -(-needed // wide)
+    return closed + (rounds - 1) * typical + typical / 2
+
+
+def ahead(db: Session, run: UUID, now: datetime | None = None) -> dict[str, Any] | None:
+    """Where a run stands in the line: how many of its calls wait, how many calls of
+    others go before the first of them, and about how long that is. None where it has
+    nothing waiting."""
+    now = now or datetime.now(UTC)
+    mine = db.scalars(
+        select(ModelCall)
+        .where(ModelCall.run_id == run, ModelCall.state == "waiting")
+        .order_by(ModelCall.joined_at)
+    ).all()
+    if not mine:
+        return None
+    emptied = draining(db)
+    best: tuple[int, float | None] | None = None
+    seen: set[tuple[str, str]] = set()
+    for ticket in mine:
+        # One reading for each lane the run waits in: a question waits for its account,
+        # a step for any account of its provider.
+        lane = (ticket.door, str(ticket.account_id or ticket.provider))
+        if lane in seen:
+            continue
+        seen.add(lane)
+        if ticket.door == QUESTION and ticket.account_id is not None:
+            account = db.get(ProviderAccount, ticket.account_id)
+            accounts = [account] if account is not None else []
+            line = list(
+                db.scalars(
+                    select(ModelCall).where(
+                        ModelCall.door == QUESTION,
+                        ModelCall.state == "waiting",
+                        ModelCall.account_id == ticket.account_id,
+                    )
+                )
+            )
+            wide = width_of(account) if account is not None else 1
+            out = out_by_model(db, account, now)[0] if account is not None else 0
+        else:
+            accounts = [
+                account
+                for account in db.scalars(
+                    select(ProviderAccount).where(
+                        ProviderAccount.provider == ticket.provider,
+                        ProviderAccount.archived_at.is_(None),
+                        ProviderAccount.paused.is_(False),
+                    )
+                )
+                if account.state in ("ready", "unchecked", "limited")
+            ]
+            line = list(
+                db.scalars(
+                    select(ModelCall).where(
+                        ModelCall.door == STEP,
+                        ModelCall.state == "waiting",
+                        ModelCall.provider == ticket.provider,
+                    )
+                )
+            )
+            wide = sum(account.max_concurrent for account in accounts)
+            out = (
+                db.scalar(
+                    select(func.count())
+                    .select_from(ModelCall)
+                    .join(SandboxStep, SandboxStep.id == ModelCall.step_id)
+                    .where(
+                        ModelCall.door == STEP,
+                        ModelCall.state == "out",
+                        ModelCall.account_id.in_([account.id for account in accounts]),
+                        SandboxStep.state.in_(("pending", "running")),
+                    )
+                )
+                or 0
+            )
+        if not accounts:
+            continue
+        ordered = _ordered(db, line, accounts[0])
+        place = next(
+            (index for index, waiting in enumerate(ordered) if waiting.run_id == run), None
+        )
+        if place is None:
+            # Held by the administrator: it has no turn until it is let go.
+            return {"waiting": len(mine), "in_front": None, "about_seconds": None, "why": "held"}
+        closed = max(
+            (
+                (until - now).total_seconds()
+                for until in (closed_until(account, now) for account in accounts)
+                if until is not None
+            ),
+            default=0.0,
+        )
+        if len(accounts) > 1 and any(closed_until(a, now) is None for a in accounts):
+            closed = 0.0
+        about = about_wait(
+            place, out, wide, _typical(db, [account.id for account in accounts], now), closed
+        )
+        if best is None or (about is not None and (best[1] is None or about < best[1])):
+            best = (place, about)
+    if best is None:
+        return {"waiting": len(mine), "in_front": None, "about_seconds": None, "why": "account"}
+    return {
+        "waiting": len(mine),
+        "in_front": best[0],
+        # While the line is being emptied nothing is sent: nobody can say how long.
+        "about_seconds": None if emptied or best[1] is None else round(best[1], 1),
+        "why": "emptied" if emptied else "",
+    }
+
+
+def pace(db: Session, run: UUID, now: datetime | None = None, last: int = 40) -> dict[str, Any]:
+    """How fast a run's calls come back: over the last of them, how many per second of
+    the time it had a call in the line or out. Time it stood still does not count."""
+    now = now or datetime.now(UTC)
+    ended = db.execute(
+        select(ModelCall.joined_at, ModelCall.ended_at)
+        .where(
+            ModelCall.run_id == run,
+            ModelCall.state == "done",
+            ModelCall.sent_at.is_not(None),
+            ModelCall.ended_at.is_not(None),
+        )
+        .order_by(ModelCall.ended_at.desc())
+        .limit(last)
+    ).all()
+    total = (
+        db.scalar(
+            select(func.count())
+            .select_from(ModelCall)
+            .where(ModelCall.run_id == run, ModelCall.state == "done")
+        )
+        or 0
+    )
+    if len(ended) < 3:
+        return {"calls": int(total), "per_second": None}
+    spans = sorted((_naive(joined), _naive(end)) for joined, end in ended)
+    # What is out or waits now belongs to the same stretch of work.
+    spans.append((spans[-1][1], _naive(now)))
+    busy, (start, stop) = 0.0, spans[0]
+    for began, finished in spans[1:]:
+        if began > stop + timedelta(minutes=2):
+            busy += (stop - start).total_seconds()
+            start, stop = began, finished
+        else:
+            stop = max(stop, finished)
+    busy += (stop - start).total_seconds()
+    return {"calls": int(total), "per_second": len(ended) / busy if busy > 0 else None}
+
+
+def tidy(db: Session, now: datetime | None = None) -> None:
+    """Close what nobody is behind any more, and give back what it held."""
+    now = now or datetime.now(UTC)
+    # A step that ended without its ticket being closed: the page says what is out, not
+    # what once was.
+    for ticket, step in db.execute(
+        select(ModelCall, SandboxStep)
+        .outerjoin(SandboxStep, SandboxStep.id == ModelCall.step_id)
+        .where(ModelCall.door == STEP, ModelCall.state.in_(OPEN))
+    ).all():
+        if step is None or step.state not in ("pending", "running"):
+            ticket.state, ticket.ended_at = "lost", now
+            ticket.outcome = "gone" if step is None else str(step.outcome or step.state)[:40]
+    # A question that never reported back: the process that asked is gone.
+    for ticket in db.scalars(
+        select(ModelCall).where(
+            ModelCall.door == QUESTION,
+            ModelCall.state == "out",
+            (ModelCall.sent_at < now - timedelta(hours=2))
+            | (ModelCall.held_until < now - HOLD_KEPT),
+        )
+    ):
+        ticket.state, ticket.ended_at, ticket.outcome = "lost", now, "never came back"
+    # A question that waits and that nobody looked after for a while: the process
+    # that asked is gone, and it has no turn to take.
+    for ticket in db.scalars(
+        select(ModelCall).where(
+            ModelCall.door == QUESTION,
+            ModelCall.state == "waiting",
+            func.coalesce(ModelCall.seen_at, ModelCall.joined_at) < now - GONE_AFTER,
+        )
+    ):
+        ticket.state, ticket.ended_at, ticket.outcome = "lost", now, "nobody waited for it"
+    # What a call held that nobody counted: whoever asked is gone, and it goes back.
+    for ticket in db.scalars(
+        select(ModelCall).where(
+            ModelCall.held > 0,
+            ModelCall.state.not_in(OPEN),
+            ModelCall.ended_at < now - HOLD_KEPT,
+        )
+    ):
+        _give_back(db, ticket)
 
 
 def quietly(db: Session, write: Any, *given: Any) -> None:
@@ -352,6 +790,8 @@ def step_waits(db: Session, step: SandboxStep, run: Any, model: str) -> ModelCal
             returned_at=datetime.now(UTC)
             if int((step.input or {}).get("account_retries") or 0) > 0
             else None,
+            hold=named.hold or None,
+            hold_key=named.hold_key,
         )
         db.add(ticket)
     now = datetime.now(UTC)
@@ -540,6 +980,8 @@ def joined(
                 about=asked.about,
                 joined_at=now,
                 seen_at=now,
+                hold=asked.hold or None,
+                hold_key=asked.hold_key,
             )
             db.add(ticket)
             db.flush()
@@ -556,7 +998,7 @@ def enter(
     *,
     seconds: float = 600.0,
     probe: bool = False,
-) -> tuple[bool, float]:
+) -> Turn:
     """Whether the question is sent now, and otherwise in how many seconds to look again.
 
     It is sent when the account's lane is open and has room, the lane of its model has
@@ -567,7 +1009,7 @@ def enter(
     ``seconds`` is how long the call may take: for that long it holds its place."""
     if ticket is None:
         # Its ticket could not be written: nothing holds it back.
-        return True, 0.0
+        return Turn(True)
     now = datetime.now(UTC)
     try:
         # The row of the account is locked, so that two processes do not both take the
@@ -577,13 +1019,25 @@ def enter(
                 select(ProviderAccount).where(ProviderAccount.id == account_id).with_for_update()
             )
             mine = db.get(ModelCall, ticket)
-            if mine is None or mine.state != "waiting":
-                return True, 0.0
+            if mine is None or mine.state == "out":
+                return Turn(True)
+            if mine.state != "waiting":
+                # Taken away while it waited: its run left the line.
+                return Turn(False, why="taken")
             mine.seen_at = now
+            if draining(db):
+                # The line is being emptied: nothing new is sent, and it keeps its place.
+                return Turn(False, DRAIN_POLL_SECONDS, said="emptied")
             if account is None:
                 # An account that is no longer there has no lane to wait in.
+                refused = _take(db, mine)
+                if refused == NOT_YET:
+                    return Turn(False, SETTLING_POLL_SECONDS)
+                if refused is not None:
+                    mine.state, mine.outcome, mine.ended_at = "failed", "held", now
+                    return Turn(False, why="held", said=refused)
                 mine.state, mine.sent_at = "out", now
-                return True, 0.0
+                return Turn(True)
             if (
                 account.paused
                 or account.archived_at is not None
@@ -591,14 +1045,14 @@ def enter(
             ):
                 # Paused, removed or signed out while the question waited: it is not
                 # sent there. Its asker is told, and asks elsewhere or later.
-                return False, GONE
+                return Turn(False, why="gone")
             until = closed_until(account, now)
             if until is not None and not probe:
-                return False, min((until - now).total_seconds(), CLOSED_POLL_SECONDS)
+                return Turn(False, min((until - now).total_seconds(), CLOSED_POLL_SECONDS))
             out, taken = out_by_model(db, account, now)
             free = width_of(account) - out
             if free <= 0:
-                return False, POLL_SECONDS
+                return Turn(False, POLL_SECONDS)
             lanes = lanes_of(account)
             line = [mine] + list(
                 db.scalars(
@@ -623,14 +1077,23 @@ def enter(
                     taken[name] = taken.get(name, 0) + 1
                 admitted.append(waiting.id)
             if mine.id not in admitted:
-                return False, POLL_SECONDS
+                return Turn(False, POLL_SECONDS)
+            # Its turn: it takes what it holds of the project's review tokens now. Where
+            # the project has no room for it, it is not sent, and its place goes to the
+            # next call.
+            refused = _take(db, mine)
+            if refused == NOT_YET:
+                return Turn(False, SETTLING_POLL_SECONDS)
+            if refused is not None:
+                mine.state, mine.outcome, mine.ended_at = "failed", "held", now
+                return Turn(False, why="held", said=refused)
             mine.state, mine.sent_at = "out", now
             # A provider's library may ask up to three times within one call.
             mine.held_until = now + timedelta(seconds=3 * max(30.0, seconds) + 60.0)
-            return True, 0.0
+            return Turn(True)
     except Exception as error:  # noqa: BLE001 - a line that cannot be read holds nothing
         LOG.warning("model_call_line_failed", error=str(error)[:300])
-        return True, 0.0
+        return Turn(True)
 
 
 def back(
@@ -661,6 +1124,8 @@ def back(
             mine = db.get(ModelCall, ticket) if ticket is not None else None
             if mine is not None and mine.state == "out":
                 mine.state, mine.sent_at, mine.held_until = "waiting", None, None
+                # It waits again, and a call that waits holds nothing.
+                _give_back(db, mine)
                 # Its asker sleeps until the lane opens and looks after it then: it
                 # keeps its place in front for that long.
                 mine.returned_at, mine.seen_at = now, until
@@ -700,6 +1165,17 @@ def mark(sessions: sessionmaker[Session], run: UUID, action: str) -> dict[str, A
         else:
             row.mark, row.marked_at = str(wanted[action]), datetime.now(UTC)
         return {"run_id": str(run), "mark": wanted[action]}
+
+
+def hold_for_step(db: Session, step: SandboxStep, run: Any, model: str) -> str | None:
+    """A step is about to be given its account: its call takes what it holds of the
+    project's review tokens now. Why it may not, where the project has no room: the
+    step is then given no account, and its ticket is closed."""
+    ticket = step_waits(db, step, run, model)
+    refused = _take(db, ticket)
+    if refused is not None and refused != NOT_YET:
+        ticket.state, ticket.outcome, ticket.ended_at = "failed", "held", datetime.now(UTC)
+    return refused
 
 
 def step_sent(
@@ -760,35 +1236,7 @@ def listing(sessions: sessionmaker[Session], *, hours: int = 24) -> dict[str, An
     now = datetime.now(UTC)
     since = now - timedelta(hours=max(1, min(hours, 24 * 7)))
     with sessions.begin() as db:
-        # A step that ended without its ticket being closed is closed here: the page
-        # says what is out, not what once was.
-        for ticket, step in db.execute(
-            select(ModelCall, SandboxStep)
-            .outerjoin(SandboxStep, SandboxStep.id == ModelCall.step_id)
-            .where(ModelCall.door == STEP, ModelCall.state.in_(OPEN))
-        ).all():
-            if step is None or step.state not in ("pending", "running"):
-                ticket.state, ticket.ended_at = "lost", now
-                ticket.outcome = "gone" if step is None else str(step.outcome or step.state)[:40]
-        # A question that never reported back: the process that asked is gone.
-        for ticket in db.scalars(
-            select(ModelCall).where(
-                ModelCall.door == QUESTION,
-                ModelCall.state == "out",
-                ModelCall.sent_at < now - timedelta(hours=2),
-            )
-        ):
-            ticket.state, ticket.ended_at, ticket.outcome = "lost", now, "never came back"
-        # A question that waits and that nobody looked after for a while: the process
-        # that asked is gone, and it has no turn to take.
-        for ticket in db.scalars(
-            select(ModelCall).where(
-                ModelCall.door == QUESTION,
-                ModelCall.state == "waiting",
-                func.coalesce(ModelCall.seen_at, ModelCall.joined_at) < now - GONE_AFTER,
-            )
-        ):
-            ticket.state, ticket.ended_at, ticket.outcome = "lost", now, "nobody waited for it"
+        tidy(db, now)
         db.execute(
             delete(ModelCall)
             .where(ModelCall.joined_at < now - KEPT)
@@ -959,12 +1407,27 @@ def listing(sessions: sessionmaker[Session], *, hours: int = 24) -> dict[str, An
                     "since": None,
                 },
             )
+        for waiting_run, entry in in_line.items():
+            # How many calls go before the first of its own, and about how long that is.
+            stands = ahead(db, waiting_run, now) if entry["waiting"] else None
+            entry["in_front"] = stands["in_front"] if stands else None
+            entry["about_seconds"] = stands["about_seconds"] if stands else None
+        switch = db.get(ModelLine, 1)
+        emptied = bool(switch is not None and switch.draining)
         return {
             "hours": hours,
             "since": _when(since),
             # Every call waits its turn in the lane of its account: a subscription's and
             # an API key's alike.
             "holding": True,
+            # The one switch: while the line is being emptied nothing new is sent, and
+            # what is out comes back. With nothing out, a deployment loses no call.
+            "line": {
+                "draining": emptied,
+                "since": _when(switch.since) if switch is not None and emptied else None,
+                "out": sum(ticket.state == "out" for ticket in tickets),
+                "waiting": sum(ticket.state == "waiting" for ticket in tickets),
+            },
             "lanes": shown,
             "runs": sorted(
                 in_line.values(),

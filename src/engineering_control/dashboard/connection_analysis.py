@@ -918,6 +918,8 @@ class ConnectionAnalysis:
                     "connection_review",
                     run_id=b.run_id,
                     stage="connections",
+                    # It waits its turn in the line for as long as that takes.
+                    patient=True,
                 )
                 # A second model of another maker, which both projects allow, is asked
                 # the same, unseen: each suggestion then says whether it made it too.
@@ -931,6 +933,8 @@ class ConnectionAnalysis:
                         "connection_review",
                         run_id=b.run_id,
                         stage="connections",
+                        # It waits its turn in the line for as long as that takes.
+                        patient=True,
                     )
                     if b.judge
                     else None

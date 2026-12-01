@@ -12,6 +12,7 @@ from engineering_control.dashboard import review_budget
 from engineering_control.dashboard.workspace_import import WorkspaceImports
 from engineering_control.db.models import PlanningReview, ProjectConnection, WorkspaceModelUsage
 from engineering_control.models.service import ModelError, Models, Question, Reply
+from tests.lined import Lined
 from tests.test_dashboard_web import _authenticated_client
 from tests.test_project_connections import F, write
 from tests.test_project_coverage import CoverageModel, run_available, seed
@@ -43,7 +44,8 @@ def test_concurrent_workflows_share_admission_and_metering(tmp_path: Path) -> No
                 {}, "", "fixture", "analysis", uuid4(), "Test", {"input": 3, "output": 4}, 0, 1
             )
 
-    model = cast(Models, Provider())
+    # Its questions go through the line: a call holds its tokens from when it is sent.
+    model = cast(Models, Lined(repo.sessions, Provider()))
 
     async def ask(project, workflow):
         return await review_budget.ask_review(
@@ -53,13 +55,26 @@ def test_concurrent_workflows_share_admission_and_metering(tmp_path: Path) -> No
     async def exercise() -> None:
         first = asyncio.create_task(ask(pid, "project_coverage"))
         await asyncio.wait_for(pending.wait(), 3)
-        try:
-            with pytest.raises(review_budget.ReviewBudgetHeld):
-                await ask(pid, "connection_review")
-            assert calls == [False]
-        finally:
-            release.set()
-            await first
+        # The project has room for one call. A second one does not fit beside the first
+        # and would fit without it: it is not refused, it waits for the first to come
+        # back, holding nothing, and is not sent meanwhile.
+        second = asyncio.create_task(ask(pid, "connection_review"))
+        await asyncio.sleep(0.4)
+        assert not second.done() and calls == [False]
+        with repo.sessions() as db:
+            assert review_budget.status(db, pid) == {
+                "limit": reserve,
+                "used": 0,
+                "reserved": reserve,
+                "required": None,
+            }
+        release.set()
+        await first
+        # The first used some of the room: now the second would not fit even alone, and
+        # is refused without having been sent.
+        with pytest.raises(review_budget.ReviewBudgetHeld):
+            await asyncio.wait_for(second, 10)
+        assert calls == [False]
         with pytest.raises(review_budget.ReviewBudgetHeld):
             await ask(pid, "automatic_review_linking")
         await ask(peer, "connection_review")
@@ -170,7 +185,7 @@ def test_ambiguous_provider_failure_keeps_capacity_reserved(tmp_path: Path) -> N
                     review_budget.ask_review(
                         repo.sessions,
                         pid,
-                        cast(Models, Broken(reason)),
+                        cast(Models, Lined(repo.sessions, Broken(reason))),
                         QUESTION,
                         "automatic_review",
                     )

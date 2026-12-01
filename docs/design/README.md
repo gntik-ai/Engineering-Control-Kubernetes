@@ -166,6 +166,20 @@ Routes: `GET` and `POST /api/dashboard/projects/{name}/staging`, `POST …/stagi
 
 The page "Calls" shows each lane's width, the models with their own, and when a lane is closed and why. The plan and what was tested are in `supervisor-queues-and-bug-flow.md`, "L3 as built".
 
+## Tokens, limits and time in the line of calls (1 December 2026)
+
+**What it is for.** A question held its share of the project's review tokens from the moment it was prepared. With calls waiting their turn in a line, the calls that wait would hold what they do not use and stop a project at its limit for nothing. And before a deployment somebody had to look by hand whether a run was asking.
+
+**What it is.**
+
+- **A call holds when it is sent,** not while it waits (migration 0115). One that does not fit beside the calls that are out waits for them; the project is held only when the next call would not fit even alone.
+- **A run that stops leaves the line:** what it has waiting is taken away and asked again when it is resumed, not marked failed; what it has out comes back and is counted.
+- **How long:** a run that waits says how many calls go before it and about how long that is; a run that asks says when it is expected to be through. On "Calls" and on the run.
+- **One switch, on "Calls": "Empty the line".** Nothing new is sent, to any model, for any project; what is out comes back. When the page says nothing is out, a deployment loses no call: what waited is asked again when the platform is back. "Let the line go again" afterwards.
+- **Connections and the planning reviews wait their turn** for as long as it takes, each automatic review in a loop of its own.
+
+Left as it was: the evidence review holds when it prepares a call. The plan, what was tested and what is not as planned are in `supervisor-queues-and-bug-flow.md`, "L4 as built".
+
 ## The plans
 
 | Plan | About | Built |

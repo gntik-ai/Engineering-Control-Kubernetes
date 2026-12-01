@@ -417,6 +417,11 @@ class DashboardService:
             lambda: model_calls.mark(self.repository.sessions, run, action)
         )
 
+    async def line_switch(self, draining: bool) -> dict[str, object]:
+        return await asyncio.to_thread(
+            lambda: model_calls.drain(self.repository.sessions, draining)
+        )
+
     async def queues(self, *, project: str | None = None) -> dict[str, object]:
         return await asyncio.to_thread(lambda: self.repository.queues.listing(project=project))
 

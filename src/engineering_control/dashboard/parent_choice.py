@@ -67,7 +67,9 @@ GATE_SAME: Final = 0.9
 BUSY_SECONDS: Final = 60.0
 # No inference ran, or the provider turned the question down before answering: nothing
 # was used. Any other failure leaves unknown what the call used.
-UNBILLED: Final = frozenset({"no_key", "no_account", "configuration", "refused", "invalid", "busy"})
+UNBILLED: Final = frozenset(
+    {"no_key", "no_account", "configuration", "refused", "invalid", "busy", "held", "taken"}
+)
 NO_ACCOUNT: Final = frozenset({"no_key", "no_account", "configuration"})
 
 
@@ -545,8 +547,30 @@ def out_of(run: ChoiceRun) -> int:
     )
 
 
+def stands(db: Session | None, run: ChoiceRun | None) -> dict[str, Any]:
+    """Where a run that asks stands in the line (how many of its questions wait, how
+    many calls go before the first of them, about how long that is), and when it is
+    expected to have asked about everything: from how fast its last calls came back,
+    in the time it had one in the line or out."""
+    if db is None or run is None or run.state not in ASKING:
+        return {"line": None, "expected_end": None}
+    now = datetime.now(UTC)
+    left = run.total - run.done - run.failed
+    pace = calls.pace(db, run.id, now)
+    expected = None
+    if left > 0 and pace["per_second"]:
+        # A record may take more than one call: an answer, a judge, an answer again.
+        each = max(1.0, pace["calls"] / max(1, run.done + run.failed))
+        expected = now + timedelta(seconds=left * each / pace["per_second"])
+    return {
+        "line": calls.ahead(db, run.id, now),
+        "expected_end": expected.isoformat() if expected is not None else None,
+    }
+
+
 def shown_run(run: ChoiceRun) -> dict[str, Any]:
     return {
+        **stands(object_session(run), run),
         "id": str(run.id),
         "state": run.state,
         "provider": run.provider,
@@ -1156,21 +1180,7 @@ def _release(db: Session, now: datetime) -> None:
         review = db.get(ChoiceReview, key)
         if review is None or review.claimed_at is None:
             continue
-        _give_back(db, review.project_id, review.held)
-        review.claimed_at, review.held, review.asking = None, 0, None
-        if run is not None and run.state not in LIVE:
-            # Of a run that was ended: nothing is left to ask about it.
-            if review.state == "queued":
-                db.delete(review)
-            run.uncounted += 1
-            continue
-        if review.state == "queued":
-            review.state = "failed"
-            review.detail = "The call was interrupted before it answered. Run again to ask."
-            if run is not None:
-                run.failed += 1
-        if run is not None:
-            run.uncounted += 1
+        _unclaim(db, run, review)
     # A call kept with its run, from before a record kept its own: the process that
     # made it is gone. What it held goes back and its record is asked again.
     for old in db.scalars(select(ChoiceRun.id).where(ChoiceRun.claimed_at.is_not(None))).all():
@@ -1180,12 +1190,90 @@ def _release(db: Session, now: datetime) -> None:
             run.claimed_at, run.current_child, run.reserved = None, None, 0
 
 
+def _unclaim(db: Session, run: ChoiceRun | None, review: ChoiceReview) -> None:
+    """A question nobody waits for any more. What it held goes back. One that was never
+    sent used nothing and is asked again; one that was out is marked, and what it used
+    is unknown and is not counted."""
+    was_sent = calls.sent_since(db, review.id, review.claimed_at)
+    # What is still in the line for it leaves it, and what was held goes back: on its
+    # tickets since tokens are held at sending, on the record from before that.
+    calls.unasked(db, review.id)
+    _give_back(db, review.project_id, calls.held_by(db, review.id) + review.held)
+    review.claimed_at, review.held, review.asking = None, 0, None
+    if run is not None and run.state not in LIVE:
+        # Of a run that was ended: nothing is left to ask about it.
+        if review.state == "queued":
+            db.delete(review)
+        if was_sent:
+            run.uncounted += 1
+        return
+    if not was_sent:
+        # It only waited its turn: nothing was used, and it is asked again.
+        return
+    if review.state == "queued":
+        review.state = "failed"
+        review.detail = "The call was interrupted before it answered. Run again to ask."
+        if run is not None:
+            run.failed += 1
+    if run is not None:
+        run.uncounted += 1
+
+
+def recover(sessions: sessionmaker[Session]) -> int:
+    """When the process starts: nobody waits for what an earlier process had asked. A
+    question that was never sent is asked again at once, instead of when it would be
+    taken for lost; one that was out is left to be taken for lost. How many were freed.
+
+    This is what makes a deployment lose no call once the line was emptied: nothing is
+    out then, and what waited is asked again."""
+    freed = 0
+    with sessions.begin() as db:
+        for key, run_id in db.execute(
+            select(ChoiceReview.id, ChoiceReview.run_id).where(ChoiceReview.claimed_at.is_not(None))
+        ).all():
+            if key in _HELD:
+                continue
+            review = db.get(ChoiceReview, key)
+            if review is None or calls.sent_since(db, review.id, review.claimed_at):
+                continue
+            _unclaim(db, _locked(db, run_id) if run_id else None, review)
+            freed += 1
+    return freed
+
+
+def _leave(db: Session) -> None:
+    """A run that stopped leaves the line: at a limit of tokens or dollars, paused, held
+    or ended. What it has waiting is taken away and is asked again when it is resumed;
+    what it has out comes back and is counted."""
+    for run_id in db.scalars(
+        select(ChoiceReview.run_id)
+        .join(ChoiceRun, ChoiceRun.id == ChoiceReview.run_id)
+        .where(ChoiceReview.claimed_at.is_not(None), ChoiceRun.state.not_in(ASKING))
+        .distinct()
+    ).all():
+        if run_id is not None:
+            calls.take_away(db, run_id)
+
+
+# When the line was last tidied by this process, and how often it is.
+_TIDIED: list[float] = [0.0]
+TIDY_EVERY: Final = 60.0
+
+
 def _prepare(sessions: sessionmaker[Session]) -> _Call | str:
     """The next question of a run that is asking, or what was done instead. A run with
     nothing out comes before one that has: what room a subscription has beyond one
     question a run is shared, oldest run first."""
     with sessions.begin() as db:
         _release(db, datetime.now(UTC))
+        _leave(db)
+        if time.monotonic() - _TIDIED[0] > TIDY_EVERY:
+            # What nobody is behind any more is closed, and what it held goes back.
+            _TIDIED[0] = time.monotonic()
+            calls.tidy(db)
+        if calls.draining(db):
+            # The line is being emptied: nothing new is put into it.
+            return _IDLE
         waiting_runs = [key for key, until in _WAIT.items() if until > time.monotonic()]
         out = {
             key: count
@@ -1407,9 +1495,13 @@ def _asked_next(run: ChoiceRun, review: ChoiceReview) -> str:
 
 
 def _admit(sessions: sessionmaker[Session], call: _Call) -> bool:
-    """Hold the project's review tokens for the call and mark the run as asking."""
+    """Admit the call while its project has room for it, and mark the run as asking.
+    Nothing is held yet: the call holds its share of the project's review tokens from
+    when it is sent, so the calls that wait do not stop a project at its limit."""
+    held = 0
     try:
-        held = 0 if call.free else review_budget.reserve(sessions, call.project, call.needed)
+        if not call.free:
+            review_budget.admitted(sessions, call.project, call.needed)
     except review_budget.ReviewBudgetHeld as held_back:
         with sessions.begin() as db:
             run = _locked(db, call.run)
@@ -1441,10 +1533,11 @@ def _settle(
             return
         spec = KINDS[run.kind]
         review = db.get(ChoiceReview, call.review)
-        # What the question held is with its record.
-        held = 0
+        # What the question held from when it was sent is on its tickets; on its record
+        # from before tokens were held at sending.
+        held = calls.held_by(db, call.review)
         if review is not None and review.claimed_at is not None:
-            held = review.held
+            held += review.held
             review.claimed_at, review.held, review.asking = None, 0, None
         if review is not None and (review.run_id != run.id or run.state not in LIVE):
             # The run was ended while the question was out: what it used is counted, and
@@ -1468,6 +1561,7 @@ def _settle(
                 spec.workflow,
                 held if tokens else 0,
                 None,
+                counted=bool(tokens) and not call.free,
             )
             cost = reply.usage.get("cost")
             if call.phase == "judge":
@@ -1579,6 +1673,22 @@ def _settle(
                 if keep is not None:
                     keep(db, run, review, child, reply)
                 return
+        if label == "taken":
+            # Taken out of the line before it was sent, because the run stopped asking:
+            # nothing was used, and the record is asked again when the run goes on.
+            return
+        if label == "held":
+            # Its turn came and the project had no room for it: it was not sent. The run
+            # is held with what the rest of it needs, and leaves the line.
+            if run.state in ASKING:
+                row = db.get(ProjectReviewBudget, run.project_id)
+                short = review_budget.ReviewBudgetHeld(
+                    detail,
+                    required=row.required if row is not None else None,
+                    room=max(row.token_limit - row.used - row.reserved, 0) if row else 0,
+                )
+                run.state, run.detail = "held", held_for(run, call.needed, short)
+            return
         if label in NO_ACCOUNT:
             if run.state in ASKING:
                 run.state = "paused"
@@ -1673,6 +1783,10 @@ async def _answered(sessions: sessionmaker[Session], models: Models, call: _Call
             about=call.phase or "answer",
             patient=True,
             klass="auto" if call.auto else "run",
+            # What it holds of the project's review tokens from when it is sent, and
+            # what it is found by afterwards: the record it asks about.
+            hold=0 if call.free else call.needed,
+            hold_key=call.review,
         ):
             reply = await models.ask(call.asked, retry=False)
     except ModelError as error:
@@ -1687,6 +1801,14 @@ async def _answered(sessions: sessionmaker[Session], models: Models, call: _Call
 
 
 async def worker(sessions: sessionmaker[Session], models: Models) -> None:
+    try:
+        # Nobody waits for what an earlier process asked: what was never sent is asked
+        # again at once.
+        freed = await asyncio.to_thread(recover, sessions)
+        if freed:
+            log.info("%s questions an earlier process had waiting are asked again", freed)
+    except Exception:
+        log.exception("The questions of an earlier process could not be looked at")
     while True:
         try:
             if await tick(sessions, models, wait=False):

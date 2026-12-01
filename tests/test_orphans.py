@@ -23,6 +23,7 @@ from engineering_control.db.models import (
     WorkspaceModelUsage,
 )
 from engineering_control.models.service import ModelError, Question, Reply
+from tests.lined import Lined
 from tests.test_automatic_planning import post
 from tests.test_dashboard_web import _authenticated_client
 from tests.test_project_coverage import seed
@@ -425,7 +426,8 @@ def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow
                 return row.used, row.reserved
 
         async def both_at_once() -> None:
-            model = Waited()
+            # Through the line: a question holds its tokens from when it is sent.
+            model = Lined(repo.sessions, Waited())
             began = start(client, provider="chatgpt", model=GPT)
             assert began.status_code == 200, began.text
             # Two accounts' worth of sandboxes: both questions go out, one after the other.
@@ -453,7 +455,7 @@ def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow
                     select(ProviderAccount).where(ProviderAccount.name == "one")
                 ).one()
                 account.max_concurrent = 1
-            model = Waited()
+            model = Lined(repo.sessions, Waited())
             assert start(client, provider="chatgpt", model=GPT, again=True).status_code == 200
             assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
             assert not await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
@@ -478,7 +480,7 @@ def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow
         # A question that never came back is given up after a while: what it held goes
         # back, and its record is asked again when the run is resumed.
         async def lost() -> None:
-            model = Waited()
+            model = Lined(repo.sessions, Waited())
             assert start(client, provider="chatgpt", model=GPT, again=True).status_code == 200
             assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
             await asyncio.sleep(0.05)
@@ -489,7 +491,9 @@ def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow
         asyncio.run(lost())
         with repo.sessions.begin() as db:
             out = db.scalars(select(ChoiceReview).where(ChoiceReview.claimed_at.is_not(None))).one()
-            assert out.asking == "chatgpt" and out.held > 0
+            # What it holds is with its call, taken when it was sent, not with the record.
+            assert out.asking == "chatgpt" and out.held == 0
+            assert db.get_one(ProjectReviewBudget, pid).reserved > 0
             out.claimed_at = datetime.now(UTC) - parent_choice.LOST - timedelta(minutes=1)
         used = budget()[0]
         # While a task of this process still holds it, it is not lost however long it

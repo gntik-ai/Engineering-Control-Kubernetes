@@ -56,6 +56,7 @@ from engineering_control.sandbox.runs import (
     CONVERSATION,
     QUESTION,
     Lease,
+    LeaseHeld,
     Runs,
     StepWork,
 )
@@ -774,13 +775,21 @@ class Launcher:
             return
         lease: Lease | None = None
         if item.provider is not None:
-            lease = await asyncio.to_thread(self.runs.lease, item.step_id)
+            try:
+                lease = await asyncio.to_thread(self.runs.lease, item.step_id)
+            except LeaseHeld as held:
+                # Its turn came and its project has no review tokens for it: not sent.
+                await self._fail_step(item, "held", str(held))
+                return
             if lease is None:
                 paid = (item.input or {}).get("paid")
                 await asyncio.to_thread(
                     self.runs.step_waiting,
                     item.step_id,
-                    "Waiting for an OpenRouter account with a key that is ready and free."
+                    "The line of calls is being emptied: nothing new is sent until it is "
+                    "let go again, under Calls."
+                    if await asyncio.to_thread(self.runs.line_emptied)
+                    else "Waiting for an OpenRouter account with a key that is ready and free."
                     if paid == "openrouter"
                     else "Waiting for an account with an API key of the client's own provider "
                     "(Anthropic's for Claude, OpenAI's for ChatGPT) that is ready and free."

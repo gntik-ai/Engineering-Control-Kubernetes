@@ -283,6 +283,8 @@ class IssuesRun:
                 "state": asking.state,
                 # How many questions are out now: a subscription is asked several.
                 "out": parent_choice.out_of(asking),
+                # Where it stands in the line, and when this part is expected to be through.
+                **parent_choice.stands(db, asking),
             }
             if asking is not None
             else None,

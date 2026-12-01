@@ -504,6 +504,8 @@ class ExecutionPlans:
                 run_id=work["run_id"],
                 stage="execution",
                 budgeted=False,
+                # It waits its turn in the line for as long as that takes.
+                patient=True,
             )
             reply = answer.data
             if batch:
@@ -520,6 +522,8 @@ class ExecutionPlans:
                     run_id=work["run_id"],
                     stage="execution",
                     budgeted=False,
+                    # It waits its turn in the line for as long as that takes.
+                    patient=True,
                 )
                 if second is not None:
                     reply = doubted(reply, second.data, second.model)

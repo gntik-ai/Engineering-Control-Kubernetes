@@ -321,6 +321,13 @@ class AccountUpdateInput(DashboardModel):
     model_lanes: dict[str, int] | None = None
 
 
+class LineSwitchInput(DashboardModel):
+    """Empty the line of calls, or let it go again."""
+
+    csrf_token: str = Field(min_length=20, max_length=200)
+    draining: bool
+
+
 class AccountSignInInput(DashboardModel):
     """What the provider's client produced when the administrator signed in."""
 

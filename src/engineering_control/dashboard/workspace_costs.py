@@ -74,13 +74,18 @@ def add_project_usage(
     workflow: str,
     reserved: int,
     run_id: UUID | None,
+    *,
+    counted: bool | None = None,
 ) -> None:
+    """Record what a call used. ``reserved`` is what it held of the project's review
+    tokens, which goes back as what it used is counted. ``counted`` says whether it is
+    counted against the project's limit at all: by default, whether it held anything."""
     tokens = reply.usage.get("tokens")
     if tokens is None and all(
         type(reply.usage.get(k)) is int and reply.usage[k] >= 0 for k in ("input", "output")
     ):
         tokens = reply.usage["input"] + reply.usage["output"]
-    if reserved and type(tokens) is int and tokens >= 0:
+    if (bool(reserved) if counted is None else counted) and type(tokens) is int and tokens >= 0:
         budget = ProjectReviewBudget
         session.execute(
             update(budget)

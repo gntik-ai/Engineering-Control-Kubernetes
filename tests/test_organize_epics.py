@@ -230,6 +230,9 @@ def test_one_button_gives_each_story_its_epic_or_puts_it_before_you(
             "done": 0,
             "total": 2,
             "state": "queued",
+            # Nothing of it is in the line yet, and nothing came back to measure by.
+            "line": None,
+            "expected_end": None,
             "out": 0,
         }
         assert post(client, "organize/epics-stories/runs").status_code == 409

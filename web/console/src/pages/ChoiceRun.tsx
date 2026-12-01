@@ -4,7 +4,14 @@ import { postJson } from '../api';
 import { Confirm } from '../confirm';
 
 /** A run that asks a model, one record at a time, which parent a planning record belongs to. */
-export interface Run {
+/** Where a run that asks stands in the line of calls, and when it is expected to be through. */
+export interface Stands {
+  /** How many of its questions wait, how many calls go before the first, about how long that is. */
+  line?: { waiting: number; in_front: number | null; about_seconds: number | null; why: string } | null;
+  /** When it is expected to have asked about everything, from how fast its last calls came back. */
+  expected_end?: string | null;
+}
+export interface Run extends Stands {
   id: string;
   state: 'queued' | 'running' | 'paused' | 'held' | 'complete' | 'cancelled' | 'failed';
   model: string;
@@ -113,6 +120,40 @@ export const dollars = (value: number | null | undefined) =>
   value === null || value === undefined
     ? 'not priced'
     : '$' + (value >= 0.01 || value === 0 ? value.toFixed(2) : value.toFixed(5));
+/** A time to wait as it is said: nobody knows it to the second. */
+export const aboutHowLong = (seconds: number) =>
+  seconds < 90
+    ? 'about a minute'
+    : seconds < 5400
+      ? `about ${Math.round(seconds / 60)} minutes`
+      : `about ${(seconds / 3600).toFixed(1)} hours`;
+/** Where the run stands in the line and when it is expected to be through, in words; empty where neither is known. */
+export const standsSaid = (stands: Stands | null | undefined): string => {
+  if (!stands) return '';
+  const said: string[] = [];
+  const line = stands.line;
+  if (line) {
+    const waits = some(line.waiting, 'question waits', 'questions wait');
+    if (line.why === 'emptied') said.push(`${waits} while the line of calls is being emptied`);
+    else if (line.why === 'held') said.push(`${waits}: the run is held in the line of calls`);
+    else if (line.in_front === null) said.push(`${waits} for an account`);
+    else
+      said.push(
+        `${waits} in the line, ` +
+          (line.in_front === 0 ? 'next to be sent' : `${some(line.in_front, 'call goes', 'calls go')} before`) +
+          (line.about_seconds ? `, ${aboutHowLong(line.about_seconds)}` : ''),
+      );
+  }
+  if (stands.expected_end) {
+    const end = new Date(stands.expected_end);
+    const today = end.toDateString() === new Date().toDateString();
+    said.push(
+      'expected to be through about ' +
+        end.toLocaleString('en', today ? { hour: '2-digit', minute: '2-digit' } : { dateStyle: 'medium', timeStyle: 'short' }),
+    );
+  }
+  return said.map((part) => ' · ' + part).join('');
+};
 const keyOf = (model: Model) => JSON.stringify([model.provider, model.model]);
 const LIVE = ['queued', 'running', 'paused', 'held'];
 const ASKING = ['queued', 'running'];
@@ -255,6 +296,7 @@ export function RunPanel({
               {run.failed ? `, ${whole(run.failed)} without a usable answer` : ''} · {whole(run.spent)} of{' '}
               {whole(run.token_cap)} tokens · {run.model}
               {(run.out ?? 0) > 1 ? ` · ${run.out} questions out at once` : ''}
+              {asking ? standsSaid(run) : ''}
             </span>
           </div>
           {run.first ? (
