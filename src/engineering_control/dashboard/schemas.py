@@ -512,6 +512,13 @@ class ReviewBudgetInput(PlainChangeInput):
     token_limit: int = Field(ge=0, le=9_007_199_254_740_991, strict=True)
 
 
+class ReviewUnheldInput(PlainChangeInput):
+    """Give back what the review tokens count as held and no call holds: the number
+    that was shown."""
+
+    expected: int = Field(ge=1, le=9_007_199_254_740_991, strict=True)
+
+
 class ReviewPauseInput(PlainChangeInput):
     paused: bool
 

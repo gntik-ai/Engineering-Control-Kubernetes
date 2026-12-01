@@ -404,6 +404,8 @@ Done when: a project at its token limit with fifty calls waiting is held with wh
 
 One thing was found that is older than this phase: Falcone's review tokens count 256,931 as held although no call is out and nothing waits. They are what calls held whose end nobody could tell (a request that went out and was never heard of again keeps what it held, on purpose), and possibly what the evidence review holds. Nothing gives them back by itself; they leave Falcone 63,332 tokens of room instead of 320,263. Whether to give them back is the administrator's to say.
 
+**What no call holds, given back at the administrator's word (1 December 2026, asked for after this was found).** Under Reviews, Settings, the review token budget now says who holds what is counted as held: the calls that are out or just came back, the evidence review, a question from before tokens were held at sending, and nobody. Where something is held by nobody, the card says how much and why, and "Give them back" returns exactly the number that was shown; if it changed meanwhile, nothing is done. What calls that are out hold is not touched. A project that was on hold for what was short goes on where the room is enough again; its runs are resumed by the administrator, as after the limit is raised.
+
 **Not as planned, and what is left.**
 
 - The evidence review keeps its own holding: it reserves when it prepares a call, as before, and waits a minute at most for room and ten for a subscription. It counts what it holds apart from the other reviews, with its own release by the administrator, and moving that to the tickets is a change of its own.

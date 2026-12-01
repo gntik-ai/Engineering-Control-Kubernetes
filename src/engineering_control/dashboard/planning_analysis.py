@@ -801,6 +801,8 @@ class PlanningAnalysis:
                 "status_labels": {s: REVIEW_STATUS_LABELS.get(s, s) for s in counts},
                 "usage_24h": usage,
                 "review_budget": review_budget.status(db, p.id),
+                # Who holds what is counted as held, and what nobody holds.
+                "review_held": review_budget.held(db, p.id),
                 "page": page,
                 "pages": pages,
                 "items": [

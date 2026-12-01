@@ -8,13 +8,18 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, select, update
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_control.dashboard import review_flows
 from engineering_control.dashboard.project_records import ProjectConflict, active_project
 from engineering_control.dashboard.workspace_costs import add_project_usage
-from engineering_control.db.models import ProjectReviewBudget
+from engineering_control.db.models import (
+    ChoiceReview,
+    ChoiceRun,
+    ProjectReviewBudget,
+    ReviewEvidenceJob,
+)
 from engineering_control.models import calls, shape
 from engineering_control.models.service import ModelError, Models, Question, Reply, with_shape
 
@@ -48,6 +53,73 @@ def status(db: Session, project_id: UUID) -> dict[str, int | None]:
         "reserved": row.reserved if row else 0,
         "required": row.required if row else None,
     }
+
+
+def held(db: Session, project_id: UUID) -> dict[str, int]:
+    """Who holds what the project's review tokens count as held: the calls that are
+    out or just came back, the evidence review, a question from before tokens were held
+    at sending; and what nobody holds. That last part is what calls held whose end
+    nobody could tell: a request that went out and was never heard of again keeps what
+    it held, on purpose, and nothing gives it back by itself."""
+    row = db.get(ProjectReviewBudget, project_id)
+    reserved = int(row.reserved) if row else 0
+    by_calls = calls.holding(db, project_id)
+    by_evidence = 0
+    for job in db.scalars(
+        select(ReviewEvidenceJob).where(
+            ReviewEvidenceJob.project_id == project_id, ReviewEvidenceJob.reserved > 0
+        )
+    ):
+        kept = (job.result or {}).get("project_reserved")
+        by_evidence += int(kept if isinstance(kept, int) else job.reserved)
+    by_records = int(
+        db.scalar(
+            select(func.coalesce(func.sum(ChoiceReview.held), 0)).where(
+                ChoiceReview.project_id == project_id, ChoiceReview.claimed_at.is_not(None)
+            )
+        )
+        or 0
+    ) + int(
+        db.scalar(
+            select(func.coalesce(func.sum(ChoiceRun.reserved), 0)).where(
+                ChoiceRun.project_id == project_id, ChoiceRun.claimed_at.is_not(None)
+            )
+        )
+        or 0
+    )
+    known = by_calls + by_evidence + by_records
+    return {
+        "reserved": reserved,
+        "by_calls": by_calls,
+        "by_evidence": by_evidence,
+        "by_records": by_records,
+        "by_nobody": max(reserved - known, 0),
+    }
+
+
+def give_back_unheld(
+    sessions: sessionmaker[Session], name: str, expected: int
+) -> dict[str, int | None]:
+    """The administrator's word: what the project's review tokens count as held and no
+    call holds goes back. ``expected`` is the number that was shown: where it changed
+    meanwhile nothing is done. A project that was on hold for what was short goes on
+    where the room is now enough; its runs are resumed by the administrator, as after
+    the limit is raised."""
+    with sessions.begin() as db:
+        project = active_project(db, name, lock=True)
+        row = locked_budget(db, project.id)
+        if not row:
+            raise ProjectConflict("This project has no limit of review tokens.")
+        unheld = held(db, project.id)["by_nobody"]
+        if unheld <= 0:
+            raise ProjectConflict("Nothing is held that no call holds.")
+        if unheld != expected:
+            raise ProjectConflict("What is held by no call changed. Reload and look again.")
+        row.reserved -= unheld
+        if row.required is not None and row.token_limit - row.used - row.reserved >= row.required:
+            row.required = None
+        db.flush()
+        return {**status(db, project.id), "given_back": unheld}
 
 
 def require_available(db: Session, project_id: UUID) -> None:

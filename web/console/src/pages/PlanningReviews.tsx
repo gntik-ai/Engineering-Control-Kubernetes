@@ -1,6 +1,7 @@
 import { Alert, Button, Field, FieldLabel, Input, Link } from '@gntik-ai/ui';
 import { useState } from 'react';
 import { apiUrl, postJson, useResource } from '../api';
+import { Confirm } from '../confirm';
 import { LoadError } from '../parts';
 import { recordUrl, reviewUrl } from '../router';
 import { useSubmit } from './ProjectDialogs';
@@ -20,6 +21,7 @@ export type ReviewResult = {
 type ReviewBudget = { limit: number | null; used: number; reserved: number; required: number | null };
 type ReviewPage = {
   review_budget?: ReviewBudget;
+  review_held?: ReviewHeld;
   status_labels?: Record<string, string>;
   usage_24h?: { requests: number; tokens: number };
   paused: boolean; by_runs?: boolean; counts: Record<string, number>; page: number; pages: number;
@@ -63,8 +65,18 @@ export function RecordReview({ project, kind, id, result, reload, showPrefix = t
   </details>;
 }
 
-export function TokenBudget({ project, budget, reload }: { project: string; budget: ReviewBudget; reload: () => void }) {
+/** Who holds what the review tokens count as held, and what nobody holds. */
+export interface ReviewHeld {
+  reserved: number;
+  by_calls: number;
+  by_evidence: number;
+  by_records: number;
+  by_nobody: number;
+}
+
+export function TokenBudget({ project, budget, held, reload }: { project: string; budget: ReviewBudget; held?: ReviewHeld; reload: () => void }) {
   const [entry, setEntry] = useState('');
+  const [giving, setGiving] = useState(false);
   const [previous, setPrevious] = useState<number | null>(budget.limit);
   const limit = Number(entry);
   const available = Math.max(0, (budget.limit ?? 0) - budget.used - budget.reserved);
@@ -77,6 +89,26 @@ export function TokenBudget({ project, budget, reload }: { project: string; budg
     {budget.limit !== null ? <p className="text-sm">{available.toLocaleString()} tokens available of {budget.limit.toLocaleString()} · {budget.used.toLocaleString()} metered
       {budget.reserved > 0 && <> · {budget.reserved.toLocaleString()} reserved for requests awaiting confirmed usage</>}</p>
       : <p className="text-sm">No token limit configured.</p>}
+    {held && held.by_nobody > 0 && <div className="grid gap-2 rounded-lg border border-border p-3 text-sm">
+      <p>
+        <span className="font-medium text-foreground">{held.by_nobody.toLocaleString()} tokens are held by no call.</span>{' '}
+        They are what calls held whose end nobody could tell: a request that went out and was never heard of again
+        keeps what it held, in case it was answered and counted by the provider. Nothing gives them back by itself,
+        and while they are held the project has that much less room.
+        {held.by_calls + held.by_evidence + held.by_records > 0
+          ? ` The other ${(held.by_calls + held.by_evidence + held.by_records).toLocaleString()} are held by calls that are out or by the evidence review, and stay.`
+          : ''}
+      </p>
+      <div><Button size="sm" variant="secondary" onClick={() => setGiving(true)}>Give them back</Button></div>
+    </div>}
+    {giving && held ? <Confirm
+      title={`Give back ${held.by_nobody.toLocaleString()} review tokens?`}
+      about="They count as room again. If one of those calls was answered after all, what it used was never counted, and it is not counted now either. A run that is on hold for tokens is resumed by you afterwards."
+      action="Give them back"
+      run={() => postJson('projects/' + encodeURIComponent(project) + '/review-budget/unheld', { expected: held.by_nobody })}
+      onClose={() => setGiving(false)}
+      onDone={reload}
+    /> : null}
     {budget.required !== null && <Alert tone="warning" title="Review spending is on hold">
       {budget.limit === 0 ? 'Authorize a positive limit to allow new model reviews.' :
         <>Authorize capacity for at least {budget.required.toLocaleString()} more tokens to continue queued work.</>}

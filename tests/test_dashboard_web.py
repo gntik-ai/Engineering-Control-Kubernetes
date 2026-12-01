@@ -394,6 +394,7 @@ def test_dashboard_exposes_only_typed_mutations_and_no_raw_journal_route(
         "/api/dashboard/projects/{name}/connections/{key}/findings/{finding}",
         "/api/dashboard/projects/{name}/planning-reviews/model",
         "/api/dashboard/projects/{name}/review-budget",
+        "/api/dashboard/projects/{name}/review-budget/unheld",
         "/api/dashboard/projects/{name}/review-flows/{action}",
         "/api/dashboard/projects/{name}/evidence/preview",
         "/api/dashboard/projects/{name}/evidence/runs",

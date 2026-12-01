@@ -365,6 +365,15 @@ class Waited:
         return Reply(answer("none"), "", provider, model, uuid4(), "Test", {"tokens": 40}, 0.2, 1)
 
 
+async def sent(model: Any, out: int) -> None:
+    """Until that many questions went through the line and are with the model: a
+    question takes its turn first, however slow the machine."""
+    for _ in range(300):
+        if model.out >= out:
+            return
+        await asyncio.sleep(0.02)
+
+
 async def drained(repo: Any, model: Any) -> None:
     """Everything a run asks is answered, those out at once together, until it ends."""
     for _ in range(25):
@@ -433,7 +442,7 @@ def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow
             # Two accounts' worth of sandboxes: both questions go out, one after the other.
             assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
             assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
-            await asyncio.sleep(0.05)
+            await sent(model, 2)
             current = listing(client)["run"]
             assert (model.out, current["out"], current["state"]) == (2, 2, "running")
             assert current["asking"] and budget()[1] > 0
@@ -459,7 +468,7 @@ def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow
             assert start(client, provider="chatgpt", model=GPT, again=True).status_code == 200
             assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
             assert not await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
-            await asyncio.sleep(0.05)
+            await sent(model, 1)
             current = listing(client)["run"]
             assert (model.out, current["out"]) == (1, 1)
             # Ended with a question out: what the answer used is counted when it comes,
@@ -483,7 +492,7 @@ def test_a_subscription_is_asked_as_many_questions_at_once_as_its_accounts_allow
             model = Lined(repo.sessions, Waited())
             assert start(client, provider="chatgpt", model=GPT, again=True).status_code == 200
             assert await parent_choice.tick(repo.sessions, model)  # type: ignore[arg-type]
-            await asyncio.sleep(0.05)
+            await sent(model, 1)
             for task in list(parent_choice._SLOW):
                 task.cancel()
             await asyncio.gather(*parent_choice._SLOW, return_exceptions=True)

@@ -173,6 +173,7 @@ from engineering_control.dashboard.schemas import (
     ReviewBudgetInput,
     ReviewPauseInput,
     ReviewSettingsInput,
+    ReviewUnheldInput,
     RunDecisionInput,
     RunsRemoveInput,
     SavedTaskInput,
@@ -2065,6 +2066,19 @@ def create_app(
                 body.token_limit,
             ),
             event="project.review_budget_authorized",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/review-budget/unheld")
+    async def give_back_unheld_review_tokens(name: str, request: Request) -> Response:
+        """What the project's review tokens count as held and no call holds goes back."""
+        return await project_change(
+            request,
+            ReviewUnheldInput,
+            lambda body: asyncio.to_thread(
+                review_budget.give_back_unheld, repo(request).sessions, name, body.expected
+            ),
+            event="project.review_tokens_given_back",
             subject=name,
         )
 

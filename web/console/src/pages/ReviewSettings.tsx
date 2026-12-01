@@ -4,7 +4,7 @@ import { apiUrl, postJson, useResource } from '../api';
 import { LoadError } from '../parts';
 import type { Alone } from './ChangeBatches';
 import { dollars, type Model, type RunPlan, subscriptionsFirst, via, whole } from './ChoiceRun';
-import { TokenBudget } from './PlanningReviews';
+import { type ReviewHeld, TokenBudget } from './PlanningReviews';
 
 interface Settings {
   dollars: { limit: number; spent: number; since: string; over: boolean };
@@ -75,6 +75,7 @@ interface Settings {
 }
 interface Planning {
   review_budget?: { limit: number | null; used: number; reserved: number; required: number | null };
+  review_held?: ReviewHeld;
   paused: boolean;
   provider: string | null;
   model: string | null;
@@ -285,6 +286,7 @@ export function ReviewSettings({ project }: { project: string }) {
                 <TokenBudget
                   project={project}
                   budget={plan.review_budget ?? { limit: null, used: 0, reserved: 0, required: null }}
+                  held={plan.review_held}
                   reload={planning.reload}
                 />
               ) : null}

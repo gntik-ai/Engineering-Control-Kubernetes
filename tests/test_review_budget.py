@@ -10,7 +10,12 @@ from sqlalchemy import select
 
 from engineering_control.dashboard import review_budget
 from engineering_control.dashboard.workspace_import import WorkspaceImports
-from engineering_control.db.models import PlanningReview, ProjectConnection, WorkspaceModelUsage
+from engineering_control.db.models import (
+    PlanningReview,
+    ProjectConnection,
+    ProjectReviewBudget,
+    WorkspaceModelUsage,
+)
 from engineering_control.models.service import ModelError, Models, Question, Reply
 from tests.lined import Lined
 from tests.test_dashboard_web import _authenticated_client
@@ -227,5 +232,97 @@ def test_metered_invalid_reply_settles_the_reservation(tmp_path: Path) -> None:
                 "reserved": 0,
             }
             assert db.scalar(select(WorkspaceModelUsage.usage))["tokens"] == 13
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_what_no_call_holds_is_shown_and_given_back_at_the_administrators_word(
+    tmp_path: Path,
+) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    pid = repo.projects.identity_of("falcone")
+    size = review_budget.reservation_size(QUESTION)
+
+    class Silent:
+        async def ask(self, q: Question, *, retry: bool):
+            raise ModelError("no_answer", "No confirmed usage")
+
+    class Waits:
+        def __init__(self) -> None:
+            self.sent, self.release = asyncio.Event(), asyncio.Event()
+
+        async def ask(self, q: Question, *, retry: bool) -> Reply:
+            self.sent.set()
+            await self.release.wait()
+            return Reply(
+                {}, "", "fixture", "analysis", uuid4(), "Test", {"input": 3, "output": 4}, 0, 1
+            )
+
+    def held() -> dict[str, int]:
+        return client.get(BASE + "planning-reviews").json()["review_held"]
+
+    try:
+        review_budget.authorize(repo.sessions, "falcone", None, 3 * size)
+        # A request that went out and whose end nobody can tell keeps what it held.
+        with pytest.raises(ModelError):
+            asyncio.run(
+                review_budget.ask_review(
+                    repo.sessions,
+                    pid,
+                    cast(Models, Lined(repo.sessions, Silent())),
+                    QUESTION,
+                    "automatic_review",
+                )
+            )
+        assert held() == {
+            "reserved": size,
+            "by_calls": 0,
+            "by_evidence": 0,
+            "by_records": 0,
+            "by_nobody": size,
+        }
+
+        async def while_one_is_out() -> None:
+            # What a call that is out holds is its own, and is not given back.
+            waits = Waits()
+            model = cast(Models, Lined(repo.sessions, waits))
+            out = asyncio.create_task(
+                review_budget.ask_review(repo.sessions, pid, model, QUESTION, "automatic_review")
+            )
+            await asyncio.wait_for(waits.sent.wait(), 5)
+            assert held() | {"reserved": 0} == {
+                "reserved": 0,
+                "by_calls": size,
+                "by_evidence": 0,
+                "by_records": 0,
+                "by_nobody": size,
+            }
+            # The number that was shown is said with the word: another one is refused.
+            assert post(client, "review-budget/unheld", expected=size + 1).status_code == 409
+            given = post(client, "review-budget/unheld", expected=size)
+            assert given.status_code == 200, given.text
+            assert given.json()["given_back"] == size and given.json()["reserved"] == size
+            assert held()["by_nobody"] == 0 and held()["by_calls"] == size
+            waits.release.set()
+            await out
+
+        asyncio.run(while_one_is_out())
+        with repo.sessions() as db:
+            assert review_budget.status(db, pid) == {
+                "limit": 3 * size,
+                "used": 7,
+                "reserved": 0,
+                "required": None,
+            }
+        # Nothing is left to give back, and the page offers nothing.
+        again = post(client, "review-budget/unheld", expected=size)
+        assert again.status_code == 409 and "Nothing is held" in again.text
+        assert post(client, "review-budget/unheld", expected=0).status_code == 422
+
+        # A project on hold for what was short goes on where the room is enough again.
+        with repo.sessions.begin() as db:
+            row = db.get_one(ProjectReviewBudget, pid)
+            row.reserved, row.required = 3 * size, size
+        assert post(client, "review-budget/unheld", expected=3 * size).json()["required"] is None
     finally:
         client.__exit__(None, None, None)
