@@ -261,6 +261,14 @@ What was found before building. Falcone has no summaries of its code (none was e
 
 **Tried before the deploy.** Ten tests of the new parts, among them whole runs of the candidate flow with stand-ins for the agents and the models: a plan that goes back once and is then disputed; a passage that is not in the change, asked for again; a pass weighed as sound; a pass in doubt read a third time and sent back; a reservation that stays in doubt and waits with its reasons; a project that names no model; a pass that says the symptom is hidden; and the two runs of a measurement. Migration 0117 on a PostgreSQL of its own: up from 0116 with a fix read before it (which is then due once more), down, up. The pages looked at in a local console over a throwaway database.
 
+**On live (1 December 2026), read and not pressed.** Deployed with the line emptied each time; nothing was out or waiting. Migrations 0116 and 0117 are in, eight pods run.
+
+- **Falcone's closed bugs: 269.** How 239 of them were fixed is known, each with the commit of its fix, so the code before it can be checked out. For 30, GitHub's record of the issue names no commit and no merged pull request. None failed to be read. Five have a pull request that named them and was closed without a merge.
+- Reading them took about half an hour, ten issues a minute, and again as long when the commits of the merges were read after the second deploy.
+- The seven open bugs each have "Fix" and "Fix, weighed". The five tasks and the candidate flow are in the catalogue and the library.
+- The accounts offer OpenAI's decision model and about thirty on OpenRouter. No model is named for fixes yet, so today a run of the candidate flow would end "not weighed: the reader's pass stands".
+- No measurement was started, no fix, and no setting changed: those are the administrator's.
+
 **Not in force, and what is the administrator's.** "Fix a bug" runs as before. To try the rest: name the two models under Reviews, Settings; "Try the reading on past fixes" (each bug is two agent's steps on a subscription and up to four model calls); and "Fix, weighed" on an open bug. Which parts are put in force is said from those.
 
 ### Q4. The pull request, GitHub Actions, and repairing what is red (C)

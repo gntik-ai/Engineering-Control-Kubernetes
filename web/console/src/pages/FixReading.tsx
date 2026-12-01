@@ -255,7 +255,7 @@ export function BugReading({ project }: { project: string }) {
               ? 'The commits of the fixes are being read from GitHub: the reading can be tried once two are known.'
               : 'No fix of a closed bug is known yet.'}
           {fixes.not_taken
-            ? ` ${some(fixes.not_taken, 'closed bug has', 'closed bugs have')} a pull request that named it and was closed without a merge.`
+            ? ` ${some(fixes.not_taken, 'closed bug has a pull request that named it', 'closed bugs have a pull request that named them')} and was closed without a merge.`
             : ''}
         </p>
         {measurement?.under_way ? (
