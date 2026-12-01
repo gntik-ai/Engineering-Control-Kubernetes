@@ -406,13 +406,17 @@ One thing was found that is older than this phase: Falcone's review tokens count
 
 **What no call holds, given back at the administrator's word (1 December 2026, asked for after this was found).** Under Reviews, Settings, the review token budget now says who holds what is counted as held: the calls that are out or just came back, the evidence review, a question from before tokens were held at sending, and nobody. Where something is held by nobody, the card says how much and why, and "Give them back" returns exactly the number that was shown; if it changed meanwhile, nothing is done. What calls that are out hold is not touched. A project that was on hold for what was short goes on where the room is enough again; its runs are resumed by the administrator, as after the limit is raised.
 
+**Deployments are made with the switch (the administrator's word, 1 December 2026).** The first one was the deployment of the give-back itself (image f054819e): the line was emptied from the console, the page said nothing was out, the platform was deployed, and the line was let go again. Nothing was out or waiting at the time, so it showed that the switch works on live, not yet that a waiting call survives a deployment there. The switch covers calls to models; whether a run is working in a sandbox on a step that calls no model (an install, the tests) is still read beside it before a deployment.
+
+**Read on live after that deployment, nothing pressed but the switch.** Falcone's card says 256,931 tokens are held by no call, all of them: none by a call that is out, none by the evidence review. "Give them back" is the administrator's to press; it would leave Falcone 320,263 tokens of room, more than the 16,542 it is on hold for.
+
 **Not as planned, and what is left.**
 
 - The evidence review keeps its own holding: it reserves when it prepares a call, as before, and waits a minute at most for room and ten for a subscription. It counts what it holds apart from the other reviews, with its own release by the administrator, and moving that to the tickets is a change of its own.
 - The check whether issues are covered, where it runs for a planning review or for the import of a repository, is asked through the line and holds at sending, but does not wait for as long as its turn takes: it is also asked from the console's pages, where nobody can wait that long.
 - "When it is expected to end" is of the part of an Organize or Coverage run that is asking now, not of the whole run: how much the later parts will ask is not known before they begin.
 - A model's own lane (L3) is not in "about how long": a call that waits for its model's lane may wait longer than is said.
-- Nothing presses the switch by itself. A deployment is still made by whoever makes it; with the switch the question "is anything out" has one answer on one page.
+- Nothing presses the switch by itself. A deployment is made by whoever makes it, who presses it before and lets go after; with the switch the question "is anything out" has one answer on one page.
 
 ### L5. Seen, steered, and nothing beside it
 
