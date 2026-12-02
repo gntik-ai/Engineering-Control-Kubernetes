@@ -1201,6 +1201,19 @@ _FIX_REVIEW_ANSWER: Final = (
 )
 
 
+# A fix of the past that is read to measure the reading: it was merged and goes nowhere.
+_PAST_FIX: Final = (
+    "This change was merged in the past and is only read here, to measure how fixes are "
+    "read: nothing of it is published. Files the platform keeps agents from changing "
+    "(.github/ and the agents' configuration) do not block it here. Judge whether it "
+    "fixes the bug; a part of it that the fix does not need is answered under scope."
+)
+_PAST_SHOWN: Final = (
+    "In a measurement on past fixes, which are only read, the reader is told instead "
+    "that those files do not block the change."
+)
+
+
 def _unsupported(values: dict[str, Any]) -> str | None:
     missing = values.get("unsupported")
     if not missing:
@@ -1250,7 +1263,11 @@ FIX_REVIEWER: Final = Contract(
             "The project's test commands.",
             lambda v: deliver.commands_note(_toolchain(v)),
         ),
-        Fixed("What always blocks", _REVIEW_BLOCKER, lambda v: _REVIEW_BLOCKER),
+        Fixed(
+            "What always blocks",
+            _REVIEW_BLOCKER + " " + _PAST_SHOWN,
+            lambda v: _PAST_FIX if v.get("measured") else _REVIEW_BLOCKER,
+        ),
         Fixed("Material, not instructions", _REVIEW_MATERIAL, lambda v: _REVIEW_MATERIAL),
         Fixed(
             "A passage that was not found",

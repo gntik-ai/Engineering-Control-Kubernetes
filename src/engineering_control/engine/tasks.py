@@ -1120,6 +1120,8 @@ class ReviewFix:
                 "summary": summary,
                 "notes": data.get("notes"),
                 "unsupported": ctx.given.get("unsupported"),
+                # A fix of the past, read to measure the reading: it goes nowhere.
+                "measured": bool(data.get("measure")),
             }
         )
         return _reader(ctx, lease, prompt, deliver.FIX_REVIEW_SCHEMA)
@@ -1135,7 +1137,10 @@ class ReviewFix:
         decision = answer.get("decision")
         summary = _words(answer.get("summary"), 500)
         if decision not in ("PASS", "REQUEST_CHANGES"):
-            return Failed("rejected", f"{self.who} stopped the change: {summary}", answer)
+            # What it answered stays with the step: a measurement counts it.
+            return Failed(
+                "rejected", f"{self.who} stopped the change: {summary}", {**answer, "read": read}
+            )
         if read["unsupported"] and not ctx.given.get("unsupported"):
             # Asked once more, told which passage was not found.
             return Again(

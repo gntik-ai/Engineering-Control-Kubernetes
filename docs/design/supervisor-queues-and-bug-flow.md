@@ -269,6 +269,8 @@ What was found before building. Falcone has no summaries of its code (none was e
 - The accounts offer OpenAI's decision model and about thirty on OpenRouter. No model is named for fixes yet, so today a run of the candidate flow would end "not weighed: the reader's pass stands".
 - No measurement was started, no fix, and no setting changed: those are the administrator's.
 
+**The first measurement (2 December 2026), and what it showed of the measurement itself.** The administrator named OpenAI's decision model and Claude as the third model, and tried the reading on four bugs (eight runs). Every run ended at the reader with "stopped". Each of Falcone's merged fixes also moves the chart's pin in two files under `.github/workflows/`, and the reader is told, as every reviewer is, that a change touching `.github/` is a blocker. On its own bug's fix the reader's answers were, for example, "removes the cause" and "the test is the bug's", and it still stopped the change for that rule. A past fix is only read and never published, so the reader of a past fix is now told that those files do not block it, and a reading that stops a change keeps its four answers for the count. The eight runs say nothing of the reading; the measurement has to be made again.
+
 **Not in force, and what is the administrator's.** "Fix a bug" runs as before. To try the rest: name the two models under Reviews, Settings; "Try the reading on past fixes" (each bug is two agent's steps on a subscription and up to four model calls); and "Fix, weighed" on an open bug. Which parts are put in force is said from those.
 
 ### Q4. The pull request, GitHub Actions, and repairing what is red (C)

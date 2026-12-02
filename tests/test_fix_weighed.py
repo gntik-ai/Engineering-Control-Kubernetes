@@ -783,3 +783,39 @@ async def test_the_reading_is_tried_on_fixes_that_were_merged(stage: Any) -> Non
     assert (measured["counted"]["other"]["passed"], measured["counted"]["other"]["read"]) == (0, 1)
     await stage.http.aclose()
     await stage.github.aclose()
+
+
+def test_a_past_fix_is_not_blocked_by_the_files_an_agent_may_not_change() -> None:
+    from engineering_control.engine.prompts import _PAST_FIX, _REVIEW_BLOCKER, CONTRACTS
+
+    reader = CONTRACTS["fix_reviewer"]
+    values = {
+        "subject": "issue #11",
+        "repository": "o/r",
+        "base_sha": "a" * 40,
+        "issue": {"title": "Signing in fails", "body": "It does."},
+        "summary": "",
+        "toolchain": deliver.Toolchain(),
+    }
+    # A fix of today: a change to .github/ blocks it, as for every change.
+    today = reader.render({}, values)
+    assert _REVIEW_BLOCKER in today and _PAST_FIX not in today
+    # A fix of the past that is only read: those files do not block it.
+    past = reader.render({}, {**values, "measured": True})
+    assert _PAST_FIX in past and _REVIEW_BLOCKER not in past
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_stops_a_fix_keeps_its_answers(stage: Any) -> None:  # noqa: F811
+    run = await _as_far_as_the_plan(stage)
+    await _sandbox(stage, "fix_plan", _reviewed(PLAN, provider="chatgpt"))
+    await _sandbox(stage, "plan_read", _reviewed(ACCEPTED))
+    await _to_the_reader(stage, run)
+    stopped = {**_answers(), "decision": "BLOCKED", "summary": "It should not be made."}
+    await _sandbox(stage, "review", _reviewed(stopped))
+    review = _steps(stage, run["id"])["review"]
+    assert (review["state"], review["outcome"]) == ("failed", "rejected")
+    # What it answered to the four questions stays with the step, for a measurement.
+    assert review["output"]["read"]["answers"]["cause"]["answer"] == "removes_the_cause"
+    await stage.http.aclose()
+    await stage.github.aclose()
