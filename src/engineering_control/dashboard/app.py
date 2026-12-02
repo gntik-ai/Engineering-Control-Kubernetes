@@ -104,6 +104,7 @@ from engineering_control.dashboard.schemas import (
     ConnectionDecisionInput,
     ConnectionInput,
     ConnectionLineInput,
+    ConnectionLinesAcceptInput,
     ConnectionLinkInput,
     CoverageAnswerInput,
     CoverageGroupInput,
@@ -1992,6 +1993,18 @@ def create_app(
             )
         except ProjectNotFound:
             raise HTTPException(status_code=404, detail="Connection not found") from None
+
+    @app.post("/api/dashboard/projects/{name}/connections/{key}/accept-proposed")
+    async def accept_connection_lines(name: str, key: UUID, request: Request) -> Response:
+        """Everything under Needs you, accepted as it was proposed: some at a time, with
+        how many are left."""
+        return await project_change(
+            request,
+            ConnectionLinesAcceptInput,
+            lambda b: asyncio.to_thread(repo(request).connections.answer_all, name, key, b.through),
+            event="connection.reviewed_all",
+            subject=name,
+        )
 
     @app.post("/api/dashboard/projects/{name}/connections/{key}/lines/{line}")
     async def answer_connection_line(

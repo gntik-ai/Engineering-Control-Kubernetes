@@ -192,6 +192,11 @@ def _pending_issue_links(key: UUID) -> Select[tuple[ConnectionFinding]]:
     )
 
 
+# How many cases of Needs you one word accepts in one request; the console asks again
+# for the rest, so that no request holds hundreds of changes at once.
+ANSWERED_AT_ONCE = 150
+
+
 def _pending(key: UUID) -> Select[tuple[ConnectionFinding]]:
     return select(ConnectionFinding).where(
         ConnectionFinding.connection_id == key, ConnectionFinding.status == "pending"
@@ -802,6 +807,9 @@ class Connections:
                 "runs": len(runs),
                 "lists": connection_lines.counts(db, row.id),
                 "undo_days": UNDO.days,
+                # When these counts were read: accepting all of Needs you goes as far as
+                # what was there then.
+                "as_of": instant(datetime.now(UTC)),
             }
 
     def carry_out(self, name: str, key: UUID, *, within_limit: bool = False) -> dict[str, str]:
@@ -957,6 +965,85 @@ class Connections:
                 entry.reason = f"{entry.reason} Set aside: {problem}".strip()
                 return {"id": str(entry.id), "state": "skipped", "detail": problem}
             return {"id": str(entry.id), "state": entry.state}
+
+    def answer_all(self, name: str, key: UUID, through: datetime) -> dict[str, int]:
+        """Everything under Needs you that was there at ``through``, accepted as it was
+        proposed, as if each were accepted alone: a case whose records changed since it
+        was proposed is set aside and says so, and so is one about a text this same word
+        rewrote. Some at a time: what is left is said, and asked for again."""
+        through = through.astimezone(UTC)
+        if through > datetime.now(UTC):
+            raise ProjectInvalid("Use the time this connection's lists were read")
+        found = {"accepted": 0, "set_aside": 0, "left": 0, "newer": 0}
+        with self.sessions.begin() as db:
+            p = active_project(db, name)
+            row = _get(db, p.id, key, lock=True)
+            peer = _peer(db, row, p.id)
+            mine = select(OrganizeRun.id).where(OrganizeRun.connection_id == row.id)
+            waiting = (
+                OrganizeLine.run_id.in_(mine),
+                OrganizeLine.listed == "needs_you",
+                OrganizeLine.state == "open",
+            )
+            found["newer"] = int(
+                db.scalar(
+                    select(func.count())
+                    .select_from(OrganizeLine)
+                    .where(*waiting, OrganizeLine.created_at > through)
+                )
+                or 0
+            )
+            lines = db.scalars(
+                select(OrganizeLine)
+                .where(*waiting, OrganizeLine.created_at <= through)
+                .order_by(OrganizeLine.created_at, OrganizeLine.id)
+                .limit(ANSWERED_AT_ONCE + 1)
+                .with_for_update()
+            ).all()
+            if len(lines) > ANSWERED_AT_ONCE:
+                lines = lines[:ANSWERED_AT_ONCE]
+                found["left"] = int(
+                    db.scalar(
+                        select(func.count())
+                        .select_from(OrganizeLine)
+                        .where(*waiting, OrganizeLine.created_at <= through)
+                    )
+                    or 0
+                ) - len(lines)
+            if not lines:
+                return found
+            catalogs = {project.id: catalog(db, project) for project in (p, peer)}
+            rewritten: set[UUID | None] = set()
+            now = datetime.now(UTC)
+            for entry in lines:
+                action = entry.action or {}
+                f = db.get(ConnectionFinding, UUID(str(action.get("finding"))))
+                problem = None
+                if f is None or f.status != "pending" or f.fingerprint != action.get("version"):
+                    problem = "The records changed since this was proposed."
+                elif rewritten & {f.source_id, f.target_id}:
+                    problem = "Its text was rewritten by another case accepted with it."
+                else:
+                    try:
+                        with db.begin_nested():
+                            _decide(db, p, row, peer, f, True, catalogs)
+                    except (ProjectConflict, ProjectInvalid, KeyError) as changed:
+                        problem = str(changed) or "It could not be applied as proposed."
+                if problem:
+                    entry.state, entry.answered_at = "skipped", now
+                    entry.reason = f"{entry.reason} Set aside: {problem}".strip()
+                    found["set_aside"] += 1
+                    continue
+                if f is not None and f.action == "edit":
+                    rewritten.add(f.target_id)
+                found["accepted"] += 1
+            audit(
+                db,
+                row,
+                f"Accepted all that waited: {found['accepted']} accepted, "
+                f"{found['set_aside']} set aside.",
+            )
+            return found
 
     def undo(self, name: str, key: UUID, line: UUID) -> dict[str, str]:
         """What a line applied is taken back, and the case waits for the administrator

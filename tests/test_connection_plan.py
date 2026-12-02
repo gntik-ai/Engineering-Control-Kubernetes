@@ -4,6 +4,7 @@ out, a second model reviews each proposal, and the results are three lists that 
 answered and undone."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -16,6 +17,7 @@ from engineering_control.db.models import (
     BacklogItem,
     ConnectionFinding,
     DocFile,
+    OrganizeLine,
     ProjectRecord,
     ProjectUserStory,
     ProviderAccount,
@@ -637,5 +639,108 @@ def test_a_stopped_connection_is_not_woken_and_still_shows_its_plan(
         check(repo, models)
         assert models.asked and client.get(path + "/plan").json()["run"]["state"] == "complete"
         assert client.get(path + "/plan").json()["lists"]["done"] == 2
+    finally:
+        client.close()
+
+
+def test_all_that_needs_you_is_accepted_at_one_word_as_if_each_were_accepted(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from engineering_control.dashboard import connections as connection_module
+
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        ids = seed(repo, monkeypatch)
+        assert post(client, "review-settings", **SAVE).status_code == 200
+        key = connect(client, repo)
+        path = f"{F}/{key}"
+        assert write(client, path + "/carry-out").status_code == 200
+        check(repo, Two(SAYS))
+        shown = client.get(path + "/plan").json()
+        assert shown["lists"] == {"needs_you": 3, "done": 2, "created": 0}
+        seen = shown["as_of"]
+        # A time to come is refused: it is the time the lists were read.
+        later = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+        assert write(client, path + "/accept-proposed", through=later).status_code == 422
+        # Two at a time here, to see the rest asked for again.
+        monkeypatch.setattr(connection_module, "ANSWERED_AT_ONCE", 2)
+        first = write(client, path + "/accept-proposed", through=seen).json()
+        assert first == {"accepted": 2, "set_aside": 0, "left": 1, "newer": 0}
+        second = write(client, path + "/accept-proposed", through=seen).json()
+        assert second == {"accepted": 1, "set_aside": 0, "left": 0, "newer": 0}
+        # Each was applied as if it were accepted alone: the link, the text, the
+        # proposal for what is missing.
+        assert client.get(path + "/plan").json()["lists"] == {
+            "needs_you": 0,
+            "done": 4,
+            "created": 1,
+        }
+        with repo.sessions() as db:
+            story = db.get(ProjectUserStory, UUID(ids["Run a function on a schedule"]))
+            assert story.title == "Run a function on a cron schedule"
+            (candidate,) = db.scalars(
+                select(WorkspaceCandidate).where(WorkspaceCandidate.origin == "connection")
+            )
+            assert candidate.title == "Expose the next run time"
+        # Nothing is left: a further word does nothing.
+        again = write(client, path + "/accept-proposed", through=seen).json()
+        assert again == {"accepted": 0, "set_aside": 0, "left": 0, "newer": 0}
+        # And each can be undone as before.
+        (changed,) = [line for line in lines(client, path, "done") if line["case"] == "text"]
+        assert write(client, f"{path}/lines/{changed['id']}/undo").status_code == 200
+    finally:
+        client.close()
+
+
+def test_what_changed_since_it_was_proposed_is_set_aside_and_what_came_later_waits(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        ids = seed(repo, monkeypatch)
+        assert post(client, "review-settings", **SAVE).status_code == 200
+        key = connect(client, repo)
+        path = f"{F}/{key}"
+        assert write(client, path + "/carry-out").status_code == 200
+        check(repo, Two(SAYS))
+        before = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        # Read before any of them was there: all three arrived later and wait.
+        early = write(client, path + "/accept-proposed", through=before).json()
+        assert early == {"accepted": 0, "set_aside": 0, "left": 0, "newer": 3}
+        # The text the changed text was proposed about is changed by hand meanwhile.
+        with repo.sessions.begin() as db:
+            story = db.get(ProjectUserStory, UUID(ids["Run a function on a schedule"]))
+            story.description = "Changed by hand since."
+        seen = client.get(path + "/plan").json()["as_of"]
+        # What each case would meet if it were accepted alone, line by line.
+        alone: dict[str, str] = {}
+        with repo.sessions() as db:
+            for line in db.scalars(select(OrganizeLine).where(OrganizeLine.state == "open")):
+                f = db.get(ConnectionFinding, UUID(str((line.action or {})["finding"])))
+                assert f is not None
+                alone[str(line.id)] = (
+                    "accepted"
+                    if f.status == "pending" and f.fingerprint == line.action["version"]
+                    else "set_aside"
+                )
+        found = write(client, path + "/accept-proposed", through=seen).json()
+        assert found["accepted"] + found["set_aside"] == 3 and found["left"] == 0
+        assert client.get(path + "/plan").json()["lists"]["needs_you"] == 0
+        with repo.sessions() as db:
+            decided = {str(line.id): line for line in db.scalars(select(OrganizeLine))}
+        # The changed text is among what was set aside, and says why.
+        skipped = [line for line in decided.values() if line.state == "skipped"]
+        assert len(skipped) == found["set_aside"] >= 1
+        assert any(line.case == "text" for line in skipped)
+        assert all("Set aside: " in (line.reason or "") for line in skipped)
+        # Nothing stale was accepted that would have been refused alone.
+        assert all(
+            decided[key].state == "skipped" for key, said in alone.items() if said == "set_aside"
+        )
+        with repo.sessions() as db:
+            story = db.get(ProjectUserStory, UUID(ids["Run a function on a schedule"]))
+            # The changed text was not written over what was changed by hand.
+            assert story.title == "Run a function on a schedule"
+            assert story.description == "Changed by hand since."
     finally:
         client.close()

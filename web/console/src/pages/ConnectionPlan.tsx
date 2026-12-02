@@ -91,6 +91,15 @@ interface Shown {
   run: Run | null;
   lists: Record<Listed, number>;
   undo_days: number;
+  /** When the counts were read: accepting all of Needs you goes as far as that. */
+  as_of?: string;
+}
+/** What one request of "Accept all" did, and how many are left for the next. */
+interface AcceptedAll {
+  accepted: number;
+  set_aside: number;
+  left: number;
+  newer: number;
 }
 interface Said {
   stage: string;
@@ -389,10 +398,30 @@ export function ConnectionPlan({
   const [listed, setListed] = useState<Listed>('needs_you');
   const [tick, setTick] = useState(0);
   const [undoing, setUndoing] = useState(false);
+  const [accepting, setAccepting] = useState(false);
+  const [progress, setProgress] = useState<AcceptedAll | null>(null);
   const changed = () => {
     setTick((value) => value + 1);
     shown.reload();
     reload();
+  };
+  /** Everything under Needs you, accepted as proposed: a batch at a time, until none is left. */
+  const acceptAll = async (through: string) => {
+    let total: AcceptedAll = { accepted: 0, set_aside: 0, left: 0, newer: 0 };
+    setProgress(total);
+    for (;;) {
+      const done = await postJson<AcceptedAll>(path + '/accept-proposed', { through });
+      total = {
+        accepted: total.accepted + done.accepted,
+        set_aside: total.set_aside + done.set_aside,
+        left: done.left,
+        newer: done.newer,
+      };
+      setProgress(total);
+      // Nothing more could be done, or nothing is left.
+      if (!done.left || done.accepted + done.set_aside === 0) break;
+    }
+    return total;
   };
   const selected =
     model || (connection.provider && connection.model ? JSON.stringify([connection.provider, connection.model]) : '');
@@ -728,6 +757,38 @@ export function ConnectionPlan({
                   ? `Links that were recorded and texts that were changed. Each can be undone for ${data.undo_days} days.`
                   : 'Records that were missing and were sent to the project that has to make them, as proposals in its planning tables.'}
             </p>
+            {listed === 'needs_you' && data.lists.needs_you > 0 && data.as_of ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <Button size="sm" variant="secondary" onClick={() => setAccepting(true)}>
+                  Accept all {whole(data.lists.needs_you)} as proposed
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  The same as accepting each one: a case whose records changed since is set aside and says so.
+                </span>
+              </div>
+            ) : null}
+            {progress ? (
+              <Alert
+                tone={progress.set_aside ? 'warning' : 'success'}
+                title={
+                  some(progress.accepted, 'case accepted', 'cases accepted') +
+                  (progress.set_aside ? `, ${whole(progress.set_aside)} set aside` : '') +
+                  (progress.left ? `; ${whole(progress.left)} still to do…` : '.')
+                }
+                description={
+                  [
+                    progress.set_aside
+                      ? 'What was set aside changed since it was proposed and is not applied; a new run of the connection proposes it again as it stands.'
+                      : '',
+                    progress.newer
+                      ? `${some(progress.newer, 'case arrived', 'cases arrived')} after you opened the list and still waits for you.`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
+              />
+            ) : null}
             <ListOf
               key={listed}
               path={path}
@@ -740,6 +801,27 @@ export function ConnectionPlan({
         </Card>
       ) : null}
       {carried ? planCard : null}
+      {accepting && data?.as_of ? (
+        <Confirm
+          title={`Accept all ${whole(data.lists.needs_you)} cases as proposed?`}
+          about={
+            <>
+              Each case under Needs you is accepted as it was proposed, as if you pressed Accept on it: the links are
+              recorded, the changed texts are written, and what is missing is sent to the project that has to make it,
+              as proposals in its planning tables. A case whose records changed since it was proposed is set aside and
+              says so. Cases that arrive after you opened the list wait for you. Each can be undone for{' '}
+              {data.undo_days} days, and a whole run with “Undo all this run applied”.
+            </>
+          }
+          action="Accept them all"
+          run={() => acceptAll(data.as_of ?? '')}
+          onClose={() => setAccepting(false)}
+          onDone={() => {
+            setAccepting(false);
+            changed();
+          }}
+        />
+      ) : null}
       {undoing && run ? (
         <Confirm
           title="Undo all this run applied?"

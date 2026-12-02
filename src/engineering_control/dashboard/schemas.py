@@ -490,6 +490,11 @@ class ConnectionBulkLinksInput(PlainChangeInput):
     through: AwareDatetime
 
 
+class ConnectionLinesAcceptInput(PlainChangeInput):
+    # The time the lists were read (``as_of`` of the connection's plan).
+    through: AwareDatetime
+
+
 class ConnectionAcceptAllInput(PlainChangeInput):
     through: AwareDatetime
     # Also what a judge did not suggest too.

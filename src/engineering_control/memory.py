@@ -127,6 +127,12 @@ HEAVY: Final = (
     "POST /api/dashboard/projects/{name}/organize/epics-stories/lines/{line}/undo",
     "POST /api/dashboard/projects/{name}/organize/epics-stories/groups",
     "POST /api/dashboard/projects/{name}/coverage/lines/{line}",
+    "POST /api/dashboard/projects/{name}/connections/{key}/lines/{line}",
+    "POST /api/dashboard/projects/{name}/connections/{key}/accept-proposed",
+    "POST /api/dashboard/projects/{name}/connections/{key}/findings/approve-all",
+    "GET /api/dashboard/projects/{name}/replacements/{key}/plan",
+    "GET /api/dashboard/projects/{name}/replacements/{key}/carrying",
+    "GET /api/dashboard/projects/{name}/replacements/{key}/sorting",
 )
 # How many of them work at once; the others wait their turn, holding nothing.
 AT_ONCE: Final = 3
