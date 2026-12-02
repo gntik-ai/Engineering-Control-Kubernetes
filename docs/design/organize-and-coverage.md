@@ -466,6 +466,20 @@ Candidates across the scope, on 12 Falcone issues that are linked to a Story of 
 - **Nothing is carried out by itself.** A change brings a new plan; carrying it out within Settings is O6.
 - **Not exercised on live:** carrying a plan out, answering and undoing. They need the administrator's word and a model; they are covered by tests and were looked at in a local console.
 
+### Accept all of Needs you (added 2 December 2026)
+
+Asked by the administrator: more than 500 cases of falcone-serverless's connection waited under "Needs you", each to be accepted on its own. Under "What it found", beside the list, one button: **"Accept all N as proposed"** (`connections.answer_all`, `POST …/connections/{key}/accept-proposed`).
+
+- **Each case is accepted as if Accept had been pressed on it.** A link is recorded, a changed text is written, a missing record is sent to the project that has to make it as a proposal in its planning tables. Nothing reaches GitHub by it.
+- **What changed since it was proposed is set aside and says so,** as it would be alone; the answer counts how many.
+- **It reaches as far as what the administrator saw.** The page sends the instant its counts were read; a case that arrived after waits.
+- **150 cases at a word.** The page sends the next batch until none is left, and says how far it got.
+- **Links and missing records first, changed texts last.** Only a changed text alters what the other cases were proposed about, so it goes last and does not set them aside.
+- **Undo** stays as it was: each case for 30 days, a whole run with "Undo all this run applied".
+- The word is a heavy call: it takes its turn among the three that work at once in the console.
+
+**Read on live (2 December 2026, image 281fda64), nothing pressed.** Under "What it found" the button read "Accept all 10 as proposed": by then the run started at 21:29 had brought Needs you down to 10 cases (8 links, 2 changed texts) with 1,504 done and 261 created, and it was still verifying. Its question was read and closed with "Not now"; no change was sent.
+
 ## O1 as built (27 November 2026)
 
 Started at the administrator's word ("go next O1"). Reviews has a new first entry, **Organize**, with the button for User Stories and Issues. The second button, Epics and User Stories, is O2: the page says so and points to where that work is done until then.
