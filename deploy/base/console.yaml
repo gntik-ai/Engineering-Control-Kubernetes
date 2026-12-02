@@ -71,6 +71,10 @@ spec:
                   key: password
             - name: ENGINEERING_DATABASE_URL
               value: postgresql+psycopg://$(DATABASE_USER):$(DATABASE_PASSWORD)@engineering-control-postgres-rw:5432/engineering_control
+            # Many threads hand work back and forth: two arenas of the C allocator keep
+            # the memory they freed from staying with the process.
+            - name: MALLOC_ARENA_MAX
+              value: "2"
           startupProbe:
             httpGet:
               path: /health/live
@@ -106,8 +110,10 @@ spec:
               cpu: 50m
               memory: 512Mi
             limits:
-              # The API serves requests alongside the project review workers.
-              memory: 1Gi
+              # The API serves requests alongside the project review workers. At 1Gi it
+              # was killed when a heavy page met the workers' first pass after a start
+              # (2 December 2026); the process says in its log what it holds.
+              memory: 1536Mi
           volumeMounts:
             - name: secrets
               mountPath: /var/run/secrets/engineering-control

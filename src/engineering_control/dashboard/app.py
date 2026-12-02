@@ -29,6 +29,7 @@ from fastapi.responses import (
     Response,
 )
 
+from engineering_control import memory
 from engineering_control.cluster import Cluster, ClusterError
 from engineering_control.config import Settings, get_settings
 from engineering_control.dashboard import (
@@ -726,6 +727,8 @@ def create_app(
             keepers.append(asyncio.create_task(keep_planning_health_measured(resolved_repository)))
             if app.state.models.sealing_key is not None:
                 keepers.append(asyncio.create_task(keep_model_catalogs_current(app.state.models)))
+            # How much memory the process holds, said in its log when it moves.
+            keepers.append(asyncio.create_task(memory.watch("console")))
             told = await listen(
                 health, resolved.health_host, resolved.health_port, extra=told_to_the_cluster
             )
@@ -753,6 +756,24 @@ def create_app(
         openapi_url=None,
         lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def memory_of_calls(request: Request, call_next: Any) -> Response:
+        """An API call after which the process holds much more memory, or that took
+        long, is named in the log, by its route and not its address."""
+        if not request.url.path.startswith("/api/"):
+            return cast(Response, await call_next(request))
+        before, started = memory.resident(), time.monotonic()
+        response = cast(Response, await call_next(request))
+        route = request.scope.get("route")
+        memory.call(
+            str(getattr(route, "path", "") or "unrouted"),
+            request.method,
+            before,
+            time.monotonic() - started,
+            response.status_code,
+        )
+        return response
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Response:

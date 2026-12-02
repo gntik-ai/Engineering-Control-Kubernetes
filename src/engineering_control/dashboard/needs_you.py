@@ -21,6 +21,7 @@ digest, are these rows.
 
 from __future__ import annotations
 
+import threading
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
@@ -72,6 +73,16 @@ GROUPS: Final = ("decide", "held", "start", "doubt")
 # there. A project's own view always works it out anew.
 FRESH: Final = timedelta(minutes=5)
 _KEPT: dict[UUID, tuple[datetime, dict[str, Any]]] = {}
+# One working out of a project's list at a time: the start page asks for the list and
+# its counts at once, and each would read all of Reviews again beside the others.
+_WORKING: dict[UUID, threading.Lock] = {}
+_WORKING_LOCK: Final = threading.Lock()
+
+
+def _working(project: UUID) -> threading.Lock:
+    with _WORKING_LOCK:
+        return _WORKING.setdefault(project, threading.Lock())
+
 
 # Each check: the view and the panel its answers are decided in, what a record of it is
 # called, and what its answers say.
@@ -786,13 +797,22 @@ class NeedsYou:
         self.reorg = reorg
 
     def listed(self, name: str, *, fresh: bool = True) -> dict[str, Any]:
-        """Everything in Reviews that waits for the administrator in one project."""
+        """Everything in Reviews that waits for the administrator in one project. Asked
+        while it is being worked out for the same project, it waits for that and takes
+        what it found: nothing can have changed for it in between."""
+        asked = datetime.now(UTC)
+        with self.sessions() as db:
+            pid = active_project(db, name).id
+        with _working(pid):
+            kept = _KEPT.get(pid)
+            if kept is not None and (kept[0] >= asked or (not fresh and asked - kept[0] < FRESH)):
+                return kept[1]
+            return self._listed(name)
+
+    def _listed(self, name: str) -> dict[str, Any]:
         now = datetime.now(UTC)
         with self.sessions() as db:
             project = active_project(db, name)
-            kept = _KEPT.get(project.id)
-            if not fresh and kept is not None and now - kept[0] < FRESH:
-                return kept[1]
             pid = project.id
             planned = bool(
                 _count(
