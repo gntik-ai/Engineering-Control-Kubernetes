@@ -84,3 +84,95 @@ def test_the_list_of_one_project_is_worked_out_once_for_callers_at_the_same_time
     finally:
         needs_you._KEPT.clear()
         client.close()
+
+
+def test_the_heavy_calls_are_routes_of_the_console_and_are_told_from_the_light(
+    tmp_path: Path,
+) -> None:
+    from fastapi.routing import APIRoute
+
+    client, _repo = _authenticated_client(tmp_path)
+    try:
+        routes = {
+            f"{method} {route.path}"
+            for route in client.app.routes  # type: ignore[attr-defined]
+            if isinstance(route, APIRoute)
+            for method in route.methods
+        }
+        # A route that is renamed does not drop out of the lane unseen.
+        assert set(memory.HEAVY) <= routes, set(memory.HEAVY) - routes
+    finally:
+        client.close()
+    lane = memory.Lane()
+    assert lane.heavy("GET", "/api/dashboard/projects/falcone/organize/stories-issues")
+    assert lane.heavy(
+        "post", f"/api/dashboard/projects/falcone/organize/stories-issues/lines/{uuid4()}"
+    )
+    # A list of one stage, a light read and another project's name are told apart.
+    assert not lane.heavy(
+        "GET", "/api/dashboard/projects/falcone/organize/stories-issues/lines/done"
+    )
+    assert not lane.heavy("GET", "/api/dashboard/projects/falcone/bugs/numbers")
+    assert not lane.heavy("GET", "/api/dashboard/projects/a/b/needs-you")
+
+
+def test_no_more_than_three_heavy_calls_work_at_once() -> None:
+    import asyncio
+
+    lane = memory.Lane(at_once=3)
+    working = most = 0
+
+    async def heavy() -> None:
+        nonlocal working, most
+        async with lane.turns:
+            working += 1
+            most = max(most, working)
+            await asyncio.sleep(0.02)
+            working -= 1
+
+    async def all_of_them() -> None:
+        await asyncio.gather(*(heavy() for _ in range(10)))
+
+    asyncio.run(all_of_them())
+    assert most == 3
+
+
+def test_a_heavy_call_waits_its_turn_and_a_light_one_does_not(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    monkeypatch.setattr(memory, "AT_ONCE", 1)
+    client, _repo = _authenticated_client(tmp_path)
+    try:
+        working: list[int] = []
+        now = 0
+
+        def slow(self: Any, name: str, *, fresh: bool = True) -> dict[str, Any]:
+            nonlocal now
+            now += 1
+            working.append(now)
+            time.sleep(0.4)
+            now -= 1
+            return {"project": name, "rows": [], "counts": {}, "planned": False, "lately": {}}
+
+        monkeypatch.setattr(needs_you.NeedsYou, "listed", slow)
+        heavy = "/api/dashboard/projects/falcone/needs-you"
+        results: list[int] = []
+        callers = [
+            threading.Thread(target=lambda: results.append(client.get(heavy).status_code))
+            for _ in range(3)
+        ]
+        started = time.monotonic()
+        for caller in callers:
+            caller.start()
+        time.sleep(0.1)
+        # A light call meanwhile is answered at once.
+        light = time.monotonic()
+        assert client.get("/api/dashboard/projects/falcone/bugs/numbers").status_code == 200
+        assert time.monotonic() - light < 0.4
+        for caller in callers:
+            caller.join()
+        assert results == [200, 200, 200]
+        # One at a time: never two side by side, and the three took their turns.
+        assert max(working) == 1 and time.monotonic() - started >= 1.1
+    finally:
+        client.close()

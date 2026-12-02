@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from typing import Final
 
 import structlog
@@ -48,13 +49,22 @@ def limit() -> int | None:
     return None
 
 
-def call(path: str, method: str, before: int | None, seconds: float, status: int) -> None:
-    """Say an API call that the process grew by, or that took long."""
+def call(
+    path: str,
+    method: str,
+    before: int | None,
+    seconds: float,
+    status: int,
+    *,
+    waited: float = 0.0,
+) -> None:
+    """Say an API call that the process grew by, that took long, or that waited long
+    for its turn among the heavy calls."""
     after = resident()
     if before is None or after is None:
         return
     grew = after - before
-    if grew >= GREW_BYTES or seconds >= SLOW_SECONDS:
+    if grew >= GREW_BYTES or seconds >= SLOW_SECONDS or waited >= SLOW_SECONDS:
         LOG.info(
             "api_memory",
             method=method,
@@ -63,6 +73,7 @@ def call(path: str, method: str, before: int | None, seconds: float, status: int
             seconds=round(seconds, 2),
             resident_mb=after // MB,
             grew_mb=grew // MB,
+            **({"waited": round(waited, 2)} if waited >= 0.5 else {}),
         )
 
 
@@ -86,3 +97,63 @@ async def watch(process: str) -> None:
                 )
                 said = now
         await asyncio.sleep(EVERY_SECONDS)
+
+
+# The calls that read or change much of a project at once: what the log of the console
+# showed taking seconds or growing it by tens of MB (2 December 2026). Run side by side,
+# each holds its own copy of a project's plan, and together they passed the limit while
+# lines of Organize were decided one after the other.
+HEAVY: Final = (
+    "GET /api/dashboard/projects/{name}/needs-you",
+    "GET /api/dashboard/projects/{name}/reviews/waiting",
+    "GET /api/dashboard/projects/{name}/replacements",
+    "GET /api/dashboard/projects/{name}/planning/health",
+    "GET /api/dashboard/projects/{name}/planning-reviews",
+    "GET /api/dashboard/projects/{name}/organize/ground",
+    "GET /api/dashboard/projects/{name}/organize/stories-issues",
+    "GET /api/dashboard/projects/{name}/organize/epics-stories",
+    "GET /api/dashboard/projects/{name}/reorganize/batches",
+    "GET /api/dashboard/projects/{name}/coverage",
+    "GET /api/dashboard/projects/{name}/signals",
+    "GET /api/dashboard/projects/{name}/review-settings",
+    "GET /api/dashboard/projects/{name}/model-trials",
+    "GET /api/dashboard/projects/{name}/judge-trials",
+    "GET /api/dashboard/projects/{name}/evidence/reviews",
+    "GET /api/dashboard/projects/{name}/labels/next",
+    "POST /api/dashboard/projects/{name}/organize/stories-issues/lines/{line}",
+    "POST /api/dashboard/projects/{name}/organize/stories-issues/lines/{line}/undo",
+    "POST /api/dashboard/projects/{name}/organize/stories-issues/groups",
+    "POST /api/dashboard/projects/{name}/organize/epics-stories/lines/{line}",
+    "POST /api/dashboard/projects/{name}/organize/epics-stories/lines/{line}/undo",
+    "POST /api/dashboard/projects/{name}/organize/epics-stories/groups",
+    "POST /api/dashboard/projects/{name}/coverage/lines/{line}",
+)
+# How many of them work at once; the others wait their turn, holding nothing.
+AT_ONCE: Final = 3
+
+
+def _pattern(route: str) -> re.Pattern[str]:
+    method, path = route.split(" ", 1)
+    parts = re.split(r"(\{[a-z_]+\})", path)
+    body = "".join("[^/]+" if part.startswith("{") else re.escape(part) for part in parts)
+    return re.compile(f"{method} {body}")
+
+
+class Lane:
+    """The heavy calls of the API, a few at a time."""
+
+    def __init__(self, routes: tuple[str, ...] = HEAVY, at_once: int | None = None) -> None:
+        self.patterns = [_pattern(route) for route in routes]
+        self.at_once = at_once or AT_ONCE
+        self._turns: asyncio.Semaphore | None = None
+
+    def heavy(self, method: str, path: str) -> bool:
+        asked = f"{method.upper()} {path.rstrip('/')}"
+        return any(pattern.fullmatch(asked) for pattern in self.patterns)
+
+    @property
+    def turns(self) -> asyncio.Semaphore:
+        # Made in the loop that serves the calls.
+        if self._turns is None:
+            self._turns = asyncio.Semaphore(self.at_once)
+        return self._turns
