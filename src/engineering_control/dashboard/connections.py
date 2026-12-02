@@ -993,10 +993,16 @@ class Connections:
                 )
                 or 0
             )
+            # Links and what is missing first, changed texts last: only a changed text
+            # changes what the other cases were proposed about.
             lines = db.scalars(
                 select(OrganizeLine)
                 .where(*waiting, OrganizeLine.created_at <= through)
-                .order_by(OrganizeLine.created_at, OrganizeLine.id)
+                .order_by(
+                    case((OrganizeLine.case == "text", 1), else_=0),
+                    OrganizeLine.created_at,
+                    OrganizeLine.id,
+                )
                 .limit(ANSWERED_AT_ONCE + 1)
                 .with_for_update()
             ).all()
