@@ -49,10 +49,12 @@ LOG = structlog.get_logger(__name__)
 # an account rests once those tries are used up.
 BUSY_WAITS: Final = (3.0, 15.0)
 REST_MINUTES: Final = 5
-MAX_WAIT: Final = 60.0
-# A run that waits in the line for as long as its turn takes waits for as long as the
-# provider asked, up to this.
-PATIENT_MAX_WAIT: Final = 900.0
+# How long who waits in the line is the line's to say: ``calls.patience``.
+# What an asker is told whose call could not be put in the line.
+UNWRITTEN: Final = (
+    "The call could not be put in the line of calls: its ticket could not be written. "
+    "Nothing was sent, and it is asked again later."
+)
 # The name a step's one question has, where questions are told apart by name.
 ONE: Final = "question"
 
@@ -359,7 +361,10 @@ class Models:
                     account
                     for account in usable
                     if account.id in closed
-                    and (patient or (closed[account.id] - now).total_seconds() <= MAX_WAIT)
+                    and (
+                        patient
+                        or (closed[account.id] - now).total_seconds() <= calls.IMPATIENT_SECONDS
+                    )
                 ),
                 key=lambda a: closed[a.id],
             )
@@ -494,6 +499,10 @@ class Models:
         ticket = await asyncio.to_thread(
             calls.joined, self.sessions, provider=held.provider.key, model=model, account=held.id
         )
+        if ticket is None:
+            # No call goes to a model without a ticket: the line would not know of it,
+            # and nothing would say who it is for. Whoever asked asks again later.
+            raise self._NoTurn("busy", UNWRITTEN)
         try:
             wire = await self._waited(held, model, question, prompt, ticket, retry=retry)
         except WireError as error:
@@ -533,7 +542,7 @@ class Models:
         again whether or not it asks twice otherwise: a refusal is not an answer."""
         asker = calls.who()
         patient = bool(asker is not None and asker.patient)
-        longest = PATIENT_MAX_WAIT if patient else MAX_WAIT
+        longest = calls.CLOSED_LONGEST if patient else calls.IMPATIENT_SECONDS
         probe = False
         for wait in (*BUSY_WAITS, None) if retry or patient else (None,):
             await self._turn(ticket, held, question, probe=probe, patient=patient)
@@ -590,7 +599,9 @@ class Models:
                 raise self._NoTurn(
                     "taken", "The call was taken out of the line: its run stopped asking."
                 )
-            if not patient and time.monotonic() - started >= MAX_WAIT:
+            if turn.why == "unwritten":
+                raise self._NoTurn("busy", UNWRITTEN)
+            if not patient and time.monotonic() - started >= calls.IMPATIENT_SECONDS:
                 raise self._NoTurn(
                     "busy",
                     "The line of calls is being emptied: nothing is sent until it is let "
@@ -882,30 +893,33 @@ class Models:
             }
 
         asked: list[dict[str, Any]] = []
-        try:
-            for schema in (number("entries"), number("entries"), number("entries")):
-                first = question(schema)
-                wire = await self._patient(held, model, first, first.prompt)
-                asked.append(_trial(wire, "the same question"))
-                if wire.cached:
-                    break
-                await self._sleep(TRIAL_PAUSE)
-            other = question(number("count"))
-            wire = await self._patient(held, model, other, other.prompt)
-            asked.append(_trial(wire, "the same beginning, another shape of answer"))
-            # The same again with the shapes only said in the question: the first
-            # writes what the second, of another shape, should then read.
-            for name in ("entries", "count"):
-                said = question(number(name), loose=True)
-                wire = await self._patient(held, model, said, said.prompt)
-                asked.append(_trial(wire, f"the shape only said in the question ({name})"))
-                await self._sleep(TRIAL_PAUSE)
-        except WireError as error:
-            if error.kind == "refused":
-                await asyncio.to_thread(
-                    self._learn, held.id, state="sign_in_required", reason=error.detail
-                )
-            raise ModelError(error.kind, error.detail) from error
+        # The trial says who it is, as every asker does: its calls wait their turn in
+        # the account's lane before what runs by itself, and the page says what they are.
+        with calls.asking("cache_trial", about=f"A trial of the cache of {held.name}", klass="now"):
+            try:
+                for schema in (number("entries"), number("entries"), number("entries")):
+                    first = question(schema)
+                    wire = await self._patient(held, model, first, first.prompt)
+                    asked.append(_trial(wire, "the same question"))
+                    if wire.cached:
+                        break
+                    await self._sleep(TRIAL_PAUSE)
+                other = question(number("count"))
+                wire = await self._patient(held, model, other, other.prompt)
+                asked.append(_trial(wire, "the same beginning, another shape of answer"))
+                # The same again with the shapes only said in the question: the first
+                # writes what the second, of another shape, should then read.
+                for name in ("entries", "count"):
+                    said = question(number(name), loose=True)
+                    wire = await self._patient(held, model, said, said.prompt)
+                    asked.append(_trial(wire, f"the shape only said in the question ({name})"))
+                    await self._sleep(TRIAL_PAUSE)
+            except WireError as error:
+                if error.kind == "refused":
+                    await asyncio.to_thread(
+                        self._learn, held.id, state="sign_in_required", reason=error.detail
+                    )
+                raise ModelError(error.kind, error.detail) from error
         await asyncio.to_thread(self._learn, held.id, state="ready", used=True)
         again = [entry for entry in asked[1:-3] if entry["cached"]]
         return {

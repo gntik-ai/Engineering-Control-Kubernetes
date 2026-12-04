@@ -1,5 +1,5 @@
 """Every call to a model leaves a ticket: who asked, whom, when it was sent and came
-back. Nothing is held back by it yet."""
+back."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -94,11 +94,13 @@ def test_a_question_to_an_api_account_leaves_a_ticket(world: Any) -> None:  # no
     assert done.sent_at >= done.joined_at and done.ended_at is not None
     assert (busy.state, busy.outcome, busy.tokens) == ("failed", "busy", None)
     assert (unnamed.workflow, unnamed.state) == ("", "done")
-    # A ticket that cannot be written never stops the call.
+    # A call whose ticket cannot be written is not sent: nothing asks a model without one.
     nowhere = Models(None, b"k" * 32)  # type: ignore[arg-type]
     nowhere._call = answer  # type: ignore[method-assign]
     answers.append(Wire("{}", "gpt", 1, 1, 0))
-    assert asyncio.run(nowhere._patient(held, "gpt", ASKED, "p")).read == 1
+    with pytest.raises(WireError) as refused:
+        asyncio.run(nowhere._patient(held, "gpt", ASKED, "p"))
+    assert refused.value.kind == "busy" and len(answers) == 1
 
 
 def test_a_step_that_takes_an_account_leaves_a_ticket_and_says_how_long_it_waited(

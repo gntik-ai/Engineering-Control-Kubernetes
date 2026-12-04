@@ -278,6 +278,8 @@ class ChatChannel:
             )
         if kind == "account_sign_in":
             return f"The account **{entry.get('account')}** needs a sign-in."
+        if kind == "lane_still":
+            return f"A lane of calls stands still: {entry.get('detail')}"
         if kind == "supervisor_action":
             return f"The supervisor proposes: **{entry.get('summary')}**"
         if kind == "queue_proposed":
@@ -490,6 +492,18 @@ class ChatChannel:
                     "is new: nobody gave it a severity here yet."
                     + (f"\n{bug['url']}" if bug["url"] else "")
                     + self._link(f"workspace/{bug['project']}/bugs"),
+                    None,
+                )
+            )
+        # A lane of calls that stands still is told once for each time it does.
+        from engineering_control.models import calls as model_calls
+
+        for entry in model_calls.still_inbox(self.sessions):
+            news.append(
+                (
+                    "lane_still",
+                    str(entry["ref"])[:120],
+                    f"A lane of calls stands still: {entry['detail']}" + self._link("calls"),
                     None,
                 )
             )

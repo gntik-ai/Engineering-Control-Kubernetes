@@ -34,6 +34,7 @@ from engineering_control.engine.tasks import (
 )
 from engineering_control.models.providers import family_of
 from engineering_control.sandbox import deliver, steps
+from engineering_control.sandbox.bench.tools import LANGUAGES, is_test
 from engineering_control.sandbox.flows import Plan
 from engineering_control.sandbox.runs import Lease
 from engineering_control.sandbox.workbench import tools_source
@@ -274,6 +275,21 @@ def _cases(sessions: Any, project: str) -> list[dict[str, Any]]:
         return bug_fixes.cases(db, record.id) if record is not None else []
 
 
+def _left_out(fix: list[str], code: set[str], tests: set[str]) -> dict[str, bool]:
+    """Why a fix says nothing of where its bug lay, read from the fix's own paths.
+
+    Not from what the checkout still has: a fix whose code was moved since has only its
+    tests left there, and it did not change tests only.
+    """
+    if any(path in code and path not in tests for path in fix):
+        return {"tests_only": False, "no_code": False}
+    written = [path for path in fix if "." + path.rsplit(".", 1)[-1].lower() in LANGUAGES]
+    return {
+        "tests_only": bool(written) and all(is_test(path) for path in written),
+        "no_code": not written,
+    }
+
+
 class SuspectsMeasured:
     """Ask the map of the code about every closed bug whose fix is known."""
 
@@ -327,10 +343,7 @@ class SuspectsMeasured:
                     # lies is asked, and it does not lie in the test its fix added.
                     "fix": [path for path in case["fix"] if path in code and path not in tests],
                     "gone": sum(path not in code for path in case["fix"]),
-                    "tests_only": not any(
-                        path in code and path not in tests for path in case["fix"]
-                    )
-                    and any(path in tests for path in case["fix"]),
+                    **_left_out(case["fix"], code, tests),
                     "found": asked[case["key"]],
                 }
             )

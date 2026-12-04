@@ -1116,7 +1116,13 @@ class DashboardService:
         return await asyncio.to_thread(batches_listing, self.repository.sessions)
 
     async def run(self, run_id: UUID) -> dict[str, object]:
-        return await asyncio.to_thread(self.repository.runs.get, run_id)
+        def read() -> dict[str, object]:
+            found = self.repository.runs.get(run_id)
+            # Where it stands in the line of calls, and what was said of its turn.
+            found["line"] = model_calls.of_run(self.repository.sessions, run_id)
+            return found
+
+        return await asyncio.to_thread(read)
 
     async def run_flow(self, run_id: UUID) -> dict[str, object]:
         return await asyncio.to_thread(self.repository.runs.flow_of, run_id)

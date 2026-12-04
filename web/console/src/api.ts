@@ -718,6 +718,7 @@ export interface InboxEntry {
     | 'queue_paused'
     | 'incident'
     | 'project_paused'
+    | 'lane_still'
     | 'sync_failed'
     | 'section_without_flow'
     | 'unrouted'
@@ -725,6 +726,9 @@ export interface InboxEntry {
     | 'review_cases';
   /** For cases a run of Organize or Coverage put before the administrator: the page. */
   page?: 'organize' | 'coverage';
+  /** For a lane of calls that stands still: its name, and what is wrong with it. */
+  lane?: string;
+  still?: 'emptied' | 'out_long' | 'closed' | 'grows';
   /** For a queue the supervisor proposed, or one the platform paused. */
   queue_id?: string;
   queue?: string;
@@ -1048,6 +1052,26 @@ export interface RunResult {
 }
 
 /** Work done in sandboxes: trying an account, delivering an item, auditing, looking for enhancements. */
+/** A run's calls to models that are out or wait, and what was said of its turn. */
+export interface RunLine {
+  mark: 'front' | 'held' | null;
+  out: number;
+  waiting: number;
+  /** How many calls of others go before the first of its own that waits. */
+  in_front: number | null;
+  about_seconds: number | null;
+  why: '' | 'held' | 'account' | 'emptied';
+  emptied: boolean;
+  calls: {
+    state: 'out' | 'waiting';
+    account: string | null;
+    provider: string;
+    model: string;
+    about: string;
+    since: string | null;
+  }[];
+}
+
 export interface Run {
   id: string;
   kind: 'account_check' | 'deliver_issue' | 'audit_code' | 'discover_enhancements' | 'evaluation' | 'flow';
@@ -1060,6 +1084,8 @@ export interface Run {
   project_name: string | null;
   /** What the run used so far. */
   usage?: RunUsage | null;
+  /** Where the run stands in the line of calls to models. */
+  line?: RunLine | null;
   data: {
     repository?: string;
     branch?: string;

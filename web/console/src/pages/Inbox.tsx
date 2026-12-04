@@ -36,17 +36,24 @@ function shown(entry: InboxEntry): Shown {
     case 'run_waiting':
       return {
         icon: Bot,
-        tone: entry.outcome === 'publish_failed' || entry.outcome === 'checks_unreadable' ? 'destructive' : 'warning',
+        tone:
+          entry.outcome === 'publish_failed' || entry.outcome === 'checks_unreadable' || entry.outcome === 'issue_untold'
+            ? 'destructive'
+            : 'warning',
         label:
           entry.outcome === 'publish_failed'
             ? 'Could not publish'
-            : entry.outcome === 'checks_unreadable'
+            : entry.outcome === 'issue_untold'
+              ? 'Issue not told'
+              : entry.outcome === 'checks_unreadable'
               ? 'Checks cannot be read'
               : entry.outcome === 'checks_passed'
                 ? 'Merge or leave open'
                 : 'Your decision',
         title:
-          entry.outcome === 'checks_unreadable'
+          entry.outcome === 'issue_untold'
+            ? `The bug’s issue could not be told what staging showed: ${entry.run ?? ''}`
+            : entry.outcome === 'checks_unreadable'
             ? `GitHub’s checks cannot be read: ${entry.run ?? ''}`
             : entry.outcome === 'checks_passed'
               ? `A pull request can be merged: ${entry.run ?? ''}`
@@ -95,6 +102,16 @@ function shown(entry: InboxEntry): Shown {
         detail: entry.detail ?? 'It starts nothing further until you resume it.',
         action: 'Open the queue',
         href: entry.project ? queueUrl(entry.project, entry.queue_id) : `${BASE}/queue?id=${entry.queue_id}`,
+      };
+    case 'lane_still':
+      return {
+        icon: CircleAlert,
+        tone: 'warning',
+        label: 'Stands still',
+        title: `A lane of calls stands still: ${entry.lane ?? ''}`,
+        detail: entry.detail ?? 'Calls to its models do not go on.',
+        action: 'Open the line',
+        href: `${BASE}/calls`,
       };
     case 'project_paused':
       return {

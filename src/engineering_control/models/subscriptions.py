@@ -21,10 +21,9 @@ SUBSCRIPTIONS: Final = ("claude", "chatgpt")
 CALLED: Final = {"claude": "Claude subscription", "chatgpt": "ChatGPT subscription"}
 # How long a question may take once it is sent: a sandbox starts, and the client answers.
 WAIT_SECONDS: Final = 420
-# How long a question waits in the line for an account, for an asker that keeps a claim
-# of its own that would lapse meanwhile. An asker that says it is patient waits for as
-# long as its turn takes.
-LINE_SECONDS: Final = 600
+# How long a question waits in the line for an account is the line's to say
+# (``calls.patience``): an asker that says it is patient waits for as long as its turn
+# takes, another is told after a while to ask again later.
 # While it waits, how often it is looked whether an account of the subscription is still
 # signed in: one that is not gives no turn at all.
 READY_EVERY: Final = 30.0
@@ -97,7 +96,7 @@ async def ask(
         title=f"A question to {called}",
         **({"who": asked.as_data()} if asked is not None else {}),
     )
-    line = None if asked is not None and asked.patient else float(LINE_SECONDS)
+    line = calls.patience(calls.STEP)
     # The time it may take is counted from when it is sent, not while it waits its turn.
     sent: float | None = None
     looked = began

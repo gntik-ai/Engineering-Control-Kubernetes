@@ -29,6 +29,7 @@ interface Shown {
       fix_gone: number;
       /** Absent in a measurement made before these were told apart. */
       tests_only?: number;
+      no_code?: number;
       given: number;
       candidates: number;
       code_files: number;
@@ -98,10 +99,13 @@ export function BugSuspects({ project }: { project: string }) {
               fix is known: how often a file the fix changed is among the {summary.given} an agent would be given, of{' '}
               {whole(summary.code_files)} files of code.
               {summary.fix_gone
-                ? ` ${some(summary.fix_gone, 'bug was', 'bugs were')} left out: every file of the fix is gone from the code.`
+                ? ` ${some(summary.fix_gone, 'bug was', 'bugs were')} left out: the code the fix changed is no longer where it was, moved or removed since.`
                 : ''}
               {summary.tests_only
                 ? ` ${some(summary.tests_only, 'bug was', 'bugs were')} left out: the fix changed tests only, and a bug does not lie in the test its fix added.`
+                : ''}
+              {summary.no_code
+                ? ` ${some(summary.no_code, 'bug was', 'bugs were')} left out: the fix changed no code, only settings or texts.`
                 : ''}
             </p>
             <TableFrame>

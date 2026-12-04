@@ -236,7 +236,7 @@ async def test_an_asker_that_gives_up_waiting_for_room_does_not_close_the_accoun
 ) -> None:
     account = asked.account("DeepSeek one", "deepseek")
     asked.accounts.update(account, questions_at_once=1)
-    monkeypatch.setattr(service, "MAX_WAIT", 0.3)
+    monkeypatch.setattr(calls, "IMPATIENT_SECONDS", 0.3)
     provider = Lanes(seconds=2.0)
     asked.models._call = provider  # type: ignore[method-assign]
 

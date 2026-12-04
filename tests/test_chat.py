@@ -478,6 +478,40 @@ async def test_runs_queues_and_accounts_that_need_the_administrator_are_told_onc
     assert await world.channel.deliver() == 0
 
 
+async def test_a_lane_of_calls_that_stands_still_is_told_once(world: Any) -> None:
+    from engineering_control.db.models import ModelCall
+
+    account = UUID(world.accounts.create(name="claude one", provider="claude")["id"])
+    world.accounts.signed_in(account, None)
+    world.accounts.update(account, paused=True)
+    world.transport.sent.clear()
+    await world.channel.deliver()
+    world.transport.sent.clear()
+    with world.sessions.begin() as session:
+        session.add(
+            ModelCall(
+                door="question",
+                provider="claude",
+                model="sonnet",
+                account_id=account,
+                state="waiting",
+                klass="run",
+                joined_at=datetime.now(UTC) - timedelta(minutes=45),
+                seen_at=datetime.now(UTC),
+            )
+        )
+    assert await world.channel.deliver() == 1
+    (text,) = world.transport.texts()
+    assert text.startswith(
+        "A lane of calls stands still: 1 call waits for claude one and none was sent for 45 min"
+    )
+    assert text.endswith("It is paused.\nhttps://ade.musematic.ai/console/calls")
+    assert await world.channel.deliver() == 0, "the same standing still is told once"
+    # It waits for the administrator with the rest.
+    waits = [e for e in world.toolbox.inbox_entries() if e["kind"] == "lane_still"]
+    assert [(entry["lane"], entry["still"]) for entry in waits] == [("claude one", "grows")]
+
+
 async def test_the_digest_is_sent_once_a_day_after_its_hour(world: Any) -> None:
     started = world.channel.since()
     world.channel.remember("since", (started - timedelta(days=2)).isoformat())

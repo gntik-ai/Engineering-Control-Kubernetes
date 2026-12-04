@@ -1426,6 +1426,11 @@ class Runs:
                     return None
                 if held_back is not None:
                     break
+                # Its ticket says that it is out, with which account, before it is: a
+                # step whose ticket cannot be written is given no account. No call goes
+                # to a model without one. It asks again on the next pass.
+                if not calls.quietly(session, calls.step_sent, step, asking, wanted_model, account):
+                    return None
                 step.account_id = account.id
                 # The step is the client's, whoever pays: what works in the sandbox is
                 # Claude Code or Codex, and the rules go by whose model that is.
@@ -1434,7 +1439,6 @@ class Runs:
                 )
                 step.provider = client
                 account.last_used_at = now
-                calls.quietly(session, calls.step_sent, step, asking, wanted_model, account)
                 session.flush()
                 return Lease(
                     account.id,

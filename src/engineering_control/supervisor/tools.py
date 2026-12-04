@@ -923,9 +923,13 @@ class Toolbox:
             for record in self.projects.active()
             if record.paused_at is not None and record.paused_by == "supervisor"
         ]
+        from engineering_control.models import calls
+
         return (
             self.runs.inbox()
             + self.accounts.inbox()
+            # A lane of calls that stands still keeps every run behind it from going on.
+            + calls.still_inbox(self.sessions)
             + stopped
             + trouble
             + self.pending()

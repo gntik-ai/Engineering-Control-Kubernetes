@@ -82,6 +82,8 @@ POLL_SECONDS: Final = 1.0
 # after for this long, nobody is behind it any more.
 GONE_AFTER: Final = timedelta(minutes=10)
 CLOSED_POLL_SECONDS: Final = 5.0
+# How long a call waits before it looks again where the line could not be read.
+UNREAD_POLL_SECONDS: Final = 5.0
 _TURN: Final = threading.Lock()
 
 
@@ -89,7 +91,7 @@ class Turn(NamedTuple):
     """Whether a call is sent now; otherwise in how many seconds to look again, or why
     it is not sent at all: ``gone`` (its account takes no question any more), ``held``
     (its project has no review tokens for it; ``said`` is why), ``taken`` (its run left
-    the line)."""
+    the line), ``unwritten`` (it has no ticket: no call goes to a model without one)."""
 
     sent: bool
     again: float = 0.0
@@ -263,6 +265,30 @@ _WHO: ContextVar[Who | None] = ContextVar("who_asks_a_model", default=None)
 
 def who() -> Who | None:
     return _WHO.get()
+
+
+# --- how long who waits ------------------------------------------------------------------
+#
+# The line is the one place that says how long a call waits: no asker keeps a number of
+# its own. A run says it is patient and waits for as long as its turn takes. What cannot
+# (a page of the console, where nobody waits that long; a review that keeps a claim of
+# its own that would lapse) stays in the line this long and is then told to ask later.
+IMPATIENT_SECONDS: Final = 60.0
+# The same for a question to a subscription, which needs a sandbox to be asked in.
+IMPATIENT_STEP_SECONDS: Final = 600.0
+# The longest a lane stays closed on one word of its provider, for an asker that waits.
+CLOSED_LONGEST: Final = 900.0
+# How long an asker that was told "not now, later" leaves it before it asks again.
+AGAIN_SECONDS: Final = 60.0
+
+
+def patience(door: str) -> float | None:
+    """How long whoever asks now stays in the line of that door before it is told to
+    ask again later. None: for as long as its turn takes."""
+    asker = _WHO.get()
+    if asker is not None and asker.patient:
+        return None
+    return IMPATIENT_STEP_SECONDS if door == STEP else IMPATIENT_SECONDS
 
 
 @contextlib.contextmanager
@@ -750,14 +776,17 @@ def tidy(db: Session, now: datetime | None = None) -> None:
         _give_back(db, ticket)
 
 
-def quietly(db: Session, write: Any, *given: Any) -> None:
+def quietly(db: Session, write: Any, *given: Any) -> bool:
     """Write a ticket inside what else the session does, so that a ticket that cannot
-    be written takes nothing else with it: a step still gets its account."""
+    be written takes nothing else with it. Whether it was written: a step whose ticket
+    is not is given no account, since no call goes to a model without one."""
     try:
         with db.begin_nested():
             write(db, *given)
     except Exception as error:  # noqa: BLE001 - never the step's failure
         LOG.warning("model_call_ticket_failed", error=str(error)[:300])
+        return False
+    return True
 
 
 def step_waits(db: Session, step: SandboxStep, run: Any, model: str) -> ModelCall:
@@ -906,8 +935,9 @@ def first_in_line(db: Session, step: SandboxStep, account: ProviderAccount, acce
         select(ModelCall).where(ModelCall.step_id == step.id, ModelCall.state == "waiting")
     )
     if mine is None:
-        # Its ticket could not be written: nothing holds it back.
-        return True
+        # Its ticket could not be written: it has no place in the line, and no call
+        # goes to a model without one. It asks again on the next pass.
+        return False
     now = datetime.now(UTC)
     lanes = lanes_of(account)
     taken = out_by_model(db, account, now)[1] if lanes else {}
@@ -1008,8 +1038,8 @@ def enter(
     lane is still marked closed, and is the one that finds out whether it is open again.
     ``seconds`` is how long the call may take: for that long it holds its place."""
     if ticket is None:
-        # Its ticket could not be written: nothing holds it back.
-        return Turn(True)
+        # Its ticket could not be written: no call goes to a model without one.
+        return Turn(False, why="unwritten")
     now = datetime.now(UTC)
     try:
         # The row of the account is locked, so that two processes do not both take the
@@ -1019,7 +1049,10 @@ def enter(
                 select(ProviderAccount).where(ProviderAccount.id == account_id).with_for_update()
             )
             mine = db.get(ModelCall, ticket)
-            if mine is None or mine.state == "out":
+            if mine is None:
+                # Its ticket is gone (the tickets of a day ago are): it is not sent.
+                return Turn(False, why="unwritten")
+            if mine.state == "out":
                 return Turn(True)
             if mine.state != "waiting":
                 # Taken away while it waited: its run left the line.
@@ -1091,9 +1124,10 @@ def enter(
             # A provider's library may ask up to three times within one call.
             mine.held_until = now + timedelta(seconds=3 * max(30.0, seconds) + 60.0)
             return Turn(True)
-    except Exception as error:  # noqa: BLE001 - a line that cannot be read holds nothing
+    except Exception as error:  # noqa: BLE001 - a line that cannot be read sends nothing
+        # The ticket would not say that the call is out: it waits, and looks again.
         LOG.warning("model_call_line_failed", error=str(error)[:300])
-        return Turn(True)
+        return Turn(False, UNREAD_POLL_SECONDS)
 
 
 def back(
@@ -1206,6 +1240,233 @@ def _when(value: datetime | None) -> str | None:
     if value is None:
         return None
     return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
+
+
+# --- a lane that stands still ---------------------------------------------------------
+
+# A call is out for too long when it is out this many times as long as calls of its lane
+# take, and never before the least; where nobody knows how long a call takes there, after
+# the time a lane with no history is given.
+STILL_TIMES: Final = 4
+STILL_LEAST: Final = timedelta(minutes=20)
+STILL_UNKNOWN: Final = timedelta(hours=2)
+# A lane that is closed for longer than this is said, and so is a line that was emptied
+# and not let go.
+STILL_CLOSED: Final = timedelta(hours=1)
+# Calls wait and none was sent for this long: the line only grows.
+STILL_GROWS: Final = timedelta(minutes=20)
+
+
+def _lasting(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    if minutes < 90:
+        return f"{max(minutes, 1)} minute{'' if minutes == 1 else 's'}"
+    hours = minutes / 60
+    return f"{hours:.0f} hours" if hours >= 10 else f"{hours:.1f} hours".replace(".0 ", " ")
+
+
+def still(db: Session, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The lanes that stand still, each with what is wrong and since when: a call that
+    is out for far longer than calls of its lane take; a lane that takes nothing for more
+    than an hour; calls that wait while none is sent. Nothing here changes anything: it
+    is what the page says and the administrator is told."""
+    now = now or datetime.now(UTC)
+    found: list[dict[str, Any]] = []
+
+    def say(
+        lane: str, name: str, kind: str, since: datetime | None, text: str, **more: Any
+    ) -> None:
+        found.append(
+            {
+                "lane": lane,
+                "name": name,
+                "kind": kind,
+                "since": _when(since),
+                "text": text,
+                **more,
+            }
+        )
+
+    switch = db.get(ModelLine, 1)
+    emptied = bool(switch is not None and switch.draining)
+    if emptied and switch is not None and switch.since is not None:
+        lasted = (_naive(now) - _naive(switch.since)).total_seconds()
+        if lasted > STILL_CLOSED.total_seconds():
+            say(
+                "line",
+                "The line",
+                "emptied",
+                switch.since,
+                f"The line of calls has been emptied for {_lasting(lasted)}: no call is sent "
+                "to any model until it is let go again, under Calls.",
+            )
+    accounts = {
+        account.id: account
+        for account in db.scalars(
+            select(ProviderAccount).where(ProviderAccount.archived_at.is_(None))
+        )
+    }
+    waiting: dict[str, list[ModelCall]] = {}
+    out: dict[UUID, list[ModelCall]] = {}
+    for ticket in db.scalars(select(ModelCall).where(ModelCall.state.in_(OPEN))):
+        if ticket.state == "out" and ticket.account_id is not None:
+            out.setdefault(ticket.account_id, []).append(ticket)
+        elif ticket.state == "waiting":
+            where = str(ticket.account_id) if ticket.account_id else "provider:" + ticket.provider
+            waiting.setdefault(where, []).append(ticket)
+    last_sent = {
+        account: sent
+        for account, sent in db.execute(
+            select(ModelCall.account_id, func.max(ModelCall.sent_at))
+            .where(ModelCall.account_id.is_not(None), ModelCall.sent_at.is_not(None))
+            .group_by(ModelCall.account_id)
+        )
+    }
+    for account_id, account in accounts.items():
+        typical = _typical(db, [account_id], now)
+        allowed = (
+            max(STILL_LEAST.total_seconds(), STILL_TIMES * typical)
+            if typical is not None
+            else STILL_UNKNOWN.total_seconds()
+        )
+        late = [
+            (ticket, (_naive(now) - _naive(ticket.sent_at)).total_seconds())
+            for ticket in out.get(account_id, [])
+            if ticket.sent_at is not None
+        ]
+        late = [(ticket, lasted) for ticket, lasted in late if lasted > allowed]
+        if late:
+            ticket, lasted = max(late, key=lambda entry: entry[1])
+            usual = (
+                f"calls there take about {_lasting(typical)}"
+                if typical is not None
+                else "nobody knows yet how long a call takes there"
+            )
+            say(
+                str(account_id),
+                account.name,
+                "out_long",
+                ticket.sent_at,
+                f"A call to {account.name} has been out for {_lasting(lasted)}; {usual}."
+                + (f" It is for: {ticket.about}." if ticket.about else ""),
+                run_id=str(ticket.run_id) if ticket.run_id else None,
+                calls=len(late),
+            )
+        until = closed_until(account, now)
+        if until is not None and (until - now) > STILL_CLOSED:
+            say(
+                str(account_id),
+                account.name,
+                "closed",
+                None,
+                f"{account.name} takes no call for another "
+                + _lasting((until - now).total_seconds())
+                + (f": {account.state_reason}" if account.state_reason else "."),
+                until=_when(until),
+                waiting=len(waiting.get(str(account_id), [])),
+            )
+        mine = waiting.get(str(account_id), [])
+        if not mine or emptied or until is not None:
+            # What waits for a closed lane, or while the line is emptied, waits for that.
+            continue
+        oldest = min(ticket.joined_at for ticket in mine)
+        waited = (_naive(now) - _naive(oldest)).total_seconds()
+        sent = last_sent.get(account_id)
+        quiet = (_naive(now) - _naive(sent)).total_seconds() if sent is not None else waited
+        if min(waited, quiet) > STILL_GROWS.total_seconds():
+            why = " It is paused." if account.paused else ""
+            say(
+                str(account_id),
+                account.name,
+                "grows",
+                oldest,
+                f"{len(mine)} call{'s wait' if len(mine) != 1 else ' waits'} for {account.name} "
+                f"and none was sent for {_lasting(min(waited, quiet))}.{why}",
+                waiting=len(mine),
+            )
+    for where, mine in waiting.items():
+        if not where.startswith("provider:") or emptied:
+            continue
+        oldest = min(ticket.joined_at for ticket in mine)
+        waited = (_naive(now) - _naive(oldest)).total_seconds()
+        if waited > STILL_GROWS.total_seconds():
+            provider = where.split(":", 1)[1]
+            say(
+                where,
+                "Waiting for an account of " + provider,
+                "grows",
+                oldest,
+                f"{len(mine)} call{'s have' if len(mine) != 1 else ' has'} waited for an "
+                f"account of {provider} for {_lasting(waited)}: none is free, or none is "
+                "signed in.",
+                waiting=len(mine),
+            )
+    return found
+
+
+def still_inbox(sessions: sessionmaker[Session]) -> list[dict[str, Any]]:
+    """The lanes that stand still, as entries of what waits for the administrator."""
+    with sessions() as db:
+        return [
+            {
+                "kind": "lane_still",
+                "project": None,
+                "project_name": None,
+                "section": None,
+                "count": 1,
+                "detail": entry["text"],
+                "lane": entry["name"],
+                "still": entry["kind"],
+                "since": entry["since"],
+                "ref": ":".join(
+                    (entry["lane"], entry["kind"], entry["since"] or entry.get("until") or "")
+                ),
+            }
+            for entry in still(db)
+        ]
+
+
+def of_run(sessions: sessionmaker[Session], run: UUID) -> dict[str, Any]:
+    """Where a run stands in the line of calls, for its own page: its calls that are out
+    and that wait, each with the account it is for; what goes before the first of them
+    that waits; and what the administrator said of the run's turn."""
+    now = datetime.now(UTC)
+    with sessions() as db:
+        mine = db.scalars(
+            select(ModelCall)
+            .where(ModelCall.run_id == run, ModelCall.state.in_(OPEN))
+            .order_by(ModelCall.joined_at)
+        ).all()
+        names = {
+            account.id: account.name
+            for account in db.scalars(
+                select(ProviderAccount).where(
+                    ProviderAccount.id.in_({t.account_id for t in mine if t.account_id})
+                )
+            )
+        }
+        said = db.get(ModelCallMark, run)
+        stands = ahead(db, run, now)
+        return {
+            "mark": said.mark if said is not None else None,
+            "out": sum(ticket.state == "out" for ticket in mine),
+            "waiting": sum(ticket.state == "waiting" for ticket in mine),
+            "in_front": stands["in_front"] if stands else None,
+            "about_seconds": stands["about_seconds"] if stands else None,
+            "why": stands["why"] if stands else "",
+            "emptied": draining(db),
+            "calls": [
+                {
+                    "state": ticket.state,
+                    "account": names.get(ticket.account_id) if ticket.account_id else None,
+                    "provider": ticket.provider,
+                    "model": ticket.model,
+                    "about": ticket.about,
+                    "since": _when(ticket.sent_at if ticket.state == "out" else ticket.joined_at),
+                }
+                for ticket in mine
+            ],
+        }
 
 
 def _seconds(start: datetime | None, end: datetime | None) -> float | None:
@@ -1412,10 +1673,38 @@ def listing(sessions: sessionmaker[Session], *, hours: int = 24) -> dict[str, An
             stands = ahead(db, waiting_run, now) if entry["waiting"] else None
             entry["in_front"] = stands["in_front"] if stands else None
             entry["about_seconds"] = stands["about_seconds"] if stands else None
+        # Who is in each lane: the runs that have calls out of it or waiting for it.
+        by_lane: dict[str, dict[str, dict[str, Any]]] = {}
+        for ticket in tickets:
+            if ticket.state not in OPEN:
+                continue
+            who_key = str(ticket.run_id) if ticket.run_id else "none:" + (ticket.workflow or "")
+            entry = by_lane.setdefault(lane_of(ticket), {}).setdefault(
+                who_key,
+                {
+                    "run_id": str(ticket.run_id) if ticket.run_id else None,
+                    "workflow": ticket.workflow,
+                    "klass": ticket.klass or "run",
+                    "out": 0,
+                    "waiting": 0,
+                },
+            )
+            entry["out"] += ticket.state == "out"
+            entry["waiting"] += ticket.state == "waiting"
+        standing = still(db, now)
+        for lane in shown:
+            key = lane["id"] or "provider:" + lane["provider"]
+            lane["in_line"] = sorted(
+                by_lane.get(key, {}).values(),
+                key=lambda entry: (CLASSES.index(entry["klass"]), -entry["out"], -entry["waiting"]),
+            )
+            lane["still"] = [entry for entry in standing if entry["lane"] == key]
         switch = db.get(ModelLine, 1)
         emptied = bool(switch is not None and switch.draining)
         return {
             "hours": hours,
+            # What stands still, of every lane and of the line itself.
+            "still": standing,
             "since": _when(since),
             # Every call waits its turn in the lane of its account: a subscription's and
             # an API key's alike.

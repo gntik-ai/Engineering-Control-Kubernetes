@@ -209,7 +209,7 @@ def test_a_question_waits_its_turn_and_its_time_is_counted_from_when_it_is_sent(
 
     # An asker that keeps a claim of its own waits in the line for a while only, and
     # is told to ask again; one that is patient is not.
-    monkeypatch.setattr(subscriptions, "LINE_SECONDS", 0.1)
+    monkeypatch.setattr(calls, "IMPATIENT_STEP_SECONDS", 0.1)
     never = Line('{"place": "old"}', sent_after=10_000, after=10_000)
     with pytest.raises(subscriptions.Refused) as full:
         ask(never)

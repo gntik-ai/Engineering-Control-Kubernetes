@@ -31,7 +31,7 @@ import {
 } from '@gntik-ai/ui';
 import { ArrowLeft, Bot, CircleSlash, GitBranch, Trash2 } from '@gntik-ai/icons';
 import { useEffect, useState } from 'react';
-import { apiUrl, postJson, useResource, type Listing, type Run, type RunResult, type RunStep } from '../api';
+import { apiUrl, postJson, useResource, type Listing, type Run, type RunLine, type RunResult, type RunStep } from '../api';
 import { Confirm } from '../confirm';
 import { LoadError, ProjectFilter, RefreshButton, Rows, TableFrame, When, mono } from '../parts';
 import { BatchesCard } from './Batches';
@@ -712,6 +712,96 @@ function Produced({ run, result }: { run: Run; result: RunResult }) {
   );
 }
 
+/** Where a run stands in the line of calls to models, and its turn said from its own page. */
+function LinePlace({ id, line, running, reload }: { id: string; line: RunLine; running: boolean; reload: () => void }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!running && !line.mark && line.calls.length === 0) return null;
+  const say = (action: 'front' | 'hold' | 'release') => {
+    setPending(action);
+    setProblem(null);
+    postJson(`calls/runs/${id}/${action}`)
+      .then(reload)
+      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'It could not be changed.'))
+      .finally(() => setPending(null));
+  };
+  const some = (count: number, one: string, many: string) => `${count.toLocaleString('en')} ${count === 1 ? one : many}`;
+  const said: string[] = [];
+  if (line.out) said.push(`${some(line.out, 'call is', 'calls are')} out`);
+  if (line.waiting) {
+    const waits = some(line.waiting, 'call waits', 'calls wait');
+    if (line.why === 'emptied') said.push(`${waits} while the line is being emptied`);
+    else if (line.why === 'held') said.push(`${waits}: the run is held`);
+    else if (line.in_front === null) said.push(`${waits} for an account`);
+    else
+      said.push(
+        `${waits}, ` +
+          (line.in_front === 0 ? 'next to be sent' : `${some(line.in_front, 'call goes', 'calls go')} before`) +
+          (line.about_seconds
+            ? `, about ${line.about_seconds < 120 ? Math.round(line.about_seconds) + ' s' : Math.round(line.about_seconds / 60) + ' min'}`
+            : ''),
+      );
+  }
+  return (
+    <section className="grid gap-2 rounded-lg border border-border p-3" id="run-line">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-foreground">In the line of calls</h2>
+        {line.mark === 'front' ? (
+          <Badge tone="info" size="sm">
+            In front
+          </Badge>
+        ) : line.mark === 'held' ? (
+          <Badge tone="warning" size="sm">
+            Held
+          </Badge>
+        ) : null}
+        <span className="text-[13px] text-muted-foreground">
+          {said.length ? said.join('; ') + '.' : 'No call of this run is out and none waits.'}{' '}
+          {line.mark === 'held' ? 'It sends nothing until it is let go; what it has out still comes back.' : ''}
+        </span>
+        <span className="ms-auto inline-flex flex-wrap gap-1.5">
+          {line.mark ? (
+            <Button size="sm" variant="secondary" loading={pending === 'release'} disabled={pending !== null} onClick={() => say('release')}>
+              {line.mark === 'held' ? 'Let it go' : 'Back to its turn'}
+            </Button>
+          ) : null}
+          {line.mark !== 'front' ? (
+            <Button size="sm" variant="secondary" loading={pending === 'front'} disabled={pending !== null} onClick={() => say('front')}>
+              Put in front
+            </Button>
+          ) : null}
+          {line.mark !== 'held' ? (
+            <Button size="sm" variant="secondary" loading={pending === 'hold'} disabled={pending !== null} onClick={() => say('hold')}>
+              Hold
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" render={<RouterLink href={`${BASE}/calls`} />}>
+            The line
+          </Button>
+        </span>
+      </div>
+      {problem ? <Alert tone="destructive" title={problem} /> : null}
+      {line.calls.length ? (
+        <ul className="grid gap-0.5 text-[13px]">
+          {line.calls.map((call, index) => (
+            <li key={index} className="flex flex-wrap items-baseline gap-x-2">
+              <Badge tone={call.state === 'out' ? 'info' : 'warning'} size="sm">
+                {call.state === 'out' ? 'Out' : 'Waiting its turn'}
+              </Badge>
+              <span>{call.account ?? `an account of ${call.provider}`}</span>
+              {call.model ? <span className="font-mono text-[12px] text-muted-foreground">{call.model}</span> : null}
+              {call.about ? <span className="text-muted-foreground">{call.about}</span> : null}
+              <span className="text-muted-foreground">
+                since <When value={call.since} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 function RunDetail({ id }: { id: string }) {
   const [busy, setBusy] = useState(true);
   const resource = useResource<Run>(apiUrl(`runs/${id}`), busy ? 4_000 : 20_000);
@@ -858,6 +948,7 @@ function RunDetail({ id }: { id: string }) {
                 <span className="text-muted-foreground">Asked to look at:</span> {run.data.scope.text}
               </p>
             ) : null}
+            {run.line ? <LinePlace id={id} line={run.line} running={running} reload={resource.reload} /> : null}
             {run.data.flow ? <RunGraph run={run} /> : null}
             {run.data.result ? <Produced run={run} result={run.data.result} /> : null}
             {run.data.change ? <Change change={run.data.change} /> : null}

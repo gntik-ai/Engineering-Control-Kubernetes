@@ -64,7 +64,6 @@ THINKING_ROOM: Final = 8000
 # many questions settled by itself, and this share of them the same as on record.
 GATE_SETTLED: Final = 30
 GATE_SAME: Final = 0.9
-BUSY_SECONDS: Final = 60.0
 # No inference ran, or the provider turned the question down before answering: nothing
 # was used. Any other failure leaves unknown what the call used.
 UNBILLED: Final = frozenset(
@@ -1695,7 +1694,8 @@ def _settle(
                 run.detail = f"{detail} Resume when the account can be asked."
             return
         if label == "busy":
-            _WAIT[run.id] = time.monotonic() + BUSY_SECONDS
+            # Told to ask later: how much later is the line's to say.
+            _WAIT[run.id] = time.monotonic() + calls.AGAIN_SECONDS
         elif review is not None and review.state == "queued" and call.phase == "third":
             # The third model gave no answer: the record stays in doubt without it.
             review.judge = {**(review.judge or {}), "third": {"failed": problem or "No answer."}}

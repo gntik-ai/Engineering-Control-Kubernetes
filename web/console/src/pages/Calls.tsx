@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { apiUrl, postJson, useResource } from '../api';
 import { Confirm } from '../confirm';
 import { LoadError, TableFrame, When, mono } from '../parts';
+import { BASE, RouterLink } from '../router';
 
 type Lane = {
   id: string | null;
@@ -39,6 +40,19 @@ type Lane = {
   waited: number | null;
   longest_wait: number | null;
   models: Record<string, number>;
+  /** The runs that have calls out of the lane or waiting for it. */
+  in_line?: { run_id: string | null; workflow: string; klass: LineRun['klass']; out: number; waiting: number }[];
+  /** What stands still in the lane. */
+  still?: Still[];
+};
+/** A lane, or the line itself, that stands still: what is wrong and since when. */
+type Still = {
+  lane: string;
+  name: string;
+  kind: 'emptied' | 'out_long' | 'closed' | 'grows';
+  since: string | null;
+  text: string;
+  run_id?: string | null;
 };
 type Ticket = {
   id: string;
@@ -75,6 +89,8 @@ type Calls = {
   holding: boolean;
   /** The one switch: while the line is being emptied nothing new is sent. */
   line: { draining: boolean; since: string | null; out: number; waiting: number };
+  /** What stands still, of every lane and of the line itself. */
+  still?: Still[];
   lanes: Lane[];
   runs: LineRun[];
   open: Ticket[];
@@ -99,6 +115,14 @@ const STATE: Record<Ticket['state'], { label: string; tone: 'info' | 'warning' |
   failed: { label: 'Failed', tone: 'destructive' },
   lost: { label: 'Lost', tone: 'neutral' },
 };
+const CLASS: Record<LineRun['klass'], string> = {
+  now: 'you are waiting for it',
+  work: 'work on items',
+  run: 'a run you started',
+  auto: 'runs by itself',
+};
+/** The widest a lane can be set: the sandboxes of a subscription, the questions of an API key. */
+const WIDEST: Record<'subscription' | 'api', number> = { subscription: 8, api: 64 };
 /** Who a call is for, in a few words. */
 const forWhom = (ticket: Ticket) =>
   [ticket.workflow || 'Not said', ticket.about].filter(Boolean).join(' · ');
@@ -274,6 +298,109 @@ function Runs({ runs, reload }: { runs: LineRun[] | undefined; reload: () => voi
   );
 }
 
+/** What stands still: a call out for far longer than calls of its lane take, a lane closed for
+ * more than an hour, calls that wait while none is sent, a line left emptied. */
+function StandsStill({ still }: { still: Still[] | undefined }) {
+  if (!still || still.length === 0) return null;
+  return (
+    <section className="grid gap-2" id="calls-still">
+      <h2 className="text-sm font-semibold text-foreground">Standing still</h2>
+      {still.map((entry) => (
+        <Alert
+          key={entry.lane + entry.kind}
+          tone={entry.kind === 'closed' ? 'info' : 'warning'}
+          title={entry.text}
+          description={
+            <>
+              {entry.since ? (
+                <>
+                  Since <When value={entry.since} />.{' '}
+                </>
+              ) : null}
+              {entry.run_id ? <RouterLink href={`${BASE}/run?id=${entry.run_id}`}>Open the run</RouterLink> : null}
+            </>
+          }
+        />
+      ))}
+    </section>
+  );
+}
+
+/** A lane widened, narrowed, closed or opened where it stands. It is the account's own
+ * setting, the same as under Accounts. */
+function LaneWidth({ lane, reload }: { lane: Lane; reload: () => void }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  if (!lane.id || lane.kind === 'waiting' || lane.width === null) return <>{lane.width ?? ''}</>;
+  const kind = lane.kind;
+  const wide = lane.width;
+  const change = (what: string, body: Record<string, unknown>) => {
+    setPending(what);
+    setProblem(null);
+    postJson(`accounts/${lane.id}/update`, body)
+      .then(reload)
+      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'It could not be changed.'))
+      .finally(() => setPending(null));
+  };
+  const width = (to: number) =>
+    change(to > wide ? 'wider' : 'narrower', kind === 'subscription' ? { max_concurrent: to } : { questions_at_once: to });
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      <span className="inline-flex items-center gap-1">
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`Narrow the lane of ${lane.name} to ${wide - 1}`}
+          disabled={pending !== null || wide <= 1}
+          loading={pending === 'narrower'}
+          onClick={() => width(wide - 1)}
+        >
+          −
+        </Button>
+        <span className="min-w-6 text-center">{wide}</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`Widen the lane of ${lane.name} to ${wide + 1}`}
+          disabled={pending !== null || wide >= WIDEST[kind]}
+          loading={pending === 'wider'}
+          onClick={() => width(wide + 1)}
+        >
+          +
+        </Button>
+      </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={pending !== null}
+        loading={pending === 'open'}
+        onClick={() => (lane.paused ? change('open', { paused: false }) : setClosing(true))}
+      >
+        {lane.paused ? 'Open the lane' : 'Close the lane'}
+      </Button>
+      {problem ? <span className="max-w-48 text-left font-sans text-[12px] text-destructive">{problem}</span> : null}
+      {closing ? (
+        <Confirm
+          title={`Close the lane of ${lane.name}?`}
+          about={
+            'The account is paused: no call is sent to it until you open it again. ' +
+            (lane.out ? `${lane.out === 1 ? 'The call that is out comes' : `The ${whole(lane.out)} calls that are out come`} back. ` : '') +
+            (lane.waiting
+              ? `${lane.waiting === 1 ? '1 call waits for it and is' : `${whole(lane.waiting)} calls wait for it and are`} asked elsewhere, or again later. `
+              : '') +
+            'It is the same as pausing it under Accounts.'
+          }
+          action="Close the lane"
+          run={() => postJson(`accounts/${lane.id}/update`, { paused: true })}
+          onClose={() => setClosing(false)}
+          onDone={reload}
+        />
+      ) : null}
+    </span>
+  );
+}
+
 /** The one switch of the line: emptied, nothing new is sent and what is out comes back. */
 function LineSwitch({ line, reload }: { line: Calls['line'] | undefined; reload: () => void }) {
   const [asking, setAsking] = useState(false);
@@ -361,12 +488,15 @@ export function CallsPage() {
         it says otherwise), and when one comes back the call whose turn it is is sent. A model can have a narrower
         lane of its own. When a provider says it is busy, the lane is closed for as long as it asked; the call
         that was refused goes first when it opens. A call holds its share of a project’s review tokens from when it
-        is sent, not while it waits; one that does not fit beside those that are out waits for them.
+        is sent, not while it waits; one that does not fit beside those that are out waits for them. A lane is
+        widened, narrowed, closed and opened here, where it stands; what stands still is said above the lanes and
+        told to you.
         {data && data.unnamed > 0
           ? ` ${whole(data.unnamed)} of the last day’s ${whole(data.counted)} calls did not say who asked.`
           : ''}
       </p>
       <LoadError resource={calls} />
+      <StandsStill still={data?.still} />
       <LineSwitch line={data?.line} reload={calls.reload} />
       <section className="grid gap-2">
         <h2 className="text-sm font-semibold text-foreground">Account by account, the last day</h2>
@@ -415,15 +545,29 @@ export function CallsPage() {
                           <Badge tone="warning" size="sm">
                             Closed
                           </Badge>{' '}
-                          until <When value={lane.closed_until} />: the provider said it is busy
+                          until <When value={lane.closed_until} />
+                          {lane.closed_why ? `: ${lane.closed_why}` : ': the provider said it is busy'}
                         </div>
                       ) : null}
+                      {(lane.in_line ?? []).map((run) => (
+                        <div key={run.run_id ?? run.workflow} className="text-[12px] text-muted-foreground">
+                          {run.run_id ? (
+                            <RouterLink href={`${BASE}/run?id=${run.run_id}`}>{run.workflow || 'A run'}</RouterLink>
+                          ) : (
+                            run.workflow || 'Not said'
+                          )}{' '}
+                          ({CLASS[run.klass]}):{' '}
+                          {[run.out ? `${whole(run.out)} out` : '', run.waiting ? `${whole(run.waiting)} waiting` : '']
+                            .filter(Boolean)
+                            .join(', ')}
+                        </div>
+                      ))}
                     </TableCell>
                     <TableCell>
                       {KIND[lane.kind]} · {lane.provider}
                     </TableCell>
                     <TableCell className={mono + ' text-right'}>
-                      {lane.width ?? ''}
+                      <LaneWidth lane={lane} reload={calls.reload} />
                       {Object.entries(lane.model_lanes ?? {}).map(([model, wide]) => (
                         <div key={model} className="text-[12px] text-muted-foreground">
                           {model}: {wide}

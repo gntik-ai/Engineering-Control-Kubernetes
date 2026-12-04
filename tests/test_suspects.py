@@ -395,9 +395,10 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
         project, repository, section = item.project_id, item.repository, item.section_id
     assert measures.shown("falcone-workflow")["fixes"]["closed"] == 0
 
-    # Four closed bugs whose fix is known: one whose file the map puts first, one whose
-    # file meaning has to lift, one whose file is no longer in the code, and one whose
-    # fix changed a test and nothing else.
+    # Six closed bugs whose fix is known: one whose file the map puts first, one whose
+    # file meaning has to lift, one whose file is no longer in the code, one whose fix
+    # changed a test and nothing else, one whose code was moved since so that only its
+    # test is left, and one whose fix changed no code at all.
     bugs: dict[int, str] = {}
     with world.sessions.begin() as db:
         for number, title, fixed in (
@@ -405,6 +406,8 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
             (22, "bug: an expired cookie is accepted", ["src/auth/cookie.ts", "docs/auth.md"]),
             (23, "bug: the old exporter crashes", ["src/legacy/export.ts"]),
             (24, "bug: the renderer is not tested", ["tests/render.test.ts"]),
+            (25, "bug: the old renderer", ["src/old/render.ts", "tests/render.test.ts"]),
+            (26, "bug: the limit is set too low", ["deploy/values.yaml", "docs/limits.md"]),
         ):
             bug = BacklogItem(
                 project_id=project,
@@ -454,6 +457,8 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
                 {"key": bugs[22], "found": in_order},
                 {"key": bugs[23], "found": in_order},
                 {"key": bugs[24], "found": in_order},
+                {"key": bugs[25], "found": in_order},
+                {"key": bugs[26], "found": in_order},
             ],
             files,
         )
@@ -467,7 +472,7 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
     assert {q["key"] for q in asked["questions"]} == set(bugs.values())
     assert asked["limit"] == suspects.CANDIDATES
     assert any(q["text"].startswith("bug: an expired cookie") for q in asked["questions"])
-    assert "asked about 4 closed bugs" in step["detail"]
+    assert "asked about 6 closed bugs" in step["detail"]
     assert world.run(run["id"])["state"] == "succeeded"
 
     # The console ranks what was gathered and counts, by each way of ranking.
@@ -477,8 +482,8 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
     assert measures.due() == []
     shown = measures.shown("falcone-workflow")
     assert shown["fixes"] == {
-        "closed": 4,
-        "found": 4,
+        "closed": 6,
+        "found": 6,
         "none": 0,
         "failed": 0,
         "left": 0,
@@ -487,9 +492,13 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
     }
     assert shown["run"]["being_measured"] is False
     summary = shown["measurement"]["summary"]
-    assert (summary["bugs"], summary["fix_gone"], summary["given"]) == (2, 1, 10)
+    # A fix whose code was moved since has only its test left in the code: it is counted
+    # with the ones whose code is gone, not as a fix that changed tests only.
+    assert (summary["bugs"], summary["fix_gone"], summary["given"]) == (2, 2, 10)
     # A bug does not lie in the test its fix added: that one is left out, and counted.
     assert summary["tests_only"] == 1
+    # Nor in settings and texts.
+    assert summary["no_code"] == 1
     # With meaning and with the second reader stand alike here: of equals, the one
     # that asks least is what the project's runs give from now on.
     assert summary["best"] == suspects.MEANING and summary["code_files"] == 4
