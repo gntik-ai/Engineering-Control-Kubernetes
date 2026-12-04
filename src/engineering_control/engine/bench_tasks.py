@@ -677,6 +677,30 @@ def needs_network(entries: list[dict[str, Any]]) -> list[str] | None:
     return hosts if entries else None
 
 
+# What a runner says when it was given a file and found no test of its own in it: the
+# file is for another runner, or outside what this one is told to look at.
+NOTHING_RAN: Final = re.compile(
+    r"No test files found"  # vitest
+    r"|No tests found"  # jest, Playwright
+    r"|no tests ran"  # pytest
+    r"|collected 0 items"
+)
+
+
+def ran_nothing(entries: list[dict[str, Any]]) -> list[str] | None:
+    """The runners that found no test in what they were given, when every failed entry
+    failed for that; nothing when one of them failed for another reason. No test was
+    run then, so nothing fails: it says nothing of the bug, before the fix or after."""
+    runners: list[str] = []
+    for entry in entries:
+        if not NOTHING_RAN.search(str(entry.get("said") or "")):
+            return None
+        runner = str(entry.get("runner") or "the runner")
+        if runner not in runners:
+            runners.append(runner)
+    return runners if entries else None
+
+
 class BugTest:
     """Run the tests the run wrote for its bug. Before the fix they have to fail: that is
     what shows the bug. After it they have to pass. Which files they are is found the
@@ -793,6 +817,28 @@ class BugTest:
                 data={
                     "bug": {**bug, "network": unreachable, **({} if fixing else {"shown": False})}
                 },
+                given={"failures": failures},
+            )
+        empty = None if whole else ran_nothing(failed)
+        if empty is not None:
+            # No test was run: the runner the platform chose found none in the file. It
+            # is not a test that fails.
+            return Done(
+                "none",
+                "not_run",
+                _words(
+                    f"The bug's test was not run: {' and '.join(empty)} found no test in "
+                    f"what was written for the bug ({lines}). "
+                    + (
+                        "Whether the fix makes it pass could not be checked here."
+                        if fixing
+                        else "It shows nothing here. A test the project's own runner "
+                        "for that kind of file finds is needed."
+                    ),
+                    600,
+                ),
+                output=found,
+                data={"bug": {**bug, "not_run": empty, **({} if fixing else {"shown": False})}},
                 given={"failures": failures},
             )
         if fixing:

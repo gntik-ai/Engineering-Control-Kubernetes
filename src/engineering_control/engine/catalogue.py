@@ -546,7 +546,8 @@ _TASKS: Final = (
         "Where none of them can be run alone, the project's test commands are run and "
         "compared, command by command, with before anything was changed. No agent "
         "takes part, and there is no network: a test that fails only because it could "
-        "not reach another host shows nothing and is told as such (none). It does not "
+        "not reach another host shows nothing and is told as such (none), and so is a "
+        "file in which the runner found no test. It does not "
         "stand in for Run the tests, which a change has to pass before it is published.",
         "bench",
         needs=("checkout", "change"),

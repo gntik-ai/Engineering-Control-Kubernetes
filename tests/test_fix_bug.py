@@ -241,6 +241,55 @@ def test_a_test_that_fails_for_want_of_the_network_shows_nothing() -> None:
     assert "in a sandbox that has no network" in reproduce.params["instruction"]
 
 
+NO_FILES = (
+    "\n RUN  v4.1.0 /workspace/repo/apps/web-console-next\n\n"
+    "No test files found, exiting with code 1\n\n"
+    "filter: tests/parity/pages/console-operations-runtime-health.spec.mjs\n"
+    "include: tests/**/*.test.ts, tests/**/*.test.tsx\n"
+)
+
+
+def test_a_runner_that_found_no_test_in_the_file_shows_nothing() -> None:
+    path = "apps/web-console-next/tests/parity/pages/console-operations-runtime-health.spec.mjs"
+    found = {
+        "changed": [path],
+        "tests": [{"path": path, "why": "it was changed"}],
+        "unrunnable": [],
+        "whole": False,
+    }
+    line = "[apps/web-console-next] vitest run tests/parity/pages/x.spec.mjs"
+    none = {**_group(1, line), "runner": "vitest", "said": NO_FILES}
+    # Before the fix: no test was run, so none failed. Taken as a failure it "showed"
+    # the bug with a file the runner never opened.
+    shown = _concluded("fail", {}, {**found, "ran": [none], "passed": False})
+    assert (shown.outcome, shown.label) == ("none", "not_run")
+    assert shown.data["bug"]["shown"] is False
+    assert shown.data["bug"]["not_run"] == ["vitest"]
+    assert "was not run: vitest found no test" in shown.detail
+    assert "A test the project's own runner for that kind of file finds is needed." in shown.detail
+    # After the fix: not "still failing", round after round.
+    known = {"bug": {"tests": [path], "shown": True}}
+    after = _concluded("pass", known, {**found, "ran": [none], "passed": False})
+    assert (after.outcome, after.label) == ("none", "not_run")
+    assert "could not be checked here" in after.detail and "fixed" not in after.data["bug"]
+    # A test that ran and failed beside it is a failure like any other.
+    mixed = _concluded("pass", known, {**found, "ran": [none, _group(1)], "passed": False})
+    assert (mixed.outcome, mixed.label) == ("fails", "still_failing")
+    # The other runners' words for it.
+    for said in (
+        "No tests found, exiting with code 1",
+        "Error: No tests found.\nMake sure that arguments are regular expressions",
+        "no tests ran in 0.01s",
+    ):
+        one = _concluded("fail", {}, {**found, "ran": [{**_group(1), "said": said}]})
+        assert one.label == "not_run", said
+    # Both steps that write code are told how the platform runs the test afterwards.
+    for name in ("reproduce", "fix"):
+        node = BUILTIN["fix-bug"].node(name)
+        assert node is not None
+        assert "leave built what the test needs built" in node.params["instruction"]
+
+
 def test_the_task_asks_for_the_runs_own_tests_and_the_projects_commands() -> None:
     import json
 

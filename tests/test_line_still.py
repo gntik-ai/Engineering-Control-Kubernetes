@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from engineering_control.db.models import ModelCall, ProviderAccount
+from engineering_control.db.models import ModelCall, ProviderAccount, SandboxRun, SandboxStep
 from engineering_control.models import calls
 from tests.test_sandbox_delivery import world  # noqa: F401 - ``world`` is a fixture
 
@@ -37,6 +37,7 @@ def ticket(
     took: timedelta | None = None,
     about: str = "",
     run: UUID | None = None,
+    step: UUID | None = None,
 ) -> None:
     """A call that joined that long ago, was sent that long ago, and took that long."""
     with sessions.begin() as db:
@@ -51,6 +52,7 @@ def ticket(
                 klass="run",
                 workflow="fix-bug",
                 run_id=run,
+                step_id=step,
                 about=about,
                 joined_at=NOW - joined,
                 sent_at=sent_at,
@@ -128,6 +130,79 @@ def test_a_call_that_is_out_far_longer_than_calls_there_take_is_said(
         late = next(e for e in calls.still(db, NOW) if e["name"] == "claude two")
     assert "nobody knows yet how long a call takes there" in late["text"]
     assert late["text"].startswith("A call to claude two has been out for 3 hours")
+
+
+def step(sessions: Any, name: str) -> UUID:
+    with sessions.begin() as db:
+        run = SandboxRun(kind="test", state="running", title="t", cancel_requested=False, data={})
+        db.add(run)
+        db.flush()
+        row = SandboxStep(run_id=run.id, position=1, name=name, state="running", attempt=0)
+        db.add(row)
+        db.flush()
+        return row.id
+
+
+def test_a_step_is_measured_by_steps_of_its_name_and_not_by_the_lanes_questions(
+    world: Any,  # noqa: F811
+) -> None:
+    # One account answers questions in a minute and writes fixes in forty. A fix that is
+    # half an hour out was said to stand still at every fix: "calls there take about
+    # 1 minutes".
+    one = account(world.sessions, "codex one")
+    for ago in range(100, 400, 20):
+        ticket(
+            world.sessions,
+            one,
+            "done",
+            joined=timedelta(minutes=ago),
+            sent=timedelta(minutes=ago),
+            took=timedelta(minutes=1),
+            step=step(world.sessions, "staging"),
+        )
+    for days in (1, 2, 3):
+        ticket(
+            world.sessions,
+            one,
+            "done",
+            joined=timedelta(days=days),
+            sent=timedelta(days=days),
+            took=timedelta(minutes=40),
+            step=step(world.sessions, "fix"),
+        )
+    fixing = step(world.sessions, "fix")
+    ticket(
+        world.sessions,
+        one,
+        "out",
+        joined=timedelta(minutes=33),
+        sent=timedelta(minutes=32),
+        about="#2094: fix",
+        step=fixing,
+    )
+    assert kinds(world.sessions) == []
+    # Far longer than a fix takes is said, and measured by the fixes.
+    with world.sessions.begin() as db:
+        late = db.query(ModelCall).filter(ModelCall.step_id == fixing).one()
+        late.sent_at = NOW - timedelta(hours=3)
+    with world.sessions() as db:
+        (said,) = calls.still(db, NOW)
+    assert said["text"] == (
+        "A call to codex one has been out for 3 hours; the step “fix” takes about "
+        "40 minutes. It is for: #2094: fix."
+    )
+    # A step of a name nobody has run before is measured by its lane, as before.
+    ticket(
+        world.sessions,
+        one,
+        "out",
+        joined=timedelta(minutes=30),
+        sent=timedelta(minutes=30),
+        step=step(world.sessions, "new"),
+    )
+    with world.sessions() as db:
+        texts = [entry["text"] for entry in calls.still(db, NOW)]
+    assert len(texts) == 1 and "the step “fix” takes about 40 minutes" in texts[0]
 
 
 def test_calls_that_wait_while_none_is_sent_are_said(world: Any) -> None:  # noqa: F811

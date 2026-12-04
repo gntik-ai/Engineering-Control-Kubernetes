@@ -162,6 +162,35 @@ def test_each_kind_of_test_is_run_by_the_repositorys_own_runner(shop: dict[str, 
         [str(program), "run"],
         "src/button.test.ts",
     )
+    # A test for Playwright is not for the package's unit runner, which finds no test
+    # in it. It is told by a configuration of Playwright's kept with the tests, below
+    # the package, or by the file taking its test from Playwright.
+    (root / "ui/tests/parity/pages").mkdir(parents=True)
+    (root / "ui/tests/parity/playwright.config.mjs").write_text("export default {};\n")
+    (root / "ui/tests/parity/pages/home.spec.mjs").write_text(
+        "import { test } from '../harness.mjs';\n"
+    )
+    (root / "ui/src/smoke.spec.ts").write_text("import { test } from '@playwright/test';\n")
+    assert tools.runner_of("ui/tests/parity/pages/home.spec.mjs") == (
+        "playwright is not installed for ui"
+    )
+    browser = root / "ui" / "node_modules" / ".bin" / "playwright"
+    browser.write_text("#!/bin/sh\n")
+    browser.chmod(0o755)
+    assert tools.runner_of("ui/tests/parity/pages/home.spec.mjs") == (
+        "playwright",
+        "ui",
+        [str(browser), "test", "--config", "tests/parity/playwright.config.mjs"],
+        "tests/parity/pages/home.spec.mjs",
+    )
+    assert tools.runner_of("ui/src/smoke.spec.ts") == (
+        "playwright",
+        "ui",
+        [str(browser), "test"],
+        "src/smoke.spec.ts",
+    )
+    # A unit test of the same package is still the unit runner's.
+    assert tools.runner_of("ui/src/button.test.ts")[0] == "vitest"
     # A TypeScript test of a package whose own test script calls node --test is run by
     # that script (tests/test_asking_arrangement.py); and a file of no known kind.
     (root / "web/src/typed.test.ts").write_text("export {};\n")

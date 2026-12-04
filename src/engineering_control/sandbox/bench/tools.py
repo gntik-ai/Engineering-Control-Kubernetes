@@ -862,6 +862,46 @@ def _node_typed(test: str) -> tuple[str, str, list[str], str] | str:
     return "no package.json above it names vitest or jest, and nothing says it is for node --test"
 
 
+PLAYWRIGHT: Final = re.compile(
+    r"""from\s+['"]@playwright/test['"]|require\(\s*['"]@playwright/test['"]\s*\)"""
+)
+
+
+def _playwright(test: str, where: str) -> tuple[str, str, list[str], str] | str | None:
+    """How a test for Playwright is run, or None where the file is no such test.
+
+    It is one where a configuration of Playwright's is kept with it, in a folder of
+    tests below its package (``tests/parity/playwright.config.mjs``), or where the file
+    itself takes ``test`` from Playwright. Such a file is not for the package's unit
+    runner, which finds no test in it: taken as a failure, that showed a bug nobody
+    had looked at."""
+    config = ""
+    with_the_tests = False
+    for at in _above(os.path.dirname(test)):
+        name = next(
+            (
+                f"playwright.config.{end}"
+                for end in JS_CONFIGS
+                if _there(at, f"playwright.config.{end}")
+            ),
+            "",
+        )
+        if name:
+            config = os.path.join(at, name) if at else name
+            with_the_tests = at != where
+        if name or at == where:
+            break
+    if not with_the_tests and not PLAYWRIGHT.search(_text(test)[:20_000]):
+        return None
+    program = _tool("playwright", where)
+    if program is None:
+        return f"playwright is not installed for {where or 'the repository'}"
+    argv = [program, "test"]
+    if config:
+        argv += ["--config", os.path.relpath(config, where or ".")]
+    return "playwright", where, argv, os.path.relpath(test, where or ".")
+
+
 def runner_of(test: str) -> tuple[str, str, list[str], str] | str:
     """How one test file is run: the runner's name, the folder it runs in, the command
     before the files, and the file as the runner is given it. Or why it cannot be run."""
@@ -896,6 +936,9 @@ def runner_of(test: str) -> tuple[str, str, list[str], str] | str:
                 listed = manifest.get(part)
                 if isinstance(listed, dict):
                     wanted |= set(listed)
+            browser = _playwright(test, where)
+            if browser is not None:
+                return browser
             for name, before in (("vitest", ["run"]), ("jest", [])):
                 configured = any(_there(where, f"{name}.config.{end}") for end in JS_CONFIGS)
                 if name not in wanted and not configured:

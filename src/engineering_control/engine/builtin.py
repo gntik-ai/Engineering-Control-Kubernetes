@@ -195,6 +195,11 @@ REPRODUCE: Final = (
     "network. Write a test that reaches no other host: one that asks a registry, an API "
     "or a download cannot show the bug there. Where the bug is in what a file of the "
     "repository holds, assert on the file.\n"
+    "- It runs the file alone, with the runner of its kind: pytest, go test, vitest or "
+    "jest where the package names one, Playwright where the file takes its test from "
+    "Playwright or lies under a folder that keeps a Playwright configuration, else "
+    "node --test. It builds nothing first: put the test where that runner finds it, and "
+    "leave built what the test needs built.\n"
     "- If you cannot make a test fail for the bug's reason, answer BLOCKED and say what "
     "you tried, what happened instead, and what is missing from the report. That is an "
     "answer too. Do not write a test that passes, and do not change the code to make "
@@ -209,7 +214,9 @@ FIX: Final = (
     "- Leave the test as it is: do not weaken it, skip it or delete it. Change it only if "
     "the test itself is wrong, and then say so in your summary.\n"
     "- Change what the fix needs and nothing else.\n"
-    "- Run the bug's test and the project's tests before you answer."
+    "- Run the bug's test and the project's tests before you answer.\n"
+    "- The platform then runs the bug's test again by itself, without a network and "
+    "without building anything first: leave built what the test needs built."
 )
 
 _FIX: Final[dict[str, Any]] = {

@@ -566,6 +566,35 @@ def _typical(db: Session, accounts: list[UUID], now: datetime) -> float | None:
     return took[len(took) // 2] if took else None
 
 
+# A step of one name is measured over a month: there are few of them in a day.
+STEP_MEASURED_OVER: Final = timedelta(days=30)
+STEP_MEASURED_CALLS: Final = 50
+
+
+def _typical_of_step(db: Session, name: str, now: datetime) -> float | None:
+    """How long a step of this name takes an agent: the middle one of the last that were
+    answered, within a month. None where none was. An agent that writes a fix is out
+    for half an hour where a question to the same account is answered in a minute, so
+    the one is not measured by the other."""
+    took = sorted(
+        (_naive(ended) - _naive(sent)).total_seconds()
+        for sent, ended in db.execute(
+            select(ModelCall.sent_at, ModelCall.ended_at)
+            .join(SandboxStep, SandboxStep.id == ModelCall.step_id)
+            .where(
+                SandboxStep.name == name,
+                ModelCall.state == "done",
+                ModelCall.sent_at.is_not(None),
+                ModelCall.ended_at >= now - STEP_MEASURED_OVER,
+            )
+            .order_by(ModelCall.ended_at.desc())
+            .limit(STEP_MEASURED_CALLS)
+        )
+        if sent is not None and ended is not None
+    )
+    return took[len(took) // 2] if took else None
+
+
 def about_wait(
     in_front: int, out: int, wide: int, typical: float | None, closed: float = 0.0
 ) -> float | None:
@@ -1337,26 +1366,51 @@ def still(db: Session, now: datetime | None = None) -> list[dict[str, Any]]:
             .group_by(ModelCall.account_id)
         )
     }
+    steps = [ticket.step_id for tickets in out.values() for ticket in tickets if ticket.step_id]
+    step_names: dict[UUID, str] = (
+        {
+            key: name
+            for key, name in db.execute(
+                select(SandboxStep.id, SandboxStep.name).where(SandboxStep.id.in_(steps))
+            )
+        }
+        if steps
+        else {}
+    )
+    of_step: dict[str, float | None] = {}
+
+    def usually(ticket: ModelCall, of_lane: float | None) -> tuple[float | None, str]:
+        """How long a call like this one takes, and in words by what it is measured: by
+        the steps of its name where it is a step that has been run before, else by the
+        calls of its lane."""
+        name = step_names.get(ticket.step_id) if ticket.step_id else None
+        if name is not None:
+            if name not in of_step:
+                of_step[name] = _typical_of_step(db, name, now)
+            own = of_step[name]
+            if own is not None:
+                return own, f"the step “{name}” takes about {_lasting(own)}"
+        if of_lane is not None:
+            return of_lane, f"calls there take about {_lasting(of_lane)}"
+        return None, "nobody knows yet how long a call takes there"
+
     for account_id, account in accounts.items():
         typical = _typical(db, [account_id], now)
-        allowed = (
-            max(STILL_LEAST.total_seconds(), STILL_TIMES * typical)
-            if typical is not None
-            else STILL_UNKNOWN.total_seconds()
-        )
-        late = [
-            (ticket, (_naive(now) - _naive(ticket.sent_at)).total_seconds())
-            for ticket in out.get(account_id, [])
-            if ticket.sent_at is not None
-        ]
-        late = [(ticket, lasted) for ticket, lasted in late if lasted > allowed]
-        if late:
-            ticket, lasted = max(late, key=lambda entry: entry[1])
-            usual = (
-                f"calls there take about {_lasting(typical)}"
-                if typical is not None
-                else "nobody knows yet how long a call takes there"
+        late = []
+        for ticket in out.get(account_id, []):
+            if ticket.sent_at is None:
+                continue
+            lasted = (_naive(now) - _naive(ticket.sent_at)).total_seconds()
+            takes, usual = usually(ticket, typical)
+            allowed = (
+                max(STILL_LEAST.total_seconds(), STILL_TIMES * takes)
+                if takes is not None
+                else STILL_UNKNOWN.total_seconds()
             )
+            if lasted > allowed:
+                late.append((ticket, lasted, usual))
+        if late:
+            ticket, lasted, usual = max(late, key=lambda entry: entry[1])
             say(
                 str(account_id),
                 account.name,
