@@ -99,7 +99,9 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0118 keeps what a project lets the platform publish and merge without asking.
     # 0119 keeps whether the platform may ask Argo CD to synchronize a project's staging.
     # 0120 keeps what happens to a run as it happens, and what was changed for one run.
-    assert (head, parent) == ("0121", "0120")
+    # 0121 keeps what a change of one run gives the task it puts into the run.
+    # 0122 keeps which failed runs' volumes are kept, and what a project's runs are given.
+    assert (head, parent) == ("0122", "0121")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -235,7 +237,14 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     following = {"run_events", "run_amendments"}
     assert following <= set(inspect(engine).get_table_names())
     assert "value" in {c["name"] for c in inspect(engine).get_columns("run_amendments")}
+    assert "kept_volumes" in set(inspect(engine).get_table_names())
+    given = {c["name"] for c in inspect(engine).get_columns("projects")}
+    assert "sandbox_additions" in given
     command.downgrade(config, parent)
+    assert "kept_volumes" not in set(inspect(engine).get_table_names())
+    given = {c["name"] for c in inspect(engine).get_columns("projects")}
+    assert "sandbox_additions" not in given
+    command.downgrade(config, "0120")
     assert "value" not in {c["name"] for c in inspect(engine).get_columns("run_amendments")}
     command.downgrade(config, "0119")
     assert not following & set(inspect(engine).get_table_names())

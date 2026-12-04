@@ -39,6 +39,7 @@ import { FlowPage } from './Flow';
 import { FlowsPage } from './Flows';
 import { RemoveSectionDialog, SectionDialog, SectionRunDialog, SupervisorBrief } from './Project';
 import { TriggersCard } from './Triggers';
+import { SandboxAdditionsCard } from './SandboxAdditions';
 import { WithoutAskingCard } from './WithoutAsking';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'The change could not be saved.');
@@ -279,6 +280,11 @@ function Assignments({ project }: { project: string }) {
       {detail.data && (
         <div className="mt-4">
           <WithoutAskingCard project={project} />
+        </div>
+      )}
+      {detail.data && (
+        <div className="mt-4">
+          <SandboxAdditionsCard project={project} />
         </div>
       )}
       {detail.data && (

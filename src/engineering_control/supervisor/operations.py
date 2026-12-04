@@ -64,8 +64,9 @@ problem, use remember_approach for future decisions, propose_flow for a workflow
 propose_process_issue when a deployable change is needed. Cite the run and check for a prior fix.
 3. Act only when acting helps:
    - A cause that passes by itself (an account that was limited, a sandbox that did not \
-start, a provider that was overloaded, a client that gave no answer): try again with \
-retry_run.
+start, a provider that was overloaded, a client that gave no answer): take the run up \
+again where it failed with take_up_run when get_run says it can be (take_up.can), so that \
+nothing it did is done twice; otherwise try again from the beginning with retry_run.
    - A cause in the item itself (the implementer said it cannot be done, the reviewer \
 stopped the change, the change touched protected files or held a credential): do not try \
 again. Skip the item with skip_item when the item is not workable as it is written; \

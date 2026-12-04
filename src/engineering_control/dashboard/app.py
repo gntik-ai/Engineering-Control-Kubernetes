@@ -185,6 +185,7 @@ from engineering_control.dashboard.schemas import (
     RunNoteInput,
     RunPauseInput,
     RunsRemoveInput,
+    SandboxAdditionInput,
     SavedTaskInput,
     SectionCreateInput,
     SectionFlowInput,
@@ -211,6 +212,7 @@ from engineering_control.dashboard.schemas import (
     SupervisorMessageInput,
     SupervisorModelInput,
     SupervisorStopInput,
+    TakeUpInput,
     TaskHiddenInput,
     TaskInput,
     TriggerInput,
@@ -5903,6 +5905,20 @@ def create_app(
             entity="run",
         )
 
+    @app.post("/api/dashboard/runs/{run_id}/take-up")
+    async def take_up_run_api(run_id: UUID, request: Request) -> Response:
+        """Take a run that failed up again where it failed, with what it had made."""
+        return await project_change(
+            request,
+            TakeUpInput,
+            lambda body: service(request).take_up_run(
+                run_id, held=body.held, add=body.add, keep=body.keep
+            ),
+            event="dashboard.run_taken_up",
+            subject=str(run_id),
+            entity="run",
+        )
+
     @app.post("/api/dashboard/runs/{run_id}/notes")
     async def add_run_note_api(run_id: UUID, request: Request) -> Response:
         """A note for a step of the run that has not begun."""
@@ -6249,6 +6265,27 @@ def create_app(
             event="dashboard.project_without_asking_set",
             subject=name,
             password=True,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/sandbox-additions")
+    async def project_sandbox_additions_api(name: str, request: Request) -> Response:
+        """What the project's runs are given beyond the sandbox image."""
+        return await documents_read(request, lambda: repo(request).sandbox_additions.of(name))
+
+    @app.post("/api/dashboard/projects/{name}/sandbox-additions")
+    async def project_sandbox_additions_set(name: str, request: Request) -> Response:
+        """Give the project's next runs something of the platform's list, or stop."""
+
+        def change(body: SandboxAdditionInput) -> dict[str, Any]:
+            kept = repo(request).sandbox_additions
+            return kept.add(name, body.key) if body.kept else kept.remove(name, body.key)
+
+        return await project_change(
+            request,
+            SandboxAdditionInput,
+            lambda body: asyncio.to_thread(change, body),
+            event="dashboard.project_sandbox_additions_set",
+            subject=name,
         )
 
     @app.post("/api/dashboard/projects/{name}/staging/syncs")

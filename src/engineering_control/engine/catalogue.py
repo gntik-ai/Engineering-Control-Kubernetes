@@ -501,6 +501,13 @@ _TASKS: Final = (
                 "What the commands add, in a few words: the run's agents are told so.",
                 high=80,
             ),
+            Param(
+                "keep",
+                "bool",
+                False,
+                "Keep what is named under add for the project: its next runs are given it "
+                "after their installation, before a step has to find the lack again.",
+            ),
         ),
     ),
     TaskType(

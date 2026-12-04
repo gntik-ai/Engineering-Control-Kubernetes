@@ -971,6 +971,26 @@ class WithoutAskingInput(DashboardModel):
     amend_unasked: bool = False
 
 
+class TakeUpInput(PlainChangeInput):
+    """Take a failed run up again. ``held`` pauses it first, to be changed; ``add`` names
+    what of the platform's list is added to its sandbox before the step that failed, and
+    ``keep`` keeps that for the project's next runs."""
+
+    held: bool = False
+    add: list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{1,39}$")]] = Field(
+        default_factory=list, max_length=6
+    )
+    keep: bool = False
+
+
+class SandboxAdditionInput(DashboardModel):
+    """One thing of the platform's list that a project's runs are given, or no longer."""
+
+    csrf_token: str = Field(min_length=20, max_length=200)
+    key: str = Field(min_length=2, max_length=40, pattern=r"^[a-z][a-z0-9-]{1,39}$")
+    kept: bool = True
+
+
 class StagingSyncsInput(DashboardModel):
     """Whether the platform may ask Argo CD to synchronize a project's staging.
     Confirmed with the password: it lets the platform change what runs there."""

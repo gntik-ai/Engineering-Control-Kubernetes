@@ -68,6 +68,8 @@ from engineering_control.sandbox.steps import Verdict
 
 LOG = structlog.get_logger(__name__)
 MAX_HOPS: Final = routing.MAX_HOPS
+# The tasks after which a project is installed: what it keeps for its runs is added then.
+INSTALLS: Final = ("workspace.install", "workspace.checkout")
 # Every task that is a step in a sandbox: one of its own, or the one the run keeps.
 STEPS: Final = {**SANDBOX, **BENCH}
 Documents = Callable[[str, int], Document | None]
@@ -228,6 +230,8 @@ class Engine:
             # How the task ended, in the flow's own words: what a simulation of a changed
             # flow goes by when it is asked how this run would have gone on.
             await asyncio.to_thread(self.runs.note_step, item.step_id, {"went": concluded.outcome})
+            if not ctx.dry and ctx.node.task == provide.TASK and ctx.node.params.get("keep"):
+                concluded = await self._kept(ctx, concluded)
         if isinstance(concluded, Failed):
             return _failed(concluded.label, concluded.detail, concluded.output)
         if isinstance(concluded, Again):
@@ -236,7 +240,127 @@ class Engine:
                 output=concluded.output,
                 follow=(Follow(item.name, item.provider, concluded.given),),
             )
-        return await self._route(ctx, concluded)
+        result = await self._route(ctx, concluded)
+        return result if ctx.dry else await self._given_first(ctx, concluded, result)
+
+    # --- what a run is given before a step has to find the lack --------------------------
+
+    async def _kept(self, ctx: Context, done: Done) -> Done:
+        """The project keeps what this step added from the platform's list: its next
+        runs are given it after their installation."""
+        keeps = getattr(self.runs, "project_keeps", None)
+        keys = [
+            str(entry.get("key"))
+            for entry in (done.output or {}).get("added") or []
+            if isinstance(entry, dict) and str(entry.get("key")) in provide.CATALOGUE
+        ]
+        if keeps is None or not keys:
+            return done
+        try:
+            new = await asyncio.to_thread(
+                lambda: keeps(
+                    ctx.item.run_id,
+                    keys,
+                    why=f"A run showed that its sandbox lacks it (added by {ctx.node.id}).",
+                )
+            )
+        except Exception as error:  # noqa: BLE001 - the run goes on all the same
+            LOG.warning("not_kept_for_project", run=str(ctx.item.run_id), error=repr(error)[:200])
+            return done
+        if not new:
+            return done
+        names = provide.titles([{"title": provide.CATALOGUE[key].title} for key in new])
+        return replace(
+            done,
+            detail=f"{done.detail} The project keeps {names} for its next runs: they are "
+            "given it after their installation.",
+        )
+
+    async def _given_first(self, ctx: Context, done: Done, result: Result) -> Result:
+        """Before the step that follows, add to the run's sandbox what is known to be
+        wanted: what the project keeps for its runs, once the project is installed, and
+        what an agent that did its task says it left tests out for. By a fixed rule, no
+        model asked: a task that adds it is put before the step that follows, for this
+        run alone. Where that cannot be done the run goes on as it would have."""
+        item, document, node = ctx.item, ctx.document, ctx.node
+        change = getattr(self.runs, "amend", None)
+        if change is None or not result.verdict.succeeded or len(result.follow) != 1:
+            return result
+        if result.wait is not None or node.task == provide.TASK:
+            return result
+        follow = result.follow[0]
+        following = document.node(follow.name)
+        if (
+            following is None
+            or following.task == provide.TASK
+            or following.task not in TASKS
+            or TASKS[following.task].loops
+        ):
+            return result
+        data = {**item.run_data, **(result.data or {})}
+        keep = False
+        sign = ""
+        if node.task in INSTALLS and node.params.get("install", True):
+            kept = provide.additions_of((data.get("toolchain") or {}).get("additions"))
+            keys = [key for key in kept if not provide.has(data, key)]
+            why = "A fixed rule, no model asked: the project keeps this for its runs."
+            says = "the project keeps it for its runs"
+        elif ctx.task.account:
+            found = [
+                lack
+                for lack in provide.passed_over(done.output)
+                if not provide.has(data, lack["key"])
+            ]
+            keys = [lack["key"] for lack in found]
+            sign = found[0]["sign"] if found else ""
+            why = (
+                f"A fixed rule, no model asked: {node.id} left tests out because its "
+                f"sandbox lacks it (“{sign}”)."
+            )
+            says = f"{node.id} left tests out for want of it"
+            keep = True
+        else:
+            return result
+        given = [e for e in data.get("provided") or [] if isinstance(e, dict)]
+        if not keys or len(given) + len(keys) > provide.AT_MOST:
+            return result
+        number = 1
+        while document.node(f"provide-{number}") is not None:
+            number += 1
+        new_id = f"provide-{number}"
+        names = provide.titles([{"title": provide.CATALOGUE[key].title} for key in keys])
+        try:
+            await asyncio.to_thread(
+                lambda: change(
+                    item.run_id,
+                    kind=amend.BEFORE,
+                    step=following.id,
+                    value={
+                        "id": new_id,
+                        "task": provide.TASK,
+                        "with": {"add": ", ".join(keys), **({"keep": True} if keep else {})},
+                    },
+                    by="supervisor",
+                    why=why,
+                    ended=node.id,
+                )
+            )
+        except Exception as refused:  # noqa: BLE001 - the run goes on as it would have
+            LOG.warning("not_given_first", run=str(item.run_id), step=node.id, why=str(refused))
+            return result
+        LOG.info("given_first", run=str(item.run_id), step=node.id, added=names)
+        verdict = result.verdict
+        return replace(
+            result,
+            verdict=Verdict(
+                True,
+                verdict.outcome,
+                f"{verdict.detail or ''} Before {following.id}, {names} is added to this "
+                f"run's sandbox: {says}.".strip(),
+            ),
+            # The step that would have followed is taken after it, with what it was given.
+            follow=(Follow(new_id, None, dict(follow.given or {})),),
+        )
 
     # --- what a step lacks ---------------------------------------------------------------
 
@@ -293,7 +417,11 @@ class Engine:
                     value={
                         "id": new_id,
                         "task": provide.TASK,
-                        "with": {"add": ", ".join(lack["key"] for lack in lacking)},
+                        # The project keeps it: its next runs do not find the lack again.
+                        "with": {
+                            "add": ", ".join(lack["key"] for lack in lacking),
+                            "keep": True,
+                        },
                     },
                     by="supervisor",
                     why=f"A fixed rule, no model asked: {node.id} showed that its sandbox "

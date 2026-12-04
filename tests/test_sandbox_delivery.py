@@ -645,7 +645,11 @@ async def test_a_reviewer_who_asks_for_changes_sends_the_work_back_a_limited_num
         "implement",
         "review",
     ] * 3
-    assert world.fake.claims.keys() == {next(k for k in world.fake.claims if k.endswith("-home"))}
+    # What the run had made is kept for a while, so that it can be taken up again;
+    # nothing of it runs.
+    homes = {k for k in world.fake.claims if k.endswith("-home")}
+    assert world.fake.claims.keys() == homes | {pods.workspace_claim(UUID(run["id"]))}
+    assert world.fake.pods == {}
     await world.github.aclose()
 
 

@@ -1,0 +1,638 @@
+"""A run that failed is taken up again where it failed, with what it had made; a project
+keeps what its runs were given; an agent that left tests out for want of something is
+seen; and a run that still waits for the administrator is told again."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+from sqlalchemy import select
+
+from engineering_control.chat.channel import STILL_WAITS, ChatChannel, reminders_due
+from engineering_control.dashboard.project_records import ProjectConflict, ProjectInvalid
+from engineering_control.dashboard.sandbox_additions import SandboxAdditions
+from engineering_control.db.models import (
+    KeptVolume,
+    ProjectRecord,
+    RunEvent,
+    SandboxRun,
+    WorkQueue,
+    WorkQueueEntry,
+)
+from engineering_control.engine import provide
+from engineering_control.sandbox import pods
+from engineering_control.sandbox.queues import Budgets, Queues
+from engineering_control.sandbox.runs import commands_of_project
+from engineering_control.supervisor.service import toolbox_from
+from tests.test_chat import ADMINISTRATOR, FakeTransport
+from tests.test_provide import ADDED, NO_BROWSER
+from tests.test_run_amendments import _pod
+from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
+    _implemented,
+    _log,
+    _prepared,
+    _ran,
+    world,
+)
+
+STUCK = {
+    "decision": "BLOCKED",
+    "summary": "The issue names a file that is not in the repository.",
+    "tests": [],
+    "blocked_reason": "src/sessions.ts does not exist; the issue may mean src/session.ts.",
+}
+LEFT_OUT = {
+    "decision": "COMPLETE",
+    "summary": "Fixed the cookie check. The browser tests were skipped: Chromium is not "
+    "installed in this sandbox, so CI runs them.",
+    "tests": [
+        {"command": "npm test", "status": "PASS", "details": "41 passed"},
+        {"command": "npx playwright test", "status": "SKIPPED", "details": "no browser"},
+    ],
+    "blocked_reason": "",
+}
+
+
+async def _failed_at_implement(world: Any) -> dict[str, Any]:  # noqa: F811
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.step("prepare", _prepared())
+    await world.step("implement", _implemented("chatgpt", STUCK))
+    await world.launcher.tick()
+    failed: dict[str, Any] = world.run(run["id"])
+    assert (failed["state"], failed["outcome"]) == ("failed", "blocked"), failed["detail"]
+    return failed
+
+
+# --- a run that failed is taken up again ---------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_failed_keeps_its_volume_and_is_taken_up_at_the_step_that_failed(
+    world: Any,  # noqa: F811
+) -> None:
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    claim = pods.workspace_claim(run_id)
+    # Nothing of it runs, and what it had made is still there.
+    assert world.fake.pods == {}
+    assert claim in world.fake.claims
+    stands = world.runs.amendments(run_id)["take_up"]
+    assert (stands["can"], stands["at"], stands["times"]) == (True, "implement", 0)
+    assert stands["until"] is not None
+
+    # It lay failed for five hours: that is not time its flow's allowance counts.
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.started_at = datetime.now(UTC) - timedelta(hours=5, minutes=10)
+        run.finished_at = datetime.now(UTC) - timedelta(hours=5)
+    assert world.runs.minutes_running(run_id) >= 300
+    taken = world.runs.take_up(run_id, by="administrator")
+    assert (taken["state"], taken["at"]) == ("running", "implement")
+    assert world.runs.minutes_running(run_id) in (9, 10)
+    again = world.run(failed["id"])
+    assert (again["state"], again["outcome"]) == ("running", "taken_up")
+    assert again["detail"] == "Taken up again at implement by the administrator."
+    assert again["finished_at"] is None and again["data"]["taken_up"] == 1
+    assert [(step["name"], step["state"]) for step in again["steps"]] == [
+        ("prepare", "succeeded"),
+        ("install", "succeeded"),
+        ("tests", "succeeded"),
+        ("implement", "failed"),
+        ("implement", "pending"),
+    ]
+    # The step is given what the one that failed was given, and nothing of how that went.
+    before, after = again["steps"][-2]["input"], again["steps"][-1]["input"]
+    assert after["round"] == before["round"] == 1
+    assert not {"went", "prompt", "model", "notes", "chose"} & set(after)
+    with world.sessions() as session:
+        assert session.scalars(select(KeptVolume)).all() == []
+        kinds = list(
+            session.scalars(
+                select(RunEvent.kind).where(RunEvent.run_id == run_id).order_by(RunEvent.created_at)
+            )
+        )
+    assert kinds[-1] == "taken_up" and "finished" in kinds
+
+    # It runs on the same volume: neither the clone nor the installation is done again.
+    await world.launcher.tick()
+    assert _pod(world) == "implement"
+    pod = world.fake.only_pod()
+    mounted = {
+        v["persistentVolumeClaim"]["claimName"]
+        for v in pod["spec"]["volumes"]
+        if "persistentVolumeClaim" in v
+    }
+    assert claim in mounted
+    world.fake.finish(_implemented())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    on = world.run(failed["id"])
+    assert on["state"] == "running" and on["steps"][-2]["state"] == "succeeded"
+    assert on["steps"][-1]["name"] == "review"
+    # A run that is under way is not one to take up.
+    with pytest.raises(ProjectConflict, match="not failed"):
+        world.runs.take_up(run_id, by="administrator")
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_run_taken_up_held_waits_for_a_note_before_its_step_begins(world: Any) -> None:  # noqa: F811
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    taken = world.runs.take_up(run_id, by="administrator", held=True)
+    assert taken["state"] == "running"
+    held = world.run(failed["id"])
+    assert held["detail"] == (
+        "Taken up again at implement by the administrator. It is held until it is let go on."
+    )
+    assert held["data"]["pause"]["why"] == (
+        "Taken up again at implement and held, to be changed first."
+    )
+    # Nothing begins while it is held; a note for the step is taken.
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert world.fake.pods == {}
+    world.runs.add_note(
+        run_id, text="The issue means src/session.ts, not src/sessions.ts.", by="administrator"
+    )
+    world.runs.resume(run_id, by="administrator")
+    await world.launcher.tick()
+    assert _pod(world) == "implement"
+    assert "The issue means src/session.ts" in json.dumps(world.job())
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_run_is_taken_up_with_what_it_lacked_added_before_the_step_that_failed(
+    world: Any,  # noqa: F811
+) -> None:
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    # What is not on the platform's list is refused, and the run stays as it failed.
+    with pytest.raises(ProjectInvalid, match="not something the platform adds by itself"):
+        world.runs.take_up(run_id, by="administrator", first={"add": "docker"})
+    assert world.run(failed["id"])["state"] == "failed"
+    assert pods.workspace_claim(run_id) in world.fake.claims
+
+    taken = world.runs.take_up(run_id, by="administrator", first={"add": "postgres", "keep": True})
+    assert (taken["state"], taken["at"]) == ("running", "implement")
+    again = world.run(failed["id"])
+    assert again["detail"] == (
+        "Taken up again at implement by the administrator. provide-1 adds to its sandbox first."
+    )
+    assert [(s["name"], s["state"]) for s in again["steps"]][-2:] == [
+        ("implement", "failed"),
+        ("provide-1", "pending"),
+    ]
+    (made,) = world.runs.amendments(run_id)["made"]
+    assert (made["kind"], made["by"]) == ("before", "administrator")
+    assert made["why"] == "Given to the run as it was taken up again at implement."
+    await world.launcher.tick()
+    assert _pod(world) == "provide-1"
+    world.fake.finish(_log([_ran("provide folder")]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    # Then the step that failed, in the round it was in, with the database beside it.
+    assert _pod(world) == "implement"
+    on = world.run(failed["id"])
+    assert on["steps"][-1]["input"]["round"] == 1
+    (beside,) = world.fake.only_pod()["spec"]["initContainers"]
+    assert beside["name"] == "service-postgres"
+    (kept,) = SandboxAdditions(world.sessions).of("falcone-workflow")["kept"]
+    assert kept["key"] == "postgres"
+    # The supervisor's tool does the same by name, and a blocked run with something
+    # added is not one that would only repeat.
+    world.fake.finish(_implemented("chatgpt", STUCK))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert world.run(failed["id"])["state"] == "failed"
+    toolbox = toolbox_from(world.sessions, None)
+    asked = {
+        "run": failed["id"],
+        "reason": "Its tests need Redis.",
+        "confidence": "high",
+        "add": "redis",
+    }
+    intent = toolbox._intent("take_up_run", asked)
+    assert intent.confirm is None
+    assert intent.summary.endswith("where it failed. Redis is added to its sandbox first.")
+    with pytest.raises(ProjectInvalid, match="not something the platform adds by itself"):
+        toolbox._intent("take_up_run", {**asked, "add": "docker"})
+    done = toolbox._perform("take_up_run", asked)
+    assert done == {"run": failed["id"], "state": "running", "at": "implement"}
+    assert world.run(failed["id"])["steps"][-1]["name"] == "provide-2"
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_kept_volume_is_let_go_when_its_time_is_up_and_the_run_says_so(
+    world: Any,  # noqa: F811
+) -> None:
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    claim = pods.workspace_claim(run_id)
+    # Within its time, and within the number that is kept, it stays.
+    assert world.runs.volumes_to_let_go(at_most=4) == []
+    assert world.runs.volumes_to_let_go(at_most=0) == [claim]
+    world.launcher._volumes_looked = float("-inf")
+    await world.launcher.tick()
+    assert claim in world.fake.claims
+    with world.sessions.begin() as session:
+        session.scalars(select(KeptVolume)).one().kept_until = datetime.now(UTC) - timedelta(
+            minutes=1
+        )
+    world.launcher._volumes_looked = float("-inf")
+    await world.launcher.tick()
+    assert claim not in world.fake.claims
+    with world.sessions() as session:
+        assert session.scalars(select(KeptVolume)).all() == []
+    stands = world.runs.taking_up(run_id)
+    assert stands["can"] is False and "was let go" in stands["why_not"]
+    with pytest.raises(ProjectConflict, match="was let go"):
+        world.runs.take_up(run_id, by="administrator")
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_what_would_end_the_same_way_is_not_kept_and_not_taken_up(world: Any) -> None:  # noqa: F811
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.outcome = "over_budget"
+    assert world.runs.keep_volume(run_id, hours=24) is False
+    stands = world.runs.taking_up(run_id)
+    assert stands["can"] is False and "would end the same way" in stands["why_not"]
+    # Kept for no time at all is not kept.
+    with world.sessions.begin() as session:
+        session.get(SandboxRun, run_id).outcome = "blocked"
+    assert world.runs.keep_volume(run_id, hours=0) is False
+    assert world.runs.keep_volume(run_id, hours=1) is True
+    # A volume whose run is no longer there is let go.
+    with world.sessions.begin() as session:
+        session.scalars(select(KeptVolume)).one().run_id = UUID(int=7)
+    assert world.runs.volumes_to_let_go(at_most=4) == [pods.workspace_claim(run_id)]
+    world.runs.volume_let_go(pods.workspace_claim(run_id))
+    assert world.runs.volumes_to_let_go(at_most=4) == []
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_queue_follows_its_run_again_when_it_is_taken_up(world: Any) -> None:  # noqa: F811
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    with world.sessions.begin() as session:
+        project = session.query(ProjectRecord).filter_by(name="falcone-workflow").one()
+        queue = WorkQueue(
+            project_id=project.id,
+            name="Bugs",
+            state="finished",
+            at_once=1,
+            finished_at=datetime.now(UTC),
+        )
+        session.add(queue)
+        session.flush()
+        session.add(
+            WorkQueueEntry(
+                queue_id=queue.id,
+                item_id=world.item_id,
+                position=1,
+                state="failed",
+                run_id=run_id,
+                detail="blocked",
+            )
+        )
+        queue_id = queue.id
+    world.runs.take_up(run_id, by="supervisor")
+    with world.sessions() as session:
+        entry = session.scalars(select(WorkQueueEntry)).one()
+        queue = session.get(WorkQueue, queue_id)
+        assert (entry.state, entry.detail) == ("running", "Taken up again")
+        assert (queue.state, queue.finished_at) == ("running", None)
+    # The queue's own pass leaves it so while the run is under way.
+    Queues(world.sessions, world.runs, Budgets(world.sessions)).advance()
+    with world.sessions() as session:
+        assert session.scalars(select(WorkQueueEntry)).one().state == "running"
+        assert session.get(WorkQueue, queue_id).state == "running"
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_supervisor_takes_a_run_up_and_asks_when_it_did_so_twice(world: Any) -> None:  # noqa: F811
+    failed = await _failed_at_implement(world)
+    toolbox = toolbox_from(world.sessions, None)
+    asked = {"run": failed["id"], "reason": "The sandbox was lost.", "confidence": "high"}
+    # What would be blocked again is the administrator's to send again.
+    repeats = toolbox._intent("take_up_run", asked)
+    assert repeats.confirm == (
+        "The run failed for a reason that taking it up again does not remove."
+    )
+
+    def lost() -> None:
+        with world.sessions.begin() as session:
+            session.get(SandboxRun, UUID(failed["id"])).outcome = "sandbox_lost"
+
+    lost()
+    read = toolbox._read_records("get_run", {"run": failed["id"]})
+    assert read["take_up"]["can"] is True and read["take_up"]["at"] == "implement"
+    intent = toolbox._intent("take_up_run", asked)
+    assert intent.confirm is None
+    assert "up again at implement, where it failed" in intent.summary
+    done = toolbox._perform("take_up_run", asked)
+    assert done == {"run": failed["id"], "state": "running", "at": "implement"}
+    assert world.run(failed["id"])["detail"] == "Taken up again at implement by the supervisor."
+    with pytest.raises(ProjectConflict, match="not failed"):
+        toolbox._intent("take_up_run", asked)
+    # It fails there again, and again: the third time is the administrator's to say.
+    for _ in range(2):
+        await world.step("implement", _implemented("chatgpt", STUCK))
+        await world.launcher.tick()
+        assert world.run(failed["id"])["state"] == "failed"
+        lost()
+        intent = toolbox._intent("take_up_run", asked)
+        if world.run(failed["id"])["data"]["taken_up"] < 2:
+            assert intent.confirm is None
+            toolbox._perform("take_up_run", asked)
+    assert intent.confirm == "This run was taken up again 2 times already."
+    await world.github.aclose()
+
+
+# --- a project keeps what its runs were given ----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_what_a_run_was_given_is_kept_and_the_next_run_starts_with_it(world: Any) -> None:  # noqa: F811
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.step("prepare", _prepared())
+    await world.step("implement", _implemented("chatgpt", NO_BROWSER))
+    await world.launcher.tick()
+    assert _pod(world) == "provide-1"
+    additions = SandboxAdditions(world.sessions)
+    assert additions.of("falcone-workflow")["kept"] == [], "kept once it was added, not before"
+    world.fake.finish(ADDED)
+    await world.launcher.tick()
+    first = world.run(run["id"])
+    added = next(step for step in first["steps"] if step["name"] == "provide-1")
+    assert "The project keeps Playwright's Chromium for its next runs" in added["detail"]
+    (kept,) = additions.of("falcone-workflow")["kept"]
+    assert (kept["key"], kept["by"], kept["run"]) == (
+        "playwright-chromium",
+        "supervisor",
+        run["id"],
+    )
+    assert kept["why"] == "A run showed that its sandbox lacks it (added by provide-1)."
+    world.runs.request_cancel(UUID(run["id"]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+
+    # The next run of the project: what is kept is added after its installation, before
+    # any step has to find it missing.
+    with world.sessions.begin() as session:
+        project = session.query(ProjectRecord).filter_by(name="falcone-workflow").one()
+        assert commands_of_project(project, {"prepare": []})["additions"] == ["playwright-chromium"]
+    second = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    assert world.run(second["id"])["data"]["toolchain"]["additions"] == ["playwright-chromium"]
+    for name in ("prepare", "install"):
+        await world.launcher.tick()
+        assert _pod(world) == name
+        world.fake.finish(_prepared())
+        await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "provide-1"
+    installed = next(s for s in world.run(second["id"])["steps"] if s["name"] == "install")
+    assert "the project keeps it for its runs" in installed["detail"]
+    (made,) = world.runs.amendments(UUID(second["id"]))["made"]
+    assert made["by"] == "supervisor" and "the project keeps this for its runs" in made["why"]
+    world.fake.finish(ADDED)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "tests"
+    env = world.job()["commands"][0]["env"]
+    assert env["PLAYWRIGHT_BROWSERS_PATH"] == "/workspace/.provided/ms-playwright"
+    names = [step["name"] for step in world.run(second["id"])["steps"]]
+    assert names == ["prepare", "install", "provide-1", "tests"]
+    await world.github.aclose()
+
+
+def test_the_administrator_sees_what_a_project_keeps_adds_to_it_and_takes_away(world: Any) -> None:  # noqa: F811
+    additions = SandboxAdditions(world.sessions)
+    start = additions.of("falcone-workflow")
+    assert start["kept"] == [] and {e["key"] for e in start["can_add"]} == set(provide.CATALOGUE)
+    with pytest.raises(ProjectInvalid, match="not something the platform adds by itself"):
+        additions.add("falcone-workflow", "docker")
+    added = additions.add("falcone-workflow", "postgres")
+    assert [(e["key"], e["by"]) for e in added["kept"]] == [("postgres", "administrator")]
+    assert "postgres" not in {e["key"] for e in added["can_add"]}
+    with pytest.raises(ProjectConflict, match="given that already"):
+        additions.add("falcone-workflow", "postgres")
+    assert additions.remove("falcone-workflow", "postgres")["kept"] == []
+    with pytest.raises(ProjectConflict, match="not given that"):
+        additions.remove("falcone-workflow", "postgres")
+    with world.sessions() as session:
+        project = session.query(ProjectRecord).filter_by(name="falcone-workflow").one()
+        assert project.sandbox_additions is None
+        assert "additions" not in commands_of_project(project, {"prepare": []})
+    # What the catalogue does not know is never passed on, whatever was stored.
+    assert provide.additions_of([{"key": "docker"}, {"key": "redis"}, "redis", None]) == ["redis"]
+
+
+# --- an agent that left tests out for want of something -------------------------------------
+
+
+def test_tests_left_out_for_want_of_something_are_read_from_the_agents_answer() -> None:
+    def keys(answer: Any) -> list[str]:
+        return [lack["key"] for lack in provide.passed_over(answer)]
+
+    assert keys(LEFT_OUT) == ["playwright-chromium"]
+    # It says so without listing a test as skipped.
+    said = {
+        **LEFT_OUT,
+        "tests": [],
+        "summary": "Done. Could not run the e2e suite: Chromium unavailable.",
+    }
+    assert keys(said) == ["playwright-chromium"]
+    # A browser that is named where nothing was left out is not a lack.
+    ran = {**LEFT_OUT, "tests": [], "summary": "Fixed the launch of Chromium; all tests pass."}
+    assert keys(ran) == []
+    # Tests left out for a reason the platform cannot add to is not one either.
+    other = {**LEFT_OUT, "tests": [], "summary": "Skipped the slow suite: it takes an hour."}
+    assert keys(other) == []
+    assert keys("not an answer") == [] and keys(None) == []
+
+
+@pytest.mark.asyncio
+async def test_an_agent_that_skipped_the_browser_tests_is_seen_and_the_next_step_has_one(
+    world: Any,  # noqa: F811
+) -> None:
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.step("prepare", _prepared())
+    await world.step("implement", _implemented("chatgpt", LEFT_OUT))
+    await world.launcher.tick()
+    after = world.run(run["id"])
+    # The step did its task: it is not taken again. What it lacked is added before the
+    # step that follows, which runs the tests it left out.
+    done = after["steps"][-2]
+    assert (done["name"], done["state"]) == ("implement", "succeeded")
+    assert "implement left tests out for want of it" in done["detail"]
+    assert _pod(world) == "provide-1"
+    (made,) = world.runs.amendments(UUID(run["id"]))["made"]
+    assert "implement left tests out because its sandbox lacks it" in made["why"]
+    world.fake.finish(ADDED)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "review"
+    names = [step["name"] for step in world.run(run["id"])["steps"]]
+    assert names[-3:] == ["implement", "provide-1", "review"]
+    assert all(
+        command["env"]["PLAYWRIGHT_BROWSERS_PATH"] == "/workspace/.provided/ms-playwright"
+        for command in world.job()["commands"]
+        if command.get("env")
+    )
+    # And the project keeps it: its next run does not find out the same way.
+    (kept,) = SandboxAdditions(world.sessions).of("falcone-workflow")["kept"]
+    assert kept["key"] == "playwright-chromium"
+    assert json.dumps(world.run(run["id"])["data"]["provided"]).count("playwright-chromium") == 1
+    await world.github.aclose()
+
+
+# --- a run that still waits is told again ---------------------------------------------------
+
+
+def test_a_run_that_waits_is_owed_a_reminder_after_two_eight_and_a_day_then_daily() -> None:
+    assert STILL_WAITS == (timedelta(hours=2), timedelta(hours=8), timedelta(hours=24))
+    hours = lambda n: timedelta(hours=n)  # noqa: E731
+    assert [reminders_due(hours(n)) for n in (0, 1.9, 2, 7.9, 8, 23, 24, 47, 48, 73)] == [
+        0, 0, 1, 1, 2, 2, 3, 3, 4, 5,
+    ]  # fmt: skip
+
+
+@pytest.mark.asyncio
+async def test_the_administrator_is_told_again_while_a_run_still_waits(world: Any) -> None:  # noqa: F811
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    run_id = UUID(run["id"])
+    toolbox = toolbox_from(world.sessions, None)
+    transport = FakeTransport()
+    channel = ChatChannel(
+        world.sessions,
+        transport,
+        administrator_id=ADMINISTRATOR,
+        conversation=toolbox.conversation,
+        toolbox=toolbox,
+        runs=world.runs,
+        queues=Queues(world.sessions, world.runs, Budgets(world.sessions)),
+        console_url="https://ade.musematic.ai/",
+        digest_hour=25,
+    )
+    channel.since()
+    world.runs.run_waiting(run_id, outcome="ready", detail="2 files changed.")
+    now = datetime.now(UTC)
+    assert await channel.deliver(now) == 1
+    assert transport.texts()[0].startswith("A change is ready: ")
+    assert await channel.deliver(now + timedelta(hours=1)) == 0
+    assert await channel.deliver(now + timedelta(hours=2, minutes=1)) == 1
+    (text,) = transport.texts()
+    assert text.startswith("Still waiting for you, for 2 hours: **")
+    assert "2 files changed." in text and "Nothing works on it until you decide" in text
+    assert text.endswith(f"https://ade.musematic.ai/console/run?id={run['id']}")
+    assert await channel.deliver(now + timedelta(hours=3)) == 0
+    assert await channel.deliver(now + timedelta(hours=9)) == 1
+    assert "for 9 hours" in transport.texts()[0]
+    # A channel that was off for days says it once, not once for each day it missed.
+    assert await channel.deliver(now + timedelta(days=4, hours=1)) == 1
+    assert "for 4 days" in transport.texts()[0]
+    assert await channel.deliver(now + timedelta(days=4, hours=2)) == 0
+    # Decided: nothing more is said of its waiting.
+    world.runs.run_finished(run_id, state="succeeded", outcome="published", detail=None)
+    assert await channel.deliver(now + timedelta(days=6)) == 0
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_message_of_a_failed_run_says_that_it_can_be_taken_up(world: Any) -> None:  # noqa: F811
+    toolbox = toolbox_from(world.sessions, None)
+    transport = FakeTransport()
+    channel = ChatChannel(
+        world.sessions,
+        transport,
+        administrator_id=ADMINISTRATOR,
+        conversation=toolbox.conversation,
+        toolbox=toolbox,
+        runs=world.runs,
+        queues=Queues(world.sessions, world.runs, Budgets(world.sessions)),
+        console_url=None,
+        digest_hour=25,
+    )
+    channel.since()
+    await _failed_at_implement(world)
+    assert await channel.deliver() == 1
+    (text,) = transport.texts()
+    assert text.startswith("A run failed: **")
+    assert "It can be taken up again at implement, with what its steps made so far, until " in text
+    assert text.rstrip().endswith("UTC: on its page, or tell me to.")
+    await world.github.aclose()
+
+
+# --- through the console ---------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_console_takes_a_run_up_and_sets_what_a_project_keeps(world: Any) -> None:  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from engineering_control.config import Settings
+    from engineering_control.dashboard.app import create_app
+    from engineering_control.dashboard.repository import DashboardRepository
+
+    failed = await _failed_at_implement(world)
+    password = "correct horse battery staple"  # noqa: S105 - deterministic test fixture
+    repository = DashboardRepository(str(world.sessions.kw["bind"].url))
+    repository.initialize_password_sync(password)
+    client = TestClient(
+        create_app(
+            settings=Settings(database_url=str(repository.engine.url)),
+            repository=repository,
+            session_key=b"g" * 48,
+        ),
+        base_url="https://ade.musematic.ai",
+        headers={"Origin": "https://ade.musematic.ai"},
+    )
+    kept = "/api/dashboard/projects/falcone-workflow/sandbox-additions"
+    take = f"/api/dashboard/runs/{failed['id']}/take-up"
+    with client:
+        assert client.get(kept).status_code == 401
+        token = client.get("/login/challenge").json()["csrf_token"]
+        client.post("/login", data={"csrf_token": token, "password": password})
+
+        def post(path: str, **fields: Any) -> Any:
+            csrf = client.get("/api/dashboard/session").json()["csrf_token"]
+            return client.post(path, json={"csrf_token": csrf, **fields})
+
+        assert client.get(kept).json()["kept"] == []
+        assert client.get("/api/dashboard/projects/nobody/sandbox-additions").status_code == 404
+        assert post(kept, key="docker").status_code == 422
+        assert [e["key"] for e in post(kept, key="redis").json()["kept"]] == ["redis"]
+        assert post(kept, key="redis").status_code == 409
+        assert post(kept, key="redis", kept=False).json()["kept"] == []
+
+        page = client.get(f"/api/dashboard/runs/{failed['id']}").json()
+        assert page["followed"]["take_up"]["can"] is True
+        assert post(take, add=["docker"]).status_code == 422
+        assert client.get(f"/api/dashboard/runs/{failed['id']}").json()["state"] == "failed"
+        said = post(take, held=True, add=["postgres"], keep=True)
+        assert said.status_code == 200, said.text
+        assert (said.json()["state"], said.json()["at"]) == ("running", "implement")
+        again = client.get(f"/api/dashboard/runs/{failed['id']}").json()
+        assert again["steps"][-1]["name"] == "provide-1"
+        assert again["followed"]["paused"]["by"] == "administrator"
+        assert post(take).status_code == 409
+    await world.github.aclose()

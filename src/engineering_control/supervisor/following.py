@@ -59,7 +59,16 @@ USUAL_LEAST: Final = 5
 SLOW_TIMES: Final = 3
 SLOW_LEAST: Final = timedelta(minutes=15)
 # What happens to a run beside its steps: said in its record after them.
-AFTER_THE_STEPS: Final = ("progress", "back", "waits", "decided", "finished", "paused", "went_on")
+AFTER_THE_STEPS: Final = (
+    "progress",
+    "back",
+    "waits",
+    "decided",
+    "finished",
+    "paused",
+    "went_on",
+    "taken_up",
+)
 
 INSTRUCTIONS: Final = """\
 You follow the run below. Nobody asked you about it: the platform tells you where it \

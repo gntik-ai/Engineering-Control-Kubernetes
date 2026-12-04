@@ -1154,6 +1154,21 @@ class DashboardService:
             lambda: self.repository.runs.resume(run_id, by="administrator")
         )
 
+    async def take_up_run(
+        self,
+        run_id: UUID,
+        *,
+        held: bool = False,
+        add: list[str] | None = None,
+        keep: bool = False,
+    ) -> dict[str, object]:
+        """Take a run that failed up again at the task it failed at, with what is named
+        added to its sandbox first."""
+        first = {"add": ", ".join(add), **({"keep": True} if keep else {})} if add else None
+        return await asyncio.to_thread(
+            lambda: self.repository.runs.take_up(run_id, by="administrator", held=held, first=first)
+        )
+
     async def add_run_note(self, run_id: UUID, text: str, step: str | None) -> dict[str, object]:
         return await asyncio.to_thread(
             lambda: self.repository.runs.add_note(run_id, text=text, by="administrator", step=step)

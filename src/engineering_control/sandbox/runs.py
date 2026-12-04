@@ -31,6 +31,7 @@ from engineering_control.db.models import (
     EpicExecutionPlan,
     EvaluationCase,
     FlowVersion,
+    KeptVolume,
     ModelBatch,
     ModelBatchRequest,
     ProjectEpic,
@@ -75,7 +76,7 @@ from engineering_control.models import calls
 from engineering_control.models.providers import API_KEYS, FAMILY_OF, cost_of
 from engineering_control.sandbox import deliver
 from engineering_control.sandbox.execution_order import eligible, reserve_dispatch
-from engineering_control.sandbox.pods import BENCH_PREFIX, identity_secret
+from engineering_control.sandbox.pods import BENCH_PREFIX, identity_secret, workspace_claim
 
 LOG = structlog.get_logger(__name__)
 
@@ -90,6 +91,12 @@ QUESTION: Final = "question"
 NOT_WORK: Final = (CONVERSATION, QUESTION, CASE)
 FINISHED: Final = ("succeeded", "failed", "cancelled")
 MAX_LOG_CHARACTERS: Final = 400_000
+# How a run failed that taking it up again where it failed does not remove.
+NOT_TAKEN_UP: Final = {
+    "over_budget": "the time, the tokens or the money its flow allows are used up",
+}
+# What a step's input holds of how the step went: not what the step is given again.
+OF_ITS_GOING: Final = ("went", "prompt", "model", "notes", "chose")
 # The most closed bugs one measurement of the reading of a fix is made on: each is two
 # runs, and each run an agent's step on a subscription.
 WEIGHING_BUGS_CEILING: Final = 20
@@ -209,6 +216,10 @@ def commands_of_project(project: ProjectRecord, toolchain: dict[str, Any]) -> di
     """What a run is told of how its project is installed and tested: the commands the
     administrator wrote on the project's page when there are any, in place of the ones
     of the platform's file that the caller read."""
+    kept = provide.additions_of(project.sandbox_additions)
+    if kept:
+        # What the project's runs are given beyond the image, after their installation.
+        toolchain = {**toolchain, "additions": kept}
     own = project.toolchain
     if own is None and (session := object_session(project)) is not None:
         from engineering_control.dashboard.command_profiles import selection
@@ -1887,6 +1898,267 @@ class Runs:
             session.flush()
             return _run_row(run)
 
+    def project_keeps(self, run_id: UUID, keys: list[str], *, why: str) -> list[str]:
+        """The run's project keeps those names of the platform's list for its next runs.
+        Returns the ones it did not keep before."""
+        from engineering_control.dashboard.sandbox_additions import keep
+
+        with self.sessions.begin() as session:
+            run = session.get(SandboxRun, run_id)
+            project = (
+                session.get(ProjectRecord, run.project_id)
+                if run is not None and run.project_id
+                else None
+            )
+            if run is None or project is None or run.kind not in WORK_KINDS:
+                return []
+            return keep(project, keys, by="supervisor", why=why, run=str(run.id))
+
+    # --- a run that failed is taken up again where it failed -----------------------------
+
+    def keep_volume(self, run_id: UUID, *, hours: int) -> bool:
+        """Note that the volume of a run that failed is kept for ``hours``, so that the
+        run can be taken up again with what it had made. False where the run is not one
+        that can be taken up: its volume is then let go as ever."""
+        if hours <= 0:
+            return False
+        with self.sessions.begin() as session:
+            run = session.get(SandboxRun, run_id)
+            if (
+                run is None
+                or run.kind not in WORK_KINDS
+                or run.state != "failed"
+                or (run.data or {}).get("evaluation")
+                or run.outcome in NOT_TAKEN_UP
+            ):
+                return False
+            claim = workspace_claim(run.id)
+            until = datetime.now(UTC) + timedelta(hours=hours)
+            row = session.scalar(select(KeptVolume).where(KeptVolume.claim == claim))
+            if row is None:
+                session.add(KeptVolume(claim=claim, run_id=run.id, kept_until=until))
+            else:
+                row.run_id, row.kept_until = run.id, until
+            return True
+
+    def volumes_to_let_go(self, *, at_most: int) -> list[str]:
+        """The kept volumes that are let go now: the ones whose time is up or whose run
+        is no longer there, and the oldest beyond ``at_most``."""
+        now = datetime.now(UTC)
+        go: list[str] = []
+        with self.sessions.begin() as session:
+            kept = 0
+            for row in session.scalars(select(KeptVolume).order_by(KeptVolume.kept_until.desc())):
+                run = session.get(SandboxRun, row.run_id)
+                if run is not None and run.state not in FINISHED:
+                    # The run goes on with its volume: it is not a kept one any more.
+                    session.delete(row)
+                elif (
+                    run is None
+                    or run.state != "failed"
+                    or _aware(row.kept_until) <= now
+                    or kept >= at_most
+                ):
+                    go.append(row.claim)
+                else:
+                    kept += 1
+        return go
+
+    def volume_let_go(self, claim: str) -> None:
+        with self.sessions.begin() as session:
+            for row in session.scalars(select(KeptVolume).where(KeptVolume.claim == claim)):
+                session.delete(row)
+
+    @staticmethod
+    def _taking_up(session: Session, run: SandboxRun) -> dict[str, Any]:
+        """Whether a run that failed can be taken up again where it failed: at which
+        task, until when its volume is kept, and why not where it cannot."""
+        no = {"can": False, "why_not": None, "at": None, "until": None, "times": 0}
+        if run.kind not in WORK_KINDS or run.state != "failed":
+            return no
+        data = run.data or {}
+        last = session.scalar(
+            select(SandboxStep)
+            .where(SandboxStep.run_id == run.id)
+            .order_by(SandboxStep.position.desc())
+            .limit(1)
+        )
+        failed = last if last is not None and last.state == "failed" else None
+        # A step that failed, or the task of the platform's own the run stood at.
+        where = failed.name if failed is not None else (str(data["at"]) if data.get("at") else None)
+        kept = session.scalar(select(KeptVolume).where(KeptVolume.run_id == run.id))
+        until = (
+            kept.kept_until
+            if kept is not None and _aware(kept.kept_until) > datetime.now(UTC)
+            else None
+        )
+        why_not = None
+        if data.get("evaluation"):
+            why_not = "A run of the Lab is tried again as a case of its evaluation."
+        elif run.outcome in NOT_TAKEN_UP:
+            why_not = (
+                f"It would end the same way: {NOT_TAKEN_UP[str(run.outcome)]}. Start the "
+                "work again, or change the flow first."
+            )
+        elif where is None:
+            why_not = "The run did not fail at a task it can be taken up at."
+        elif failed is not None and until is None:
+            why_not = (
+                "What the run had made was let go: the volume of a run that failed is "
+                "kept for a while, not for good. Start the work again."
+            )
+        return {
+            "can": why_not is None,
+            "why_not": why_not,
+            "at": where,
+            "until": _when(until),
+            "times": int(data.get("taken_up") or 0),
+        }
+
+    def taking_up(self, run_id: UUID) -> dict[str, Any]:
+        with self.sessions() as session:
+            run = session.get(SandboxRun, run_id)
+            if run is None:
+                raise ProjectNotFound(str(run_id))
+            return self._taking_up(session, run)
+
+    def take_up(
+        self,
+        run_id: UUID,
+        *,
+        by: str,
+        held: bool = False,
+        first: dict[str, Any] | None = None,
+        why: str | None = None,
+    ) -> dict[str, Any]:
+        """Take a run that failed up again at the task it failed at, with everything it
+        had: its volume, what its steps left, what was changed for it. The step that
+        failed is taken again as it was given; a task of the platform's own is carried
+        out again from where the run stood. ``held``: the run is paused as it is taken
+        up, so that a note, a change or something for its sandbox can be given it before
+        the step begins; it goes on when it is let go on. ``first``: what is added to
+        the run's sandbox before the step that failed (the settings of the task "Add to
+        the sandbox"): the task that adds it runs first, then the step."""
+        if first:
+            try:
+                provide.wanted(first)
+            except provide.Unknown as unknown:
+                raise ProjectInvalid(str(unknown)) from unknown
+        with self.sessions.begin() as session:
+            run = session.scalar(
+                select(SandboxRun).where(SandboxRun.id == run_id).with_for_update()
+            )
+            if run is None:
+                raise ProjectNotFound(str(run_id))
+            if run.kind not in WORK_KINDS:
+                raise ProjectInvalid("Only a run of work on a project can be taken up again")
+            if run.state != "failed":
+                raise ProjectConflict(f"The run is {run.state}, not failed")
+            stands = self._taking_up(session, run)
+            if not stands["can"]:
+                raise ProjectConflict(str(stands["why_not"]))
+            project = session.get(ProjectRecord, run.project_id) if run.project_id else None
+            if project is not None and (refusal := paused_refusal(project)):
+                raise ProjectConflict(refusal)
+            last = session.scalar(
+                select(SandboxStep)
+                .where(SandboxStep.run_id == run.id)
+                .order_by(SandboxStep.position.desc())
+                .limit(1)
+            )
+            begins = last.name if last is not None and last.state == "failed" else None
+            if first and begins is None:
+                raise ProjectInvalid(
+                    "Something is added to a sandbox before a step that runs in one; this "
+                    "run failed at a task of the platform's own"
+                )
+            # The time it lay failed is not time it was under way: what its flow allows
+            # is counted without it.
+            lay = (
+                max(0.0, (datetime.now(UTC) - _aware(run.finished_at)).total_seconds())
+                if run.finished_at
+                else 0.0
+            )
+            # From here on the run is under way again; what is refused below undoes it.
+            run.state, run.finished_at, run.cancel_requested = "running", None, False
+            if first and last is not None:
+                started = self._started_with(session, run)
+                if started is None:
+                    raise ProjectConflict("The flow this run follows cannot be read")
+                current = amend.apply(
+                    started, [_note_row(row) for row in self._amendments(session, run.id)]
+                )
+                number = 1
+                while current.node(f"provide-{number}") is not None:
+                    number += 1
+                begins = f"provide-{number}"
+                self._amend(
+                    session,
+                    run,
+                    kind=amend.BEFORE,
+                    step=last.name,
+                    value={"id": begins, "task": provide.TASK, "with": dict(first)},
+                    by=by,
+                    reason=" ".join(str(why or "").split())[:600]
+                    or f"Given to the run as it was taken up again at {last.name}.",
+                )
+            if last is not None and begins is not None:
+                session.add(
+                    SandboxStep(
+                        run_id=run.id,
+                        position=last.position + 1,
+                        name=begins,
+                        state="pending",
+                        provider=None if first else last.provider,
+                        input={
+                            key: value
+                            for key, value in (last.input or {}).items()
+                            if key not in OF_ITS_GOING
+                        },
+                        attempt=0,
+                    )
+                )
+            # The volume is the run's again: it is let go when the run ends, as ever.
+            for row in session.scalars(select(KeptVolume).where(KeptVolume.run_id == run.id)):
+                session.delete(row)
+            said = f"Taken up again at {stands['at']} by the {by[:16]}."
+            if first:
+                said += f" {begins} adds to its sandbox first."
+            data = {key: value for key, value in (run.data or {}).items() if key != "pause"}
+            if held:
+                said += " It is held until it is let go on."
+                data["pause"] = {
+                    "why": f"Taken up again at {stands['at']} and held, to be changed first.",
+                    "by": by[:16],
+                    "at": _when(datetime.now(UTC)),
+                }
+            run.data = {
+                **data,
+                "taken_up": int(data.get("taken_up") or 0) + 1,
+                "lay_failed": round(float(data.get("lay_failed") or 0) + lay, 1),
+            }
+            run.outcome, run.detail = "taken_up", said
+            _event(
+                session,
+                run,
+                "taken_up",
+                detail=said,
+                facts={"by": by[:16], "at": stands["at"], "held": held},
+            )
+            # Where the run is an item of a queue, the queue follows it again.
+            for entry in session.scalars(
+                select(WorkQueueEntry).where(
+                    WorkQueueEntry.run_id == run.id, WorkQueueEntry.state == "failed"
+                )
+            ):
+                entry.state, entry.detail = "running", "Taken up again"
+                queue = session.get(WorkQueue, entry.queue_id)
+                if queue is not None and queue.state == "finished":
+                    # It has nothing else to start, and finishes again with this run.
+                    queue.state, queue.finished_at = "running", None
+            session.flush()
+            return {**_run_row(run), "at": stands["at"]}
+
     def step_held(self, step_id: UUID, detail: str) -> None:
         """A step that does not begin because its run is paused: it says so, and what it
         has waiting in the line of calls leaves the line."""
@@ -2106,89 +2378,113 @@ class Runs:
             )
             if run is None:
                 raise ProjectNotFound(str(run_id))
-            if run.kind not in WORK_KINDS:
-                raise ProjectInvalid("Only a run of work on a project can be changed as it runs")
-            if run.state in FINISHED:
-                raise ProjectConflict("The run has ended: no step of it is to come")
-            made = self._amendments(session, run_id)
-            if len(made) >= amend.AT_MOST:
-                raise ProjectConflict(f"A run has at most {amend.AT_MOST} amendments")
-            started = self._started_with(session, run)
-            if started is None:
-                raise ProjectConflict("The flow this run follows cannot be read")
-            data = dict(run.data or {})
-            running, pending = self._under_way(session, run)
-            if ended:
-                running.discard(ended)
-            name = str(step or "").strip()[:40] or None
-            try:
-                current = amend.apply(started, [_note_row(row) for row in made])
-                if kind == amend.BACK:
-                    node = amend.back_to(current, name)
-                    if any(row.kind == amend.BACK and row.used_at is None for row in made):
-                        raise ProjectConflict("The run is sent back already: take that back first")
-                    name = node.id
-                else:
-                    if name in running:
-                        raise amend.Refused(
-                            "under_way",
-                            f"{name} is under way, and a step ends as it began. Change it "
-                            "when it has ended, or pause the run first.",
-                        )
-                    if kind in (amend.SKIP, amend.BEFORE) and name in pending:
-                        raise amend.Refused(
-                            "under_way",
-                            f"{name} is the run's next step already, and keeps its place. "
-                            "Its settings and the steps after it can be changed.",
-                        )
-                    after = amend.apply_one(current, kind, name, value)
-                    amend.check(current, after)
-            except amend.Refused as refused:
-                raise ProjectInvalid(
-                    f"Refused by the rule {refused.rule}: {refused.text}"
-                ) from refused
-            if dry:
-                return {
-                    "text": amend.words(kind, name, value),
-                    "step": name,
-                    "beyond": amend.beyond(started, current, kind, name, value),
-                }
-            about = session.scalar(
-                select(func.max(SandboxStep.position)).where(
-                    SandboxStep.run_id == run_id, SandboxStep.started_at.is_not(None)
-                )
-            )
-            row = RunAmendment(
-                run_id=run_id,
-                kind=kind,
-                step=name,
-                about=about,
-                text=amend.words(kind, name, value),
-                value=value or None,
-                by=by[:16],
-                why=reason,
-            )
-            session.add(row)
-            session.flush()
-            if kind == amend.BACK:
-                run.data = {**data, "send_back": {"to": name, "amendment": str(row.id)}}
-            else:
-                run.data = {
-                    **data,
-                    # What the run started with is kept, so that an amendment can be
-                    # taken back; whether the run carried a flow of its own before.
-                    "flow_unamended": data.get("flow_unamended") or started.as_dict(),
-                    "flow_carried": data.get("flow_carried", bool(data.get("flow_document"))),
-                    "flow_document": after.as_dict(),
-                }
-            _event(
+            return self._amend(
                 session,
                 run,
-                "amended",
-                detail=row.text,
-                facts={"kind": kind, "task": name, "by": row.by, "amendment": str(row.id)},
+                kind=kind,
+                step=step,
+                value=value,
+                by=by,
+                reason=reason,
+                dry=dry,
+                ended=ended,
             )
-            return _note_row(row)
+
+    def _amend(
+        self,
+        session: Session,
+        run: SandboxRun,
+        *,
+        kind: str,
+        step: str | None,
+        value: dict[str, Any],
+        by: str,
+        reason: str,
+        dry: bool = False,
+        ended: str | None = None,
+    ) -> dict[str, Any]:
+        """The change itself, within the caller's transaction."""
+        if run.kind not in WORK_KINDS:
+            raise ProjectInvalid("Only a run of work on a project can be changed as it runs")
+        if run.state in FINISHED:
+            raise ProjectConflict("The run has ended: no step of it is to come")
+        made = self._amendments(session, run.id)
+        if len(made) >= amend.AT_MOST:
+            raise ProjectConflict(f"A run has at most {amend.AT_MOST} amendments")
+        started = self._started_with(session, run)
+        if started is None:
+            raise ProjectConflict("The flow this run follows cannot be read")
+        data = dict(run.data or {})
+        running, pending = self._under_way(session, run)
+        if ended:
+            running.discard(ended)
+        name = str(step or "").strip()[:40] or None
+        try:
+            current = amend.apply(started, [_note_row(row) for row in made])
+            if kind == amend.BACK:
+                node = amend.back_to(current, name)
+                if any(row.kind == amend.BACK and row.used_at is None for row in made):
+                    raise ProjectConflict("The run is sent back already: take that back first")
+                name = node.id
+            else:
+                if name in running:
+                    raise amend.Refused(
+                        "under_way",
+                        f"{name} is under way, and a step ends as it began. Change it "
+                        "when it has ended, or pause the run first.",
+                    )
+                if kind in (amend.SKIP, amend.BEFORE) and name in pending:
+                    raise amend.Refused(
+                        "under_way",
+                        f"{name} is the run's next step already, and keeps its place. "
+                        "Its settings and the steps after it can be changed.",
+                    )
+                after = amend.apply_one(current, kind, name, value)
+                amend.check(current, after)
+        except amend.Refused as refused:
+            raise ProjectInvalid(f"Refused by the rule {refused.rule}: {refused.text}") from refused
+        if dry:
+            return {
+                "text": amend.words(kind, name, value),
+                "step": name,
+                "beyond": amend.beyond(started, current, kind, name, value),
+            }
+        about = session.scalar(
+            select(func.max(SandboxStep.position)).where(
+                SandboxStep.run_id == run.id, SandboxStep.started_at.is_not(None)
+            )
+        )
+        row = RunAmendment(
+            run_id=run.id,
+            kind=kind,
+            step=name,
+            about=about,
+            text=amend.words(kind, name, value),
+            value=value or None,
+            by=by[:16],
+            why=reason,
+        )
+        session.add(row)
+        session.flush()
+        if kind == amend.BACK:
+            run.data = {**data, "send_back": {"to": name, "amendment": str(row.id)}}
+        else:
+            run.data = {
+                **data,
+                # What the run started with is kept, so that an amendment can be
+                # taken back; whether the run carried a flow of its own before.
+                "flow_unamended": data.get("flow_unamended") or started.as_dict(),
+                "flow_carried": data.get("flow_carried", bool(data.get("flow_document"))),
+                "flow_document": after.as_dict(),
+            }
+        _event(
+            session,
+            run,
+            "amended",
+            detail=row.text,
+            facts={"kind": kind, "task": name, "by": row.by, "amendment": str(row.id)},
+        )
+        return _note_row(row)
 
     def take_back_amendment(self, run_id: UUID, amendment_id: UUID) -> dict[str, Any]:
         """Take an amendment back: the run follows its flow without it from its next step
@@ -2344,6 +2640,8 @@ class Runs:
                     {"key": known.key, "title": known.title, "adds": known.adds}
                     for known in provide.CATALOGUE.values()
                 ],
+                # Whether the run, having failed, can be taken up again where it failed.
+                "take_up": self._taking_up(session, run),
             }
 
     def step_output(self, run_id: UUID, name: str) -> dict[str, Any] | None:
@@ -2570,6 +2868,8 @@ class Runs:
                 waited += max(
                     0.0, (_aware(ended) if ended else now).timestamp() - since.timestamp()
                 )
+            # Nor is the time a run lay failed before it was taken up again.
+            waited += float((run.data or {}).get("lay_failed") or 0)
             took = (now - _aware(run.started_at)).total_seconds() - waited
             return int(max(0.0, took) // 60)
 

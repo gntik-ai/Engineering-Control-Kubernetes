@@ -57,7 +57,7 @@ from engineering_control.db.models import (
     SandboxRun,
     SupervisorAction,
 )
-from engineering_control.engine import amend, validate
+from engineering_control.engine import amend, provide, validate
 from engineering_control.engine.catalogue import BUDGETS
 from engineering_control.engine.catalogue import catalogue as task_catalogue
 from engineering_control.engine.conditions import catalogue as condition_catalogue
@@ -91,6 +91,8 @@ WILL_REPEAT: Final = frozenset(
 # project have to fail within a day before the supervisor may pause it by itself.
 OUT_OF_ROUNDS: Final = frozenset({"changes_requested", "tests_failed"})
 FAILURES_TO_PAUSE: Final = 3
+# How often the supervisor takes the same run up again by itself.
+TAKEN_UP_AT_MOST: Final = 2
 # Changes carried out without asking, per turn and per hour. Past either, the next waits.
 AUTOMATIC_PER_TURN: Final = 40
 AUTOMATIC_PER_HOUR: Final = 200
@@ -871,6 +873,13 @@ class Toolbox:
                 # What an audit or a search for enhancements ended with.
                 "result": (run.get("data") or {}).get("result"),
                 "steps": steps,
+                # A run that failed: whether it can be taken up again where it failed,
+                # with what it had made, and until when.
+                **(
+                    {"take_up": self.runs.taking_up(UUID(run["id"]))}
+                    if run["state"] == "failed" and run["kind"] in WORK_KINDS
+                    else {}
+                ),
             }
         if name == "list_queues":
             return [
@@ -1365,6 +1374,39 @@ class Toolbox:
             return Intent(
                 f"Try “{_words(run['title'], 160)}” again.", project=run["project"], confirm=confirm
             )
+        if name == "take_up_run":
+            run = self.runs.get(_uuid(arguments.get("run"), "a run"))
+            if run["kind"] not in WORK_KINDS:
+                raise ProjectInvalid("Only a run of work on a project can be taken up again")
+            if run["state"] != "failed":
+                raise ProjectConflict(f"The run is {run['state']}, not failed")
+            stands = self.runs.taking_up(UUID(run["id"]))
+            if not stands["can"]:
+                raise ProjectConflict(str(stands["why_not"]))
+            try:
+                names = provide.keys_of(arguments.get("add"))
+            except provide.Unknown as unknown:
+                raise ProjectInvalid(str(unknown)) from unknown
+            self._room(run["project"])
+            confirm = self._unsure(arguments)
+            if confirm is None and stands["times"] >= TAKEN_UP_AT_MOST:
+                confirm = f"This run was taken up again {stands['times']} times already."
+            if confirm is None and run["outcome"] in WILL_REPEAT and not names:
+                # With something added to its sandbox the reason may be gone.
+                confirm = "The run failed for a reason that taking it up again does not remove."
+            adding = (
+                " "
+                + provide.titles([{"title": provide.CATALOGUE[key].title} for key in names])
+                + " is added to its sandbox first."
+                if names
+                else ""
+            )
+            return Intent(
+                f"Take “{_words(run['title'], 150)}” up again at {stands['at']}, where it "
+                f"failed.{adding}",
+                project=run["project"],
+                confirm=confirm,
+            )
         if name == "extend_correction":
             run = self.runs.get(_uuid(arguments.get("run"), "a run"))
             if run["kind"] != DELIVER or not run["item_id"]:
@@ -1733,6 +1775,23 @@ class Toolbox:
                     toolchain=toolchain,
                 )
             return {"run": run["id"], "state": run["state"]}
+        if name == "take_up_run":
+            hold = arguments.get("held") is True
+            names = provide.keys_of(arguments.get("add"))
+            taken = self.runs.take_up(
+                UUID(str(arguments["run"])),
+                by="supervisor",
+                held=hold,
+                # What the platform adds by name, kept for the project's next runs.
+                first={"add": ", ".join(names), "keep": True} if names else None,
+                why=_words(arguments.get("reason"), 600),
+            )
+            return {
+                "run": taken["id"],
+                "state": taken["state"],
+                "at": taken["at"],
+                **({"held": True} if hold else {}),
+            }
         if name == "extend_correction":
             failed = self.runs.get(UUID(str(arguments["run"])))
             run = self.runs.start_item(

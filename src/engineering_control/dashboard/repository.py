@@ -49,6 +49,7 @@ from engineering_control.dashboard.project_sections import SectionRecords
 from engineering_control.dashboard.reorg import Reorg
 from engineering_control.dashboard.review_settings import ReviewSettingsService
 from engineering_control.dashboard.rollout import Rollout
+from engineering_control.dashboard.sandbox_additions import SandboxAdditions
 from engineering_control.dashboard.schemas import ActivityEventInput
 from engineering_control.dashboard.scorer import Scorer
 from engineering_control.dashboard.service_carry import ServiceCarry
@@ -272,6 +273,8 @@ class DashboardRepository:
         self.staging = Staging(self.sessions)
         # What each project lets the platform publish and merge without asking.
         self.without_asking = WithoutAsking(self.sessions)
+        # What each project's runs are given beyond the sandbox image.
+        self.sandbox_additions = SandboxAdditions(self.sessions)
         self.operations = Operations(self.sessions, self.conversation)
         # The console decides on what the supervisor proposed and reads its record; the
         # supervisor's own calls go through the tool service.

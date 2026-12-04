@@ -166,6 +166,8 @@ class Launcher:
         github: GitHubApp | None = None,
         *,
         parallel_steps: int = 4,
+        keep_failed_hours: int = 24,
+        keep_failed_volumes: int = 4,
         conversation: Conversation | None = None,
         tools_url: str | None = None,
         gateway_url: str | None = None,
@@ -190,6 +192,11 @@ class Launcher:
         # Questions asked in a batch: handed in, followed and fetched from their records.
         self.batches: Batches | None = Batches(models) if models is not None else None
         self._swept = 0.0
+        # The volume of a run that failed is kept for a while: the run can be taken up
+        # again where it failed. How long, and of how many runs at most.
+        self.keep_failed_hours = keep_failed_hours
+        self.keep_failed_volumes = keep_failed_volumes
+        self._volumes_looked = float("-inf")
         self._calls: dict[UUID, asyncio.Task[Reply]] = {}
         # The runs whose volume was let go while they wait for something outside.
         self._let_go: set[UUID] = set()
@@ -284,6 +291,7 @@ class Launcher:
                     await self.batches.sweep()
                 except Exception as error:  # noqa: BLE001 - never holds the runs up
                     LOG.warning("batches_not_swept", error=type(error).__name__)
+        await self._let_volumes_go()
         work = await asyncio.to_thread(self.runs.work)
         # Steps already in a sandbox count against the limit; a step that has to wait for
         # a free one says so and is looked at again on the next pass, oldest run first.
@@ -1079,16 +1087,47 @@ class Launcher:
         await asyncio.to_thread(
             lambda: self.runs.run_finished(item.run_id, state=state, outcome=outcome, detail=detail)
         )
-        await self._release_workspace(item)
+        kept = False
+        keep = getattr(self.runs, "keep_volume", None)
+        if state == "failed" and keep is not None and self.keep_failed_volumes > 0:
+            # What a run that failed had made stays for a while: it can be taken up
+            # again at the step it failed at.
+            try:
+                kept = bool(
+                    await asyncio.to_thread(lambda: keep(item.run_id, hours=self.keep_failed_hours))
+                )
+            except Exception as error:  # noqa: BLE001 - then the volume is let go as ever
+                LOG.warning("volume_not_kept", run=str(item.run_id), error=repr(error)[:200])
+        await self._release_workspace(item, keep_volume=kept)
 
-    async def _release_workspace(self, item: StepWork) -> None:
+    async def _let_volumes_go(self) -> None:
+        """Let go the volumes of failed runs whose time is up, whose run is gone, or that
+        are more than are kept. Looked at once a minute."""
+        due = getattr(self.runs, "volumes_to_let_go", None)
+        now = asyncio.get_running_loop().time()
+        if due is None or now - self._volumes_looked < TRIGGERS_EVERY:
+            return
+        self._volumes_looked = now
+        try:
+            claims = await asyncio.to_thread(lambda: due(at_most=self.keep_failed_volumes))
+            for claim in claims:
+                await self.cluster.delete_claim(claim)
+                await asyncio.to_thread(self.runs.volume_let_go, claim)
+                LOG.info("kept_volume_let_go", claim=claim)
+        except Exception as error:  # noqa: BLE001 - tried again in a minute
+            LOG.warning("kept_volumes_not_let_go", error=repr(error)[:200])
+
+    async def _release_workspace(self, item: StepWork, *, keep_volume: bool = False) -> None:
         """A run that has ended, or waits with its change collected, keeps nothing in the
         cluster. One that never had a volume has none to delete, which is fine; one whose
-        volume cannot be deleted right now is not held up by it."""
+        volume cannot be deleted right now is not held up by it. A run that failed keeps
+        its volume for a while (``keep_volume``): only its workbench goes."""
         if self.workbench is not None:
             # The workbench first: a volume a pod still has is not let go.
             with contextlib.suppress(ClusterError):
                 await self.workbench.release(item.run_id)
+        if keep_volume:
+            return
         try:
             await self.cluster.delete_claim(pods.workspace_claim(item.run_id))
         except ClusterError as error:
@@ -1149,6 +1188,8 @@ async def serve(settings: Settings | None = None) -> None:
         sandboxes,
         github,
         parallel_steps=resolved.sandbox_parallel_steps,
+        keep_failed_hours=resolved.sandbox_failed_volume_hours,
+        keep_failed_volumes=resolved.sandbox_failed_volumes,
         conversation=Conversation(sessions, Definitions(sessions)),
         tools_url=resolved.supervisor_tools_url,
         gateway_url=resolved.gateway_url,

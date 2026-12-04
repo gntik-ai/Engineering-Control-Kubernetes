@@ -838,6 +838,95 @@ const ACTION_SAYS: Record<string, { label: string; tone: Tone }> = {
   failed: { label: 'Failed', tone: 'destructive' },
 };
 
+/** A run that failed: taken up again at the task it failed at, with what it had made, while its volume is kept. */
+function TakeUp({
+  id,
+  stands,
+  canAdd,
+  reload,
+}: {
+  id: string;
+  stands: NonNullable<RunFollowed['take_up']>;
+  canAdd: NonNullable<RunFollowed['can_add']>;
+  reload: () => void;
+}) {
+  const [adding, setAdding] = useState<string[]>([]);
+  const [keep, setKeep] = useState(true);
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!stands.can && !stands.why_not) return null;
+  const go = (held: boolean) => {
+    setPending(true);
+    setProblem(null);
+    postJson<unknown>(`runs/${id}/take-up`, { held, add: adding, keep: adding.length > 0 && keep })
+      .then(() => reload())
+      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'It could not be taken up.'))
+      .finally(() => setPending(false));
+  };
+  return (
+    <section className="grid gap-2 rounded-lg border border-border p-3" id="run-take-up">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-foreground">Take it up again</h2>
+        {stands.can ? (
+          <span className="ms-auto flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" disabled={pending} onClick={() => go(true)}>
+              Take it up, held
+            </Button>
+            <Button size="sm" variant="secondary" loading={pending} disabled={pending} onClick={() => go(false)}>
+              Take it up again at {stands.at}
+            </Button>
+          </span>
+        ) : null}
+      </div>
+      {stands.can ? (
+        <p className="text-[13px] text-muted-foreground">
+          The run failed at <span className={mono}>{stands.at}</span>. It can go on from there with everything it had made: nothing it did is done
+          again. Held, it waits before that step begins, so that a note, a change of the run or something for its
+          sandbox can be given it first; it goes on when you let it.
+          {stands.until ? (
+            <>
+              {' '}
+              What it made is kept until <When value={stands.until} />.
+            </>
+          ) : null}
+          {stands.times ? ` It was taken up again ${stands.times === 1 ? 'once' : `${stands.times} times`} already.` : ''}
+        </p>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">This run cannot be taken up again where it failed. {stands.why_not}</p>
+      )}
+      {stands.can && canAdd.length ? (
+        <div className="grid gap-1" id="run-take-up-add">
+          <p className="text-[12px] text-muted-foreground">
+            Add to its sandbox first, where the step failed for want of it. A step of its own adds it, then{' '}
+            <span className={mono}>{stands.at}</span> runs:
+          </p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {canAdd.map((entry) => (
+              <label key={entry.key} className="flex items-baseline gap-2 text-[13px]" title={entry.adds}>
+                <input
+                  type="checkbox"
+                  checked={adding.includes(entry.key)}
+                  onChange={(event) =>
+                    setAdding(event.target.checked ? [...adding, entry.key] : adding.filter((key) => key !== entry.key))
+                  }
+                />
+                {entry.title}
+              </label>
+            ))}
+            {adding.length ? (
+              <label className="flex items-baseline gap-2 text-[13px]">
+                <input type="checkbox" checked={keep} onChange={(event) => setKeep(event.target.checked)} />
+                Also for this project&rsquo;s next runs
+              </label>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {problem ? <Alert tone="destructive" title={problem} /> : null}
+    </section>
+  );
+}
+
 /** What whoever follows the run added, said and did; the pause; and a note for the next step. */
 function Followed({ id, followed, running, reload }: { id: string; followed: RunFollowed; running: boolean; reload: () => void }) {
   const [pending, setPending] = useState<string | null>(null);
@@ -1125,6 +1214,7 @@ function ChangeRun({
   const [commands, setCommands] = useState('');
   const [environment, setEnvironment] = useState('');
   const [title, setTitle] = useState('');
+  const [keep, setKeep] = useState(false);
   const catalogue = useResource<FlowCatalogue>(apiUrl('flows/catalogue'));
   const free = tasks.filter((entry) => !entry.under_way);
   const offered =
@@ -1167,6 +1257,7 @@ function ChangeRun({
     while (tasks.some((entry) => entry.id === `provide-${number}`)) number += 1;
     const given: Record<string, unknown> = {};
     if (adding.length) given.add = adding.join(', ');
+    if (adding.length && keep) given.keep = true;
     if (lines.length) given.commands = lines;
     if (environment.trim()) given.environment = environment.trim();
     if (title.trim()) given.title = title.trim();
@@ -1305,6 +1396,15 @@ function ChangeRun({
               </label>
             ))}
           </div>
+          {adding.length ? (
+            <label className="flex items-baseline gap-2 text-[13px]" id="run-provide-keep">
+              <input type="checkbox" checked={keep} onChange={(event) => setKeep(event.target.checked)} />
+              <span>
+                Also for this project&rsquo;s next runs
+                <span className="text-muted-foreground"> · they are given it after their installation, before a step has to find it missing</span>
+              </span>
+            </label>
+          ) : null}
           <Field>
             <FieldLabel>Anything else: commands, one a line</FieldLabel>
             <Textarea value={commands} onValueChange={setCommands} rows={2} maxRows={8} maxLength={4000} />
@@ -1352,6 +1452,7 @@ function ChangeRun({
               setNumber('');
               setStep('');
               setAdding([]);
+              setKeep(false);
               setCommands('');
               setEnvironment('');
               setTitle('');
@@ -1607,6 +1708,7 @@ function RunDetail({ id }: { id: string }) {
               </p>
             ) : null}
             {run.line ? <LinePlace id={id} line={run.line} running={running} reload={resource.reload} /> : null}
+            {run.state === 'failed' && run.followed?.take_up ? <TakeUp id={id} stands={run.followed.take_up} canAdd={(run.followed.can_add ?? []).filter((entry) => !(run.followed?.provided ?? []).some((had) => had.key === entry.key))} reload={resource.reload} /> : null}
             {run.followed ? <Followed id={id} followed={run.followed} running={running} reload={resource.reload} /> : null}
             {run.data.flow ? <RunGraph run={run} /> : null}
             {run.data.result ? <Produced run={run} result={run.data.result} /> : null}

@@ -173,6 +173,13 @@ export interface CommandCatalog {
   task_commands?: {name: string; flow: string | null; task: string; draft: boolean; commands: string[]}[];
 }
 /** What the platform may do with a project's changes without asking the administrator. */
+/** What a project's runs are given beyond the sandbox image. */
+export interface SandboxAdditions {
+  project: string;
+  kept: { key: string; title: string; adds: string; since: string | null; by: string | null; why: string | null; run: string | null }[];
+  can_add: { key: string; title: string; adds: string }[];
+}
+
 export interface WithoutAsking {
   project: string;
   publish_unasked: boolean;
@@ -1090,6 +1097,8 @@ export interface RunFollowed {
   /** What the run was given beyond the sandbox image, and what the platform can add by name. */
   provided?: { key: string; title: string; adds: string; at: string | null; service: boolean; own: boolean }[];
   can_add?: { key: string; title: string; adds: string }[];
+  /** A run that failed: whether it can be taken up again at the task it failed at, and until when. */
+  take_up?: { can: boolean; why_not: string | null; at: string | null; until: string | null; times: number };
   paused: { why: string; by: string; at: string | null } | null;
   /** The stage of each step, by its position: A, B, C or D. */
   stages: Record<string, string | null>;

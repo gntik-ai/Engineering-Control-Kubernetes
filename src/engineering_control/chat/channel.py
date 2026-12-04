@@ -41,6 +41,7 @@ from engineering_control.db.models import (
     ChatState,
     ModelBatch,
     ProviderAccount,
+    RunEvent,
     SandboxRun,
     SupervisorAction,
     SupervisorMessage,
@@ -69,6 +70,10 @@ HELP: Final = (
 STALE: Final = timedelta(minutes=2)
 # What waits and stops nothing: it is listed, and not counted as pressing.
 NOT_PRESSING: Final = ("unrouted", "undecided", "review_cases")
+# A run that waits for the administrator is told once when it begins to. While it still
+# waits it is told again after these times, and then once a day: nothing works on a run
+# that waits, and one message is easily missed.
+STILL_WAITS: Final = (timedelta(hours=2), timedelta(hours=8), timedelta(hours=24))
 # How often the bugs are looked at for a critical one that arrived.
 BUGS_EVERY: Final = timedelta(minutes=1)
 OUTCOMES: Final = {
@@ -93,6 +98,22 @@ class Transport(Protocol):
 
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def reminders_due(waited: timedelta) -> int:
+    """How many reminders a run that has waited that long is owed: one after each time
+    of :data:`STILL_WAITS`, then one for each further day."""
+    due = sum(1 for after in STILL_WAITS if waited >= after)
+    if due == len(STILL_WAITS):
+        due += int((waited - STILL_WAITS[-1]) / timedelta(hours=24))
+    return due
+
+
+def _long(waited: timedelta) -> str:
+    hours = int(waited.total_seconds() // 3600)
+    if hours < 48:
+        return _plural(hours, "hour", "hours")
+    return _plural(hours // 24, "day", "days")
 
 
 def _plural(count: int, one: str, many: str) -> str:
@@ -461,6 +482,11 @@ class ChatChannel:
                 continue
             await self.transport.send(self.administrator_id, text, buttons=buttons)
             sent += 1
+        for kind, ref, text in self._still_waiting(now):
+            if not self._told(kind, ref):
+                continue
+            await self.transport.send(self.administrator_id, text)
+            sent += 1
         # The digest: once on each day, at the first pass after its hour.
         if now.hour >= self.digest_hour and since < now - timedelta(hours=1):
             if self._told("digest", now.date().isoformat()):
@@ -480,6 +506,38 @@ class ChatChannel:
                 session.scalars(select(ChatDelivery.ref).where(ChatDelivery.kind == "bug_critical"))
             )
         return bug_numbers.critical(self.sessions, since, told)
+
+    def _still_waiting(self, now: datetime) -> list[tuple[str, str, str]]:
+        """A reminder for each run that still waits for the administrator. Only the
+        latest one a run is owed is sent: a channel that was off for a week says it once,
+        not seven times."""
+        told: list[tuple[str, str, str]] = []
+        with self.sessions() as session:
+            for run in session.scalars(
+                select(SandboxRun)
+                .where(SandboxRun.kind.in_(WORK_KINDS), SandboxRun.state == "waiting")
+                .order_by(SandboxRun.updated_at)
+                .limit(30)
+            ):
+                began = session.scalar(
+                    select(func.max(RunEvent.created_at)).where(
+                        RunEvent.run_id == run.id, RunEvent.kind == "waits"
+                    )
+                )
+                waited = now - _aware(began or run.updated_at)
+                due = reminders_due(waited)
+                if due == 0:
+                    continue
+                told.append(
+                    (
+                        "run_waits",
+                        f"{run.id}:{due}",
+                        f"Still waiting for you, for {_long(waited)}: **{run.title}**. "
+                        f"{run.detail or ''} Nothing works on it until you decide, and the "
+                        "time counts toward how long it takes." + self._link(f"run?id={run.id}"),
+                    )
+                )
+        return told
 
     def _news(self, since: datetime) -> list[tuple[str, str, str, list[tuple[str, str]] | None]]:
         news: list[tuple[str, str, str, list[tuple[str, str]] | None]] = []
@@ -579,6 +637,14 @@ class ChatChannel:
                     )
                 else:
                     text = f"A run failed: **{run.title}**. {run.detail or run.outcome or ''}"
+                    again = Runs._taking_up(session, run)
+                    if again["can"]:
+                        text += (
+                            f" It can be taken up again at {again['at']}, with what its "
+                            "steps made so far"
+                            + (f", until {again['until'][11:16]} UTC" if again.get("until") else "")
+                            + ": on its page, or tell me to."
+                        )
                 news.append(
                     (
                         "run",

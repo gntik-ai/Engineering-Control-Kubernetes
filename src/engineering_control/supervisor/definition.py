@@ -580,6 +580,43 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         modes=MODES,
     ),
     Tool(
+        "take_up_run",
+        "operate",
+        "Take a failed run up again where it failed",
+        "Let a run that failed go on at the step it failed at, with everything it had "
+        "made: its checkout, its change, what its steps found. Nothing is done twice. "
+        "Possible while get_run says so under take_up (the volume of a failed run is "
+        "kept for about a day). Prefer it to retry_run whenever the cause has passed or "
+        "was removed: an account that was limited, a sandbox that did not start, a model "
+        "that was not reached, something the sandbox lacked and has now. It waits for "
+        "the administrator when you are not sure, when the run was taken up twice "
+        "already, or when the reason it failed for is one that does not pass. With held "
+        "true the run is paused as it is taken up: give its step a note or other "
+        "settings first (add_run_note, amend_run), then resume_run. With add, what the "
+        "platform adds by name (playwright-chromium, postgres, redis) is added to its "
+        "sandbox by a step of its own before the step that failed, and the project "
+        "keeps it for its next runs: the way to go on after a step that was blocked "
+        "for want of it.",
+        _schema(
+            {
+                "run": _RUN,
+                "reason": _REASON,
+                "confidence": _CONFIDENCE,
+                "held": {
+                    "type": "boolean",
+                    "description": "Pause the run as it is taken up, to change it first.",
+                },
+                "add": {
+                    "type": "string",
+                    "description": "Names of the platform's list to add to the run's "
+                    "sandbox first, separated by commas.",
+                },
+            },
+            ("run", "reason", "confidence"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
         "extend_correction",
         "operate",
         "Try a delivery again with more rounds of correction",
@@ -711,8 +748,9 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "setting add names what the platform adds by itself (playwright-chromium, "
         "postgres, redis), which holds at once; commands (lines run in the repository's "
         "folder, which put programs in $PROVIDED_BIN), environment (NAME=value words) "
-        "and title add anything else, on the administrator's word. Read get_run_record "
-        "first.",
+        "and title add anything else, on the administrator's word. With keep true, the "
+        "project keeps what add names: its next runs are given it after their "
+        "installation. Read get_run_record first.",
         _schema(
             {
                 "run": _RUN,
@@ -1058,8 +1096,10 @@ DEFAULT_SKILLS: Final[tuple[dict[str, Any], ...]] = (
             "2. Name the cause and where it lies: with the account or the sandbox (it "
             "passes), with the item (it will fail again as written), or with the project "
             "(every item will fail until it is fixed).\n"
-            "3. Try again (retry_run) only for causes that pass. Never try again what "
-            "failed for the same reason twice.\n"
+            "3. For causes that pass, take the run up again where it failed "
+            "(take_up_run) while get_run says it can be: nothing it did is done twice. "
+            "Start it again from the beginning (retry_run) only when it cannot be taken "
+            "up. Never try again what failed for the same reason twice.\n"
             "4. Skip an item (skip_item) only when it cannot be worked on as written, and "
             "say in the reason what would have to change.\n"
             "5. When the cause is in the project, pause the queue that would repeat the "

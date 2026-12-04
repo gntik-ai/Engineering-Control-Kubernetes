@@ -131,6 +131,10 @@ class Settings(BaseSettings):
     ranker_threads: int = Field(default=4, ge=1, le=32)
     # How many steps may run in sandboxes at the same time, over all runs.
     sandbox_parallel_steps: int = Field(default=4, ge=1, le=32)
+    # For how many hours the volume of a run that failed is kept, so that the run can be
+    # taken up again where it failed (0: not at all), and of how many runs at most.
+    sandbox_failed_volume_hours: int = Field(default=24, ge=0, le=168)
+    sandbox_failed_volumes: int = Field(default=4, ge=0, le=20)
     sandbox_pull_secret: str = Field(
         default="engineering-control-registry", pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
     )

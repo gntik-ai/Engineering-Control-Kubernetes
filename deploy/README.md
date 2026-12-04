@@ -387,6 +387,16 @@ only, create, read and delete pods, read what they printed, and create and delet
 claims. It cannot read a Secret: a sandbox gets its account's sign-in because the pod names
 the Secret, not because the launcher has seen it.
 
+A run's volume is deleted when the run ends, with one exception: the volume of a run of
+work that failed is kept, so that the run can be taken up again where it failed. It is kept
+for 24 hours (`ENGINEERING_SANDBOX_FAILED_VOLUME_HOURS`, 0 to 168; 0 keeps none), and at
+most four are kept at a time, the newest (`ENGINEERING_SANDBOX_FAILED_VOLUMES`, 0 to 20).
+The launcher looks once a minute and deletes what is past either. With the defaults that is
+at most 40 GiB of the quota's 400 beyond what running runs hold. The launcher cannot list
+volume claims, so what is kept is written in the table `kept_volumes`; a claim whose row
+was lost (a database restored from an older copy) is not found by it and is deleted by
+hand: `kubectl -n <sandbox namespace> get pvc -l engineering-control/run`.
+
 At most four steps run at the same time, over all runs
 (`ENGINEERING_SANDBOX_PARALLEL_STEPS`); a step beyond that waits and says so. Behind that
 number the namespace has a quota (`deploy/sandboxes/quota.yaml`): six pods, 28 GiB of memory

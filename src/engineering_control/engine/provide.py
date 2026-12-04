@@ -240,6 +240,45 @@ def lacks(*, said: str = "", shown: str = "") -> list[dict[str, str]]:
     return found
 
 
+# How an agent says that it left tests out, where its answer does not list them as skipped.
+_NOT_RUN: Final = re.compile(
+    r"\b(skipp(ed|ing)|not run|did not run|didn't run|could not run|couldn't run|"
+    r"unable to run|cannot run|can't run|were not executed|was not executed|not executed|"
+    r"left to (the )?(ci|pipeline)|ci (runs|will run|covers))\b",
+    re.IGNORECASE,
+)
+# The texts of an agent's answer that say what it did and what it left.
+_SAYS: Final = ("summary", "blocked_reason", "risk", "report", "notes")
+
+
+def passed_over(answer: Any) -> list[dict[str, str]]:
+    """What the catalogue can add that an agent, having done its task, says it left
+    tests out for: it lists tests as skipped, or says that it did not run them, and
+    names the lack in its own words. Each with the words that show it."""
+    if not isinstance(answer, dict):
+        return []
+    skipped = [
+        str(test.get("command") or "")
+        for test in answer.get("tests") or []
+        if isinstance(test, dict) and str(test.get("status") or "").upper() == "SKIPPED"
+    ]
+    said = " ".join(str(answer.get(key) or "") for key in _SAYS)
+    if not skipped and _NOT_RUN.search(said) is None:
+        return []
+    return lacks(said=f"{said} {' '.join(skipped)}")
+
+
+def additions_of(kept: Any) -> list[str]:
+    """The entries of the catalogue a project keeps for its runs, each once, in the
+    order they were kept. What the catalogue no longer has is passed over."""
+    keys: list[str] = []
+    for entry in kept if isinstance(kept, list) else ():
+        key = str(entry.get("key") if isinstance(entry, dict) else entry or "")
+        if key in CATALOGUE and key not in keys:
+            keys.append(key)
+    return keys[:AT_MOST]
+
+
 def keys_of(line: Any) -> list[str]:
     """The entries of the catalogue a setting names, each once, in the order named."""
     keys: list[str] = []

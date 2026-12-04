@@ -474,6 +474,10 @@ class ProjectRecord(UUIDPrimaryKey, Timestamps, Base):
     # What the platform may do with a change of the project without asking (migration
     # 0118): ``publish_unasked`` and ``merge_unasked``. Not set: it asks for both.
     unasked: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # What the sandboxes of the project's runs are given beyond the image (migration
+    # 0122): entries of the platform's list, each with ``key``, since when and the run
+    # that showed the lack. A run adds them after its installation.
+    sandbox_additions: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     __table_args__ = (CheckConstraint("origin IN ('registry', 'console')", name="origin"),)
 
 
@@ -3274,6 +3278,19 @@ class RunAmendment(UUIDPrimaryKey, Timestamps, Base):
     used_position: Mapped[int | None] = mapped_column(Integer)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     taken_back_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class KeptVolume(UUIDPrimaryKey, Timestamps, Base):
+    """The volume of a run that failed, kept for a while (migration 0122) so that the run
+    can be taken up again at the step it failed at, with what it had made. The launcher
+    lets it go when its time is up, when its run is gone, or when the run was taken up."""
+
+    __tablename__ = "kept_volumes"
+    claim: Mapped[str] = mapped_column(String(63))
+    # Not a foreign key: the volume is still there to be let go when its run is deleted.
+    run_id: Mapped[UUID] = mapped_column(Uuid, index=True)
+    kept_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("claim", name="uq_kept_volumes_claim"),)
 
 
 class WorkQueue(UUIDPrimaryKey, Timestamps, Base):
