@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any, Final
 
 from sqlalchemy import select
@@ -648,6 +649,34 @@ class RelatedTests:
         )
 
 
+# What a test says when it could not reach another host from a sandbox that has no
+# network: the name was not resolved, or there was no way out.
+NO_NETWORK: Final = re.compile(
+    r"getaddrinfo (?:EAI_AGAIN|ENOTFOUND)(?: (?P<node>[\w.-]+))?"
+    r"|Could not resolve host:? ?(?P<curl>[\w.-]+)?"
+    r"|Temporary failure in name resolution"
+    r"|Name or service not known"
+    r"|ENETUNREACH|Network is unreachable"
+)
+
+
+def needs_network(entries: list[dict[str, Any]]) -> list[str] | None:
+    """The hosts the failed tests could not reach, when every one of them failed for
+    want of the network; nothing when one of them failed for another reason. A bug's
+    test is run without a network, so such a failure says nothing of the bug: it fails
+    before the fix and after it alike."""
+    hosts: list[str] = []
+    for entry in entries:
+        found = list(NO_NETWORK.finditer(str(entry.get("said") or "")))
+        if not found:
+            return None
+        for match in found:
+            host = (match.group("node") or match.group("curl") or "").strip(".")
+            if host and host not in hosts:
+                hosts.append(host)
+    return hosts if entries else None
+
+
 class BugTest:
     """Run the tests the run wrote for its bug. Before the fix they have to fail: that is
     what shows the bug. After it they have to pass. Which files they are is found the
@@ -740,6 +769,32 @@ class BugTest:
             for entry in failed
         ]
         bug = {**known, "tests": files, "by": "commands" if whole else "tests"}
+        unreachable = None if whole else needs_network(failed)
+        if unreachable is not None:
+            # Not the bug and not the fix: the test asks another host, and there is none
+            # to ask here. Taken as "fails" it showed a bug that was never looked at, and
+            # after the fix it sent the change back round after round.
+            where = f" ({', '.join(unreachable[:3])})" if unreachable else ""
+            return Done(
+                "none",
+                "needs_network",
+                _words(
+                    f"The bug's test needs the network{where}, and the platform runs a "
+                    "bug's test in a sandbox that has none: "
+                    + (
+                        "whether the fix makes it pass could not be checked here."
+                        if fixing
+                        else "it cannot show the bug here. A test that reaches no other "
+                        "host is needed."
+                    ),
+                    600,
+                ),
+                output=found,
+                data={
+                    "bug": {**bug, "network": unreachable, **({} if fixing else {"shown": False})}
+                },
+                given={"failures": failures},
+            )
         if fixing:
             if failed:
                 return Done(

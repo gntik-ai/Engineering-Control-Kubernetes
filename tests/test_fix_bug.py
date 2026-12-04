@@ -191,6 +191,56 @@ def test_the_bugs_test_has_to_fail_before_the_fix_and_pass_after_it() -> None:
     assert "make lint" not in broke.detail
 
 
+# What Falcone's run of #2095 said on 4 December 2026: the test ran the dependency audit.
+NO_WAY_OUT = (
+    "not ok 1 - dependency audit exits successfully\n"
+    " WARN  post https://registry.npmjs.org/-/npm/v1/security/audits error (EAI_AGAIN). "
+    "Will retry in 10 seconds. 2 retries left.\n"
+    "FetchError: request to https://registry.npmjs.org/-/npm/v1/security/audits failed, "
+    "reason: getaddrinfo EAI_AGAIN registry.npmjs.org\n"
+)
+
+
+def test_a_test_that_fails_for_want_of_the_network_shows_nothing() -> None:
+    found = {
+        "changed": ["tests/unit/dependency-audit.test.mjs"],
+        "tests": [{"path": "tests/unit/dependency-audit.test.mjs", "why": "it was changed"}],
+        "unrunnable": [],
+        "whole": False,
+    }
+    line = "node --test tests/unit/dependency-audit.test.mjs"
+    offline = {**_group(1, line), "said": NO_WAY_OUT}
+    # Before the fix: it does not fail for the bug. Taken as a failure it "showed" the
+    # bug, and the fix that followed could never make it pass.
+    shown = _concluded("fail", {}, {**found, "ran": [offline], "passed": False})
+    assert (shown.outcome, shown.label) == ("none", "needs_network")
+    assert shown.data["bug"]["shown"] is False
+    assert shown.data["bug"]["network"] == ["registry.npmjs.org"]
+    assert "needs the network (registry.npmjs.org)" in shown.detail
+    assert "A test that reaches no other host is needed." in shown.detail
+    # After the fix: not "still failing", which sent the change back round after round.
+    known = {"bug": {"tests": ["tests/unit/dependency-audit.test.mjs"], "shown": True}}
+    after = _concluded("pass", known, {**found, "ran": [offline], "passed": False})
+    assert (after.outcome, after.label) == ("none", "needs_network")
+    assert "could not be checked here" in after.detail and "fixed" not in after.data["bug"]
+    # One test that fails for another reason is a failure like any other.
+    mixed = _concluded("pass", known, {**found, "ran": [offline, _group(1)], "passed": False})
+    assert (mixed.outcome, mixed.label) == ("fails", "still_failing")
+    # Other ways of saying it.
+    for said in (
+        "curl: (6) Could not resolve host: api.example.com",
+        "socket.gaierror: [Errno -3] Temporary failure in name resolution",
+        "Error: getaddrinfo ENOTFOUND example.org",
+        "connect ENETUNREACH 10.0.0.1:443",
+    ):
+        one = _concluded("fail", {}, {**found, "ran": [{**_group(1), "said": said}]})
+        assert one.label == "needs_network", said
+    # The flow's instruction says where the test will be run.
+    reproduce = BUILTIN["fix-bug"].node("reproduce")
+    assert reproduce is not None
+    assert "in a sandbox that has no network" in reproduce.params["instruction"]
+
+
 def test_the_task_asks_for_the_runs_own_tests_and_the_projects_commands() -> None:
     import json
 
