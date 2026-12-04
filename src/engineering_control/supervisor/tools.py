@@ -71,10 +71,11 @@ from engineering_control.flow_library import DELIVER, WORK_KINDS
 from engineering_control.github_app import GitHubApp, GitHubAppError
 from engineering_control.sandbox.deliver import ROUNDS_CEILING, rounds_of, toolchain_for
 from engineering_control.sandbox.queues import Queues
-from engineering_control.sandbox.runs import Runs
+from engineering_control.sandbox.runs import Runs, pause_of
 from engineering_control.supervisor import advice, queue_making
 from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.definition import TOOLS
+from engineering_control.supervisor.following import Following
 from engineering_control.supervisor.learning import ProcessLearning, delivery_brief, draft_issue
 from engineering_control.supervisor.operations import Operations
 from engineering_control.supervisor.reviews import ReviewHistory
@@ -343,6 +344,8 @@ class Toolbox:
         answer = await self._read(name, arguments)
         if thread and name in ("get_run", "get_queue"):
             self._target(scope, answer.get("project"))
+        elif thread and name == "get_run_record":
+            self._target(scope, (answer.get("run") or {}).get("project"))
         elif thread and name in ("get_inbox", "list_projects"):
             return [row for row in answer if row.get("project") in (projects or [])]
         elif thread and name == "list_flows":
@@ -796,6 +799,10 @@ class Toolbox:
                 }
                 for run in listing["items"]
             ]
+        if name == "get_run_record":
+            return Following(self.sessions, self.flows.document).record(
+                _uuid(arguments.get("run"), "a run")
+            )
         if name == "get_run":
             run = self.runs.get(_uuid(arguments.get("run"), "a run"))
             wanted = arguments.get("log_of_step")
@@ -1352,6 +1359,49 @@ class Toolbox:
                 project=project,
                 confirm=confirm,
             )
+        if name in ("add_run_note", "take_back_run_note", "pause_run", "resume_run"):
+            run = self.runs.get(_uuid(arguments.get("run"), "a run"))
+            if run["kind"] not in WORK_KINDS:
+                raise ProjectInvalid("Only a run of work on a project is followed this way")
+            title = _words(run["title"], 160)
+            paused = pause_of(run.get("data"))
+            if name == "add_run_note":
+                if run["state"] not in ("queued", "running", "waiting"):
+                    raise ProjectConflict(f"The run has already ended ({run['state']})")
+                note = str(arguments.get("note") or "").strip()
+                if len(note) < 8:
+                    raise ProjectInvalid("Write the note")
+                where = (
+                    f"the step {_words(arguments.get('step'), 40)}"
+                    if arguments.get("step")
+                    else "the next step"
+                )
+                return Intent(
+                    f"Add a note for {where} of the run “{title}”: {_words(note, 300)}",
+                    project=run["project"],
+                )
+            if name == "take_back_run_note":
+                _uuid(arguments.get("note"), "a note")
+                return Intent(f"Take back a note of the run “{title}”.", project=run["project"])
+            if name == "pause_run":
+                if run["state"] not in ("queued", "running"):
+                    raise ProjectConflict(f"The run is {run['state']}: there is nothing to pause")
+                if paused is not None:
+                    raise ProjectConflict("The run is paused already")
+                return Intent(
+                    f"Pause the run “{title}” at the end of its step: "
+                    f"{_words(arguments.get('reason'), 240)}",
+                    project=run["project"],
+                )
+            if paused is None:
+                raise ProjectConflict("The run is not paused")
+            return Intent(
+                f"Let the run “{title}” go on.",
+                project=run["project"],
+                confirm=None
+                if paused.get("by") == "supervisor"
+                else "The administrator paused this run.",
+            )
         if name == "cancel_run":
             run = self.runs.get(_uuid(arguments.get("run"), "a run"))
             if run["kind"] not in WORK_KINDS:
@@ -1616,6 +1666,30 @@ class Toolbox:
                 by="supervisor",
             )
             return {"project": paused["project"], "paused": True}
+        if name == "add_run_note":
+            noted = self.runs.add_note(
+                UUID(str(arguments["run"])),
+                text=str(arguments["note"]),
+                by="supervisor",
+                why=_words(arguments.get("reason"), 600),
+                step=str(arguments.get("step") or "").strip() or None,
+            )
+            return {"note": noted["id"], "for_step": noted["step"] or "the next step"}
+        if name == "take_back_run_note":
+            taken = self.runs.take_back_note(
+                UUID(str(arguments["run"])), UUID(str(arguments["note"]))
+            )
+            return {"note": taken["id"], "taken_back": True}
+        if name == "pause_run":
+            held = self.runs.pause(
+                UUID(str(arguments["run"])),
+                why=_words(arguments.get("reason"), 600),
+                by="supervisor",
+            )
+            return {"run": held["id"], "paused": True}
+        if name == "resume_run":
+            going = self.runs.resume(UUID(str(arguments["run"])), by="supervisor")
+            return {"run": going["id"], "paused": False}
         if name == "cancel_run":
             run_to_stop = UUID(str(arguments["run"]))
             if self.runs.get(run_to_stop)["state"] == "waiting":

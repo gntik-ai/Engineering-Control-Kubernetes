@@ -719,6 +719,7 @@ export interface InboxEntry {
     | 'incident'
     | 'project_paused'
     | 'lane_still'
+    | 'run_paused'
     | 'sync_failed'
     | 'section_without_flow'
     | 'unrouted'
@@ -878,7 +879,7 @@ export interface SupervisorDefinition {
   /** How hard the model reasons, by provider. Not named: the model's own level. */
   efforts: Record<string, string>;
   /** Whether it looks at failed and stuck work by itself, and how often within an hour. */
-  operations: { enabled: boolean; per_hour: number };
+  operations: { enabled: boolean; per_hour: number; /** Whether it follows every run. */ follow?: boolean };
   note: string | null;
   saved_at: string | null;
   /** Whether it answers: in force, being tried on its written cases, failed on one, or set aside. */
@@ -1052,6 +1053,38 @@ export interface RunResult {
 }
 
 /** Work done in sandboxes: trying an account, delivering an item, auditing, looking for enhancements. */
+/** What whoever follows a run added, said and did about it. */
+export interface RunFollowed {
+  paused: { why: string; by: string; at: string | null } | null;
+  /** The stage of each step, by its position: A, B, C or D. */
+  stages: Record<string, string | null>;
+  rounds: { used: number; usual_most: number | null; read_from_runs: number };
+  notes: {
+    id: string;
+    at: string | null;
+    by: string;
+    for_step: string | null;
+    about: number | null;
+    text: string;
+    why: string | null;
+    told_to: number | null;
+    taken_back: boolean;
+  }[];
+  said: {
+    id: string;
+    at: string | null;
+    kind: string;
+    state: string;
+    moment: string | null;
+    step: string | null;
+    position: number | null;
+    summary: string;
+    diagnosis: string | null;
+    confidence: string | null;
+  }[];
+  actions: { id: string; at: string | null; tool: string; what: string | null; reason: string | null; outcome: string; detail: string | null }[];
+}
+
 /** A run's calls to models that are out or wait, and what was said of its turn. */
 export interface RunLine {
   mark: 'front' | 'held' | null;
@@ -1086,6 +1119,8 @@ export interface Run {
   usage?: RunUsage | null;
   /** Where the run stands in the line of calls to models. */
   line?: RunLine | null;
+  /** For a run of work: what whoever follows it added, said and did. */
+  followed?: RunFollowed | null;
   data: {
     repository?: string;
     branch?: string;

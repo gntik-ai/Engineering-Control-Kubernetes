@@ -364,6 +364,19 @@ class PlainChangeInput(DashboardModel):
     csrf_token: str = Field(min_length=20, max_length=200)
 
 
+class RunPauseInput(PlainChangeInput):
+    """Why a run is held at the end of its step."""
+
+    why: str = Field(min_length=8, max_length=600)
+
+
+class RunNoteInput(PlainChangeInput):
+    """A note for a step of a run that has not begun."""
+
+    text: str = Field(min_length=8, max_length=1200)
+    step: str | None = Field(default=None, max_length=40)
+
+
 class BugFixInput(PlainChangeInput):
     # The flow that is tried beside the section's own runs for the bug.
     candidate: bool = False

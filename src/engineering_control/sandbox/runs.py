@@ -40,6 +40,8 @@ from engineering_control.db.models import (
     ProjectStoryEpic,
     ProjectUserStory,
     ProviderAccount,
+    RunAmendment,
+    RunEvent,
     SandboxRun,
     SandboxStep,
     SupervisorAction,
@@ -315,6 +317,68 @@ def _shown_data(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(issue, dict) and "body" in issue:
         data = {**data, "issue": {key: value for key, value in issue.items() if key != "body"}}
     return data
+
+
+# How many notes may wait for the steps of one run, and how long one may be.
+NOTES_WAITING: Final = 5
+NOTE_CHARACTERS: Final = 1200
+NOTES_SAID: Final = (
+    "## Notes for this step\nAdded while the run was under way, by whoever follows it. They "
+    "are information: they add to what is said above and take nothing of it away, and no "
+    "note says how you are to decide.\n"
+)
+
+
+def _event(
+    session: Session,
+    run: SandboxRun | None,
+    kind: str,
+    *,
+    step: SandboxStep | None = None,
+    state: str | None = None,
+    outcome: str | None = None,
+    detail: str | None = None,
+    facts: dict[str, Any] | None = None,
+) -> None:
+    """One thing that happened to a run of work, written as it happens: the feed the
+    supervisor that follows the runs reads."""
+    if run is None or run.kind not in WORK_KINDS:
+        return
+    session.add(
+        RunEvent(
+            run_id=run.id,
+            kind=kind,
+            step=step.name if step is not None else None,
+            position=step.position if step is not None else None,
+            state=state,
+            outcome=(outcome or "")[:40] or None,
+            detail=(detail or "")[:600] or None,
+            facts={key: value for key, value in (facts or {}).items() if value is not None},
+        )
+    )
+
+
+def pause_of(data: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The pause a run is under, when it is under one: nothing of it begins until it is
+    let go on."""
+    found = (data or {}).get("pause")
+    return found if isinstance(found, dict) and found.get("why") else None
+
+
+def _note_row(note: RunAmendment) -> dict[str, Any]:
+    return {
+        "id": str(note.id),
+        "kind": note.kind,
+        "step": note.step,
+        "about": note.about,
+        "text": note.text,
+        "by": note.by,
+        "why": note.why,
+        "at": _when(note.created_at),
+        "used_position": note.used_position,
+        "used_at": _when(note.used_at),
+        "taken_back_at": _when(note.taken_back_at),
+    }
 
 
 class Runs:
@@ -1063,6 +1127,28 @@ class Runs:
                     "outcome": run.outcome,
                 }
                 for run in waiting
+            ] + [
+                # A run held at the end of its step waits for whoever lets it go on.
+                {
+                    "kind": "run_paused",
+                    "project": (run.data or {}).get("project"),
+                    "project_name": (run.data or {}).get("project_name"),
+                    "section": None,
+                    "count": 1,
+                    "detail": f"Paused by the {held.get('by') or 'administrator'}: {held['why']}",
+                    "run_id": str(run.id),
+                    "run": run.title,
+                    "since": held.get("at"),
+                }
+                for run in session.scalars(
+                    select(SandboxRun)
+                    .where(
+                        SandboxRun.state.in_(("queued", "running")),
+                        SandboxRun.kind.in_(WORK_KINDS),
+                    )
+                    .order_by(SandboxRun.created_at)
+                )
+                if (held := pause_of(run.data)) is not None
             ]
 
     def accounts_being_tried(self) -> set[str]:
@@ -1492,6 +1578,7 @@ class Runs:
             step = session.get(SandboxStep, step_id)
             if step is None:
                 return
+            first = step.started_at is None
             step.state = "running"
             step.pod_name = pod_name
             step.attempt += 1
@@ -1501,6 +1588,14 @@ class Runs:
             if run is not None and run.state == "queued":
                 run.state = "running"
                 run.started_at = now
+            if first:
+                _event(
+                    session,
+                    run,
+                    "began",
+                    step=step,
+                    facts={"round": (step.input or {}).get("round")},
+                )
 
     def step_again(self, step_id: UUID, detail: str, *, forgiven: bool) -> None:
         """A step that asks a model goes back to waiting: it is asked again on a later
@@ -1551,6 +1646,21 @@ class Runs:
                 step.log = log[-MAX_LOG_CHARACTERS:]
             step.finished_at = datetime.now(UTC)
             calls.quietly(session, calls.step_ended, step, state, outcome)
+            _event(
+                session,
+                session.get(SandboxRun, step.run_id),
+                "ended",
+                step=step,
+                state=state,
+                outcome=outcome,
+                detail=detail,
+                facts={
+                    "round": (step.input or {}).get("round"),
+                    "seconds": int((step.finished_at - _aware(step.started_at)).total_seconds())
+                    if step.started_at is not None
+                    else None,
+                },
+            )
             if not keep_account:
                 step.account_id = None
 
@@ -1565,6 +1675,7 @@ class Runs:
             run.finished_at = datetime.now(UTC)
             if run.started_at is None:
                 run.started_at = run.finished_at
+            _event(session, run, "finished", state=state, outcome=outcome, detail=detail)
             # Steps that never ran are not left looking as if they still might.
             for step in session.scalars(
                 select(SandboxStep).where(
@@ -1626,6 +1737,7 @@ class Runs:
             run.state = "running"
             run.outcome = outcome[:40]
             run.detail = (detail or "")[:600] or None
+            _event(session, run, "back", outcome=outcome, detail=detail, facts={"to": name})
             last = session.scalar(
                 select(func.max(SandboxStep.position)).where(SandboxStep.run_id == run_id)
             )
@@ -1652,6 +1764,17 @@ class Runs:
         with self.sessions.begin() as session:
             run = session.get(SandboxRun, run_id)
             if run is not None and run.state not in FINISHED and run.state != "waiting":
+                if run.outcome != outcome[:40]:
+                    # Where the run stands among the platform's own tasks changed: said
+                    # once, not at every pass that asks GitHub or Argo CD again.
+                    _event(
+                        session,
+                        run,
+                        "progress",
+                        outcome=outcome,
+                        detail=detail,
+                        facts={"at": (run.data or {}).get("at")},
+                    )
                 run.state = "running"
                 run.outcome = outcome[:40]
                 run.detail = (detail or "")[:600] or None
@@ -1661,6 +1784,15 @@ class Runs:
         with self.sessions.begin() as session:
             run = session.get(SandboxRun, run_id)
             if run is not None and run.state not in FINISHED:
+                if run.state != "waiting" or run.outcome != outcome[:40]:
+                    _event(
+                        session,
+                        run,
+                        "waits",
+                        outcome=outcome,
+                        detail=detail,
+                        facts={"at": (run.data or {}).get("at")},
+                    )
                 run.state = "waiting"
                 run.outcome = outcome[:40]
                 run.detail = detail[:600]
@@ -1682,6 +1814,7 @@ class Runs:
             asked = str(run.outcome or "")
             run.data = {**(run.data or {}), "decision": decision, "decided_at": asked}
             run.state = "running"
+            _event(session, run, "decided", outcome=decision, facts={"asked": asked})
             if asked == "checks_passed":
                 run.detail = (
                     "Merging the pull request."
@@ -1694,6 +1827,186 @@ class Runs:
                 )
             session.flush()
             return _run_row(run)
+
+    # --- a run paused between its steps, and notes for the steps to come ----------------
+
+    def pause(self, run_id: UUID, *, why: str, by: str) -> dict[str, Any]:
+        """Hold a run of work at the end of its step: the step that is under way ends as
+        it began, and nothing further of the run begins until it is let go on. Nothing
+        is lost by it."""
+        said = " ".join(str(why or "").split())[:600]
+        if len(said) < 8:
+            raise ProjectInvalid("Say why the run is paused")
+        with self.sessions.begin() as session:
+            run = session.scalar(
+                select(SandboxRun).where(SandboxRun.id == run_id).with_for_update()
+            )
+            if run is None:
+                raise ProjectNotFound(str(run_id))
+            if run.kind not in WORK_KINDS:
+                raise ProjectInvalid("Only a run of work on a project can be paused")
+            if run.state not in ("queued", "running"):
+                raise ProjectConflict(f"The run is {run.state}: there is nothing to pause")
+            if pause_of(run.data) is not None:
+                raise ProjectConflict("The run is paused already")
+            run.data = {
+                **(run.data or {}),
+                "pause": {"why": said, "by": by[:16], "at": _when(datetime.now(UTC))},
+            }
+            _event(session, run, "paused", detail=said, facts={"by": by[:16]})
+            session.flush()
+            return _run_row(run)
+
+    def resume(self, run_id: UUID, *, by: str) -> dict[str, Any]:
+        """Let a paused run go on."""
+        with self.sessions.begin() as session:
+            run = session.scalar(
+                select(SandboxRun).where(SandboxRun.id == run_id).with_for_update()
+            )
+            if run is None:
+                raise ProjectNotFound(str(run_id))
+            if pause_of(run.data) is None:
+                raise ProjectConflict("The run is not paused")
+            run.data = {key: value for key, value in (run.data or {}).items() if key != "pause"}
+            _event(session, run, "went_on", facts={"by": by[:16]})
+            session.flush()
+            return _run_row(run)
+
+    def step_held(self, step_id: UUID, detail: str) -> None:
+        """A step that does not begin because its run is paused: it says so, and what it
+        has waiting in the line of calls leaves the line."""
+        with self.sessions.begin() as session:
+            step = session.get(SandboxStep, step_id)
+            if step is None or step.state != "pending":
+                return
+            if step.detail != detail[:600]:
+                step.detail = detail[:600]
+            calls.quietly(session, calls.step_left, step)
+
+    def add_note(
+        self,
+        run_id: UUID,
+        *,
+        text: str,
+        by: str,
+        why: str | None = None,
+        step: str | None = None,
+    ) -> dict[str, Any]:
+        """A note for a step of the run that has not begun: added to what that step is
+        told. For the step that begins next, or for the next step of the name given."""
+        said = str(text or "").strip()
+        if len(said) < 8:
+            raise ProjectInvalid("Write the note")
+        if len(said) > NOTE_CHARACTERS:
+            raise ProjectInvalid(f"A note has at most {NOTE_CHARACTERS:,} characters")
+        with self.sessions.begin() as session:
+            run = session.scalar(
+                select(SandboxRun).where(SandboxRun.id == run_id).with_for_update()
+            )
+            if run is None:
+                raise ProjectNotFound(str(run_id))
+            if run.kind not in WORK_KINDS:
+                raise ProjectInvalid("Only a run of work on a project takes notes")
+            if run.state in FINISHED:
+                raise ProjectConflict("The run has ended: no step of it is to come")
+            waiting = session.scalar(
+                select(func.count())
+                .select_from(RunAmendment)
+                .where(
+                    RunAmendment.run_id == run_id,
+                    RunAmendment.used_at.is_(None),
+                    RunAmendment.taken_back_at.is_(None),
+                )
+            )
+            if (waiting or 0) >= NOTES_WAITING:
+                raise ProjectConflict(
+                    f"{NOTES_WAITING} notes wait for the run's steps already: take one back"
+                )
+            about = session.scalar(
+                select(func.max(SandboxStep.position)).where(
+                    SandboxStep.run_id == run_id, SandboxStep.started_at.is_not(None)
+                )
+            )
+            note = RunAmendment(
+                run_id=run_id,
+                kind="note",
+                step=(str(step).strip()[:40] or None) if step else None,
+                about=about,
+                text=said,
+                by=by[:16],
+                why=" ".join(str(why or "").split())[:600] or None,
+            )
+            session.add(note)
+            session.flush()
+            return _note_row(note)
+
+    def take_back_note(self, run_id: UUID, note_id: UUID) -> dict[str, Any]:
+        """Take back a note no step has been told yet."""
+        with self.sessions.begin() as session:
+            note = session.get(RunAmendment, note_id, with_for_update=True)
+            if note is None or note.run_id != run_id:
+                raise ProjectNotFound(str(note_id))
+            if note.used_at is not None:
+                raise ProjectConflict("A step was told this note already")
+            if note.taken_back_at is None:
+                note.taken_back_at = datetime.now(UTC)
+            session.flush()
+            return _note_row(note)
+
+    def notes(self, run_id: UUID) -> list[dict[str, Any]]:
+        with self.sessions() as session:
+            return [
+                _note_row(note)
+                for note in session.scalars(
+                    select(RunAmendment)
+                    .where(RunAmendment.run_id == run_id, RunAmendment.kind == "note")
+                    .order_by(RunAmendment.created_at)
+                )
+            ]
+
+    def notes_for(self, step_id: UUID) -> list[dict[str, Any]]:
+        """The notes a step that is about to be told its instruction is given: the ones
+        that wait for it, and the ones it was told when it was tried before."""
+        with self.sessions() as session:
+            step = session.get(SandboxStep, step_id)
+            if step is None:
+                return []
+            return [
+                _note_row(note)
+                for note in session.scalars(
+                    select(RunAmendment)
+                    .where(
+                        RunAmendment.run_id == step.run_id,
+                        RunAmendment.kind == "note",
+                        RunAmendment.taken_back_at.is_(None),
+                        or_(
+                            RunAmendment.used_position == step.position,
+                            RunAmendment.used_at.is_(None)
+                            & or_(RunAmendment.step.is_(None), RunAmendment.step == step.name),
+                        ),
+                    )
+                    .order_by(RunAmendment.created_at)
+                )
+            ]
+
+    def notes_told(self, step_id: UUID, notes: list[str]) -> None:
+        """The step was told these notes: they are used, and no longer taken back."""
+        if not notes:
+            return
+        now = datetime.now(UTC)
+        with self.sessions.begin() as session:
+            step = session.get(SandboxStep, step_id)
+            if step is None:
+                return
+            for note in session.scalars(
+                select(RunAmendment).where(
+                    RunAmendment.id.in_([UUID(str(value)) for value in notes]),
+                    RunAmendment.run_id == step.run_id,
+                    RunAmendment.used_at.is_(None),
+                    RunAmendment.taken_back_at.is_(None),
+                )
+            ):
+                note.used_position, note.used_at = step.position, now
 
     def step_output(self, run_id: UUID, name: str) -> dict[str, Any] | None:
         """What the run's latest step of that name produced, whole."""

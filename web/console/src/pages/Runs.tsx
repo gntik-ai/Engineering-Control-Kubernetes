@@ -28,10 +28,11 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Textarea,
 } from '@gntik-ai/ui';
 import { ArrowLeft, Bot, CircleSlash, GitBranch, Trash2 } from '@gntik-ai/icons';
 import { useEffect, useState } from 'react';
-import { apiUrl, postJson, useResource, type Listing, type Run, type RunLine, type RunResult, type RunStep } from '../api';
+import { apiUrl, postJson, useResource, type Listing, type Run, type RunFollowed, type RunLine, type RunResult, type RunStep } from '../api';
 import { Confirm } from '../confirm';
 import { LoadError, ProjectFilter, RefreshButton, Rows, TableFrame, When, mono } from '../parts';
 import { BatchesCard } from './Batches';
@@ -802,6 +803,244 @@ function LinePlace({ id, line, running, reload }: { id: string; line: RunLine; r
   );
 }
 
+const STAGE_SAYS: Record<string, string> = {
+  A: 'whether the bug shows',
+  B: 'the fix, made and checked',
+  C: 'the pull request and its checks',
+  D: 'the deployment and the last check',
+};
+const MOMENT_SAYS: Record<string, string> = {
+  stage: 'End of a stage',
+  answer: 'Not the expected answer',
+  rounds: 'More rounds than usual',
+  slow: 'Longer than usual',
+};
+const ACTION_SAYS: Record<string, { label: string; tone: Tone }> = {
+  applied: { label: 'Done', tone: 'success' },
+  pending: { label: 'Waits for you', tone: 'warning' },
+  accepted: { label: 'Accepted', tone: 'success' },
+  rejected: { label: 'Dismissed', tone: 'neutral' },
+  refused: { label: 'Refused by a rule', tone: 'destructive' },
+  failed: { label: 'Failed', tone: 'destructive' },
+};
+
+/** What whoever follows the run added, said and did; the pause; and a note for the next step. */
+function Followed({ id, followed, running, reload }: { id: string; followed: RunFollowed; running: boolean; reload: () => void }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pausing, setPausing] = useState(false);
+  const [why, setWhy] = useState('');
+  const [noting, setNoting] = useState(false);
+  const [note, setNote] = useState('');
+  const { paused, notes, said, actions, rounds } = followed;
+  if (!running && !paused && notes.length === 0 && said.length === 0 && actions.length === 0) return null;
+  const send = (key: string, path: string, body?: Record<string, unknown>, then?: () => void) => {
+    setPending(key);
+    setProblem(null);
+    postJson(path, body)
+      .then(() => {
+        then?.();
+        reload();
+      })
+      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'It could not be changed.'))
+      .finally(() => setPending(null));
+  };
+  const waiting = notes.filter((entry) => entry.told_to === null && !entry.taken_back);
+  return (
+    <section className="grid gap-2 rounded-lg border border-border p-3" id="run-followed">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-foreground">Following this run</h2>
+        {paused ? (
+          <Badge tone="warning" size="sm">
+            Held at the end of its step
+          </Badge>
+        ) : null}
+        <span className="text-[13px] text-muted-foreground">
+          {rounds.used > 1
+            ? `Round ${rounds.used}` +
+              (rounds.usual_most !== null ? `; the last ${rounds.read_from_runs} runs of its flow that ended well used at most ${rounds.usual_most}.` : '.')
+            : ''}
+        </span>
+        <span className="ms-auto inline-flex flex-wrap gap-1.5">
+          {paused ? (
+            <Button size="sm" variant="secondary" loading={pending === 'resume'} disabled={pending !== null} onClick={() => send('resume', `runs/${id}/resume`)}>
+              Let it go on
+            </Button>
+          ) : running ? (
+            <Button size="sm" variant="secondary" disabled={pending !== null} onClick={() => setPausing(!pausing)}>
+              Pause at the end of its step
+            </Button>
+          ) : null}
+          {running ? (
+            <Button size="sm" variant="secondary" disabled={pending !== null} onClick={() => setNoting(!noting)}>
+              Add a note for the next step
+            </Button>
+          ) : null}
+        </span>
+      </div>
+      {paused ? (
+        <p className="text-[13px]">
+          Paused by the {paused.by} <When value={paused.at} />: {paused.why} The step that was under way ended as it began;
+          nothing further begins until the run is let go on. Nothing is lost.
+        </p>
+      ) : null}
+      {problem ? <Alert tone="destructive" title={problem} /> : null}
+      {pausing && !paused ? (
+        <Field>
+          <FieldLabel required>Why the run is paused</FieldLabel>
+          <Textarea value={why} onValueChange={setWhy} rows={2} maxRows={5} maxLength={600} />
+          <div>
+            <Button
+              size="sm"
+              loading={pending === 'pause'}
+              disabled={pending !== null || why.trim().length < 8}
+              onClick={() =>
+                send('pause', `runs/${id}/pause`, { why: why.trim() }, () => {
+                  setPausing(false);
+                  setWhy('');
+                })
+              }
+            >
+              Pause the run
+            </Button>
+          </div>
+        </Field>
+      ) : null}
+      {noting ? (
+        <Field>
+          <FieldLabel required>A note for the step that begins next</FieldLabel>
+          <Textarea value={note} onValueChange={setNote} rows={3} maxRows={8} maxLength={1200} />
+          <p className="text-[12px] text-muted-foreground">
+            It is added to what that step is told, once. It takes nothing of the step&rsquo;s instruction away, and it can be
+            taken back until a step was told it.
+          </p>
+          <div>
+            <Button
+              size="sm"
+              loading={pending === 'note'}
+              disabled={pending !== null || note.trim().length < 8}
+              onClick={() =>
+                send('note', `runs/${id}/notes`, { text: note.trim() }, () => {
+                  setNoting(false);
+                  setNote('');
+                })
+              }
+            >
+              Add the note
+            </Button>
+          </div>
+        </Field>
+      ) : null}
+      {waiting.length ? (
+        <ul className="grid gap-1 text-[13px]">
+          {waiting.map((entry) => (
+            <li key={entry.id} className="flex flex-wrap items-baseline gap-x-2">
+              <Badge tone="info" size="sm">
+                Note for {entry.for_step ? `the step ${entry.for_step}` : 'the next step'}
+              </Badge>
+              <span>{entry.text}</span>
+              <span className="text-muted-foreground">
+                by the {entry.by} <When value={entry.at} />
+                {entry.why ? ` · ${entry.why}` : ''}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={pending === entry.id}
+                disabled={pending !== null}
+                onClick={() => send(entry.id, `runs/${id}/notes/${entry.id}/take-back`)}
+              >
+                Take back
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {actions.length ? (
+        <ul className="grid gap-1 text-[13px]">
+          {actions.map((action) => {
+            const shown = ACTION_SAYS[action.outcome] ?? { label: action.outcome, tone: 'neutral' as Tone };
+            return (
+              <li key={action.id} className="flex flex-wrap items-baseline gap-x-2">
+                <Badge tone={shown.tone} size="sm">
+                  {shown.label}
+                </Badge>
+                <span>{action.what ?? action.tool}</span>
+                <span className="text-muted-foreground">
+                  <When value={action.at} />
+                  {action.reason ? ` · ${action.reason}` : ''}
+                </span>
+                {action.outcome === 'pending' ? (
+                  <Button size="sm" variant="ghost" render={<RouterLink href={`${BASE}/inbox`} />}>
+                    Accept or dismiss it in the inbox
+                  </Button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {said.filter((entry) => entry.position === null).length ? (
+        <ul className="grid gap-1 text-[13px]">
+          {said
+            .filter((entry) => entry.position === null)
+            .map((entry) => (
+              <SaidOfRun key={entry.id} entry={entry} />
+            ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function SaidOfRun({ entry }: { entry: RunFollowed['said'][number] }) {
+  return (
+    <li className="grid gap-0.5">
+      <span className="flex flex-wrap items-baseline gap-x-2">
+        <Badge tone={entry.kind === 'run_moment' ? 'info' : 'destructive'} size="sm">
+          {entry.kind === 'run_moment' ? (MOMENT_SAYS[entry.moment ?? ''] ?? 'A moment') : 'Trouble'}
+        </Badge>
+        <span>{entry.summary}</span>
+        <span className="text-muted-foreground">
+          <When value={entry.at} />
+        </span>
+      </span>
+      {entry.diagnosis ? (
+        <span className="text-muted-foreground">
+          The supervisor{entry.confidence ? ` (confidence: ${entry.confidence})` : ''}: {entry.diagnosis}
+        </span>
+      ) : entry.state === 'open' || entry.state === 'looking' ? (
+        <span className="text-muted-foreground">Not looked at yet.</span>
+      ) : null}
+    </li>
+  );
+}
+
+/** Beside a step: the stage it belongs to, the notes it was told, and what was said about it. */
+function BesideStep({ step, followed }: { step: RunStep; followed: RunFollowed }) {
+  const told = followed.notes.filter((entry) => entry.told_to === step.position);
+  const said = followed.said.filter((entry) => entry.position === step.position);
+  if (told.length === 0 && said.length === 0) return null;
+  return (
+    <ul className="ms-4 grid gap-1 border-s-2 border-border ps-3 text-[13px]">
+      {told.map((entry) => (
+        <li key={entry.id} className="flex flex-wrap items-baseline gap-x-2">
+          <Badge tone="info" size="sm">
+            Note it was told
+          </Badge>
+          <span>{entry.text}</span>
+          <span className="text-muted-foreground">
+            by the {entry.by} <When value={entry.at} />
+          </span>
+        </li>
+      ))}
+      {said.map((entry) => (
+        <SaidOfRun key={entry.id} entry={entry} />
+      ))}
+    </ul>
+  );
+}
+
 function RunDetail({ id }: { id: string }) {
   const [busy, setBusy] = useState(true);
   const resource = useResource<Run>(apiUrl(`runs/${id}`), busy ? 4_000 : 20_000);
@@ -949,12 +1188,22 @@ function RunDetail({ id }: { id: string }) {
               </p>
             ) : null}
             {run.line ? <LinePlace id={id} line={run.line} running={running} reload={resource.reload} /> : null}
+            {run.followed ? <Followed id={id} followed={run.followed} running={running} reload={resource.reload} /> : null}
             {run.data.flow ? <RunGraph run={run} /> : null}
             {run.data.result ? <Produced run={run} result={run.data.result} /> : null}
             {run.data.change ? <Change change={run.data.change} /> : null}
             <div className="grid gap-2">
               {(run.steps ?? []).map((step) => (
-                <Step key={step.id} step={step} producer={!run.data.issue && run.kind !== 'account_check'} />
+                <div key={step.id} className="grid gap-1">
+                  {run.followed?.stages[String(step.position)] &&
+                  run.followed.stages[String(step.position)] !== run.followed.stages[String(step.position - 1)] ? (
+                    <p className="mt-1 text-[12px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Stage {run.followed.stages[String(step.position)]}: {STAGE_SAYS[run.followed.stages[String(step.position)] ?? ''] ?? ''}
+                    </p>
+                  ) : null}
+                  <Step step={step} producer={!run.data.issue && run.kind !== 'account_check'} />
+                  {run.followed ? <BesideStep step={step} followed={run.followed} /> : null}
+                </div>
               ))}
             </div>
             <DecideDialog

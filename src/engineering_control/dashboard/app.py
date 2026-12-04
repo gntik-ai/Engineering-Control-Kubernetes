@@ -181,6 +181,8 @@ from engineering_control.dashboard.schemas import (
     ReviewSettingsInput,
     ReviewUnheldInput,
     RunDecisionInput,
+    RunNoteInput,
+    RunPauseInput,
     RunsRemoveInput,
     SavedTaskInput,
     SectionCreateInput,
@@ -5874,6 +5876,54 @@ def create_app(
             lambda _body: service(request).remove_item(item_id),
             event="dashboard.item_removed",
             entity="item",
+        )
+
+    @app.post("/api/dashboard/runs/{run_id}/pause")
+    async def pause_run_api(run_id: UUID, request: Request) -> Response:
+        """Hold a run at the end of its step. Nothing of it is lost."""
+        return await project_change(
+            request,
+            RunPauseInput,
+            lambda body: service(request).pause_run(run_id, body.why),
+            event="dashboard.run_paused",
+            subject=str(run_id),
+            entity="run",
+        )
+
+    @app.post("/api/dashboard/runs/{run_id}/resume")
+    async def resume_run_api(run_id: UUID, request: Request) -> Response:
+        """Let a paused run go on."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _body: service(request).resume_run(run_id),
+            event="dashboard.run_resumed",
+            subject=str(run_id),
+            entity="run",
+        )
+
+    @app.post("/api/dashboard/runs/{run_id}/notes")
+    async def add_run_note_api(run_id: UUID, request: Request) -> Response:
+        """A note for a step of the run that has not begun."""
+        return await project_change(
+            request,
+            RunNoteInput,
+            lambda body: service(request).add_run_note(run_id, body.text, body.step),
+            event="dashboard.run_note_added",
+            subject=str(run_id),
+            status_code=201,
+            entity="run",
+        )
+
+    @app.post("/api/dashboard/runs/{run_id}/notes/{note_id}/take-back")
+    async def take_back_run_note_api(run_id: UUID, note_id: UUID, request: Request) -> Response:
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _body: service(request).take_back_run_note(run_id, note_id),
+            event="dashboard.run_note_taken_back",
+            subject=str(run_id),
+            entity="run",
         )
 
     @app.post("/api/dashboard/runs/{run_id}/cancel")

@@ -103,6 +103,16 @@ function shown(entry: InboxEntry): Shown {
         action: 'Open the queue',
         href: entry.project ? queueUrl(entry.project, entry.queue_id) : `${BASE}/queue?id=${entry.queue_id}`,
       };
+    case 'run_paused':
+      return {
+        icon: Bot,
+        tone: 'warning',
+        label: 'Held',
+        title: `A run is held at the end of its step: ${entry.run ?? ''}`,
+        detail: entry.detail ?? 'It goes on when you let it.',
+        action: 'Open the run',
+        href: `${BASE}/run?id=${entry.run_id}`,
+      };
     case 'lane_still':
       return {
         icon: CircleAlert,

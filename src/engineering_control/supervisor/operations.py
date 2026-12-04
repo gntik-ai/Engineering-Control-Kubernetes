@@ -15,6 +15,7 @@ how often within an hour. Switched off, incidents wait in the inbox instead.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
@@ -35,6 +36,8 @@ from engineering_control.db.models import (
     WorkQueueEntry,
 )
 from engineering_control.flow_library import WORK_KINDS
+from engineering_control.sandbox.runs import pause_of
+from engineering_control.supervisor import following
 from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.reviews import destination, inventory
 
@@ -122,6 +125,8 @@ class Operations:
         self.sessions = sessions
         self.conversation = conversation
         self.next_review_check: datetime | None = None
+        # What happens to the runs, read as a feed, and the moments in it.
+        self.following = following.Following(sessions)
 
     def settings(self) -> dict[str, Any]:
         return dict(self.conversation.definitions.current()["operations"])
@@ -140,11 +145,21 @@ class Operations:
             if self.next_review_check is None or now >= self.next_review_check:
                 review_alerts = self._reviews(session, now)
                 self.next_review_check = now + timedelta(minutes=1)
+            # The supervisor follows the runs only where the administrator switched that
+            # on, and only when it looks by itself at all: a moment is no trouble, and
+            # nothing of it is put before the administrator instead.
+            settings = self.settings()
+            follows = bool(settings["enabled"] and settings.get("follow"))
+            moments = self.following.weigh(session, now, follow=follows)
+            if follows:
+                moments = [*moments, *self.following.slow(session, now)]
+            self.following.passed(session, now)
             found = [
                 *self._failed(session, now),
                 *self._stalled(session, now),
                 *self._paused(session),
                 *review_alerts,
+                *moments,
             ]
             keys = [(incident.kind, incident.ref) for incident in found]
             known = (
@@ -308,6 +323,9 @@ class Operations:
         ).all()
         found = []
         for run, step in rows:
+            if pause_of(run.data) is not None:
+                # Held on purpose: it waits for whoever paused it, not for an account.
+                continue
             minutes = int((now - _aware(step.created_at)).total_seconds() // 60)
             found.append(
                 SupervisorIncident(
@@ -379,11 +397,37 @@ class Operations:
         with self.sessions.begin() as session:
             incidents = session.scalars(
                 select(SupervisorIncident)
-                .where(SupervisorIncident.state == "open")
+                .where(
+                    SupervisorIncident.state == "open",
+                    SupervisorIncident.kind != following.KIND,
+                )
                 .order_by(SupervisorIncident.created_at)
                 .limit(INCIDENTS_PER_TURN)
                 .with_for_update()
             ).all()
+            if not incidents and settings.get("follow"):
+                # No trouble waits: the moments of one run, the one that waits longest.
+                first = session.scalar(
+                    select(SupervisorIncident)
+                    .where(
+                        SupervisorIncident.state == "open",
+                        SupervisorIncident.kind == following.KIND,
+                    )
+                    .order_by(SupervisorIncident.created_at)
+                    .limit(1)
+                )
+                if first is not None:
+                    incidents = session.scalars(
+                        select(SupervisorIncident)
+                        .where(
+                            SupervisorIncident.state == "open",
+                            SupervisorIncident.kind == following.KIND,
+                            SupervisorIncident.run_id == first.run_id,
+                        )
+                        .order_by(SupervisorIncident.created_at)
+                        .limit(INCIDENTS_PER_TURN)
+                        .with_for_update()
+                    ).all()
             if not incidents:
                 return None
             asked = session.scalar(
@@ -412,11 +456,16 @@ class Operations:
                     "looks": int((incident.facts or {}).get("looks") or 0) + 1,
                 }
             listed = "\n".join(f"- {incident.summary}" for incident in incidents)
+            asks = (
+                "The platform told the supervisor where a run it follows stands"
+                if incidents[0].kind == following.KIND
+                else "The platform asked the supervisor to look at"
+            )
             session.add(
                 SupervisorMessage(
                     role="platform",
                     channel="platform",
-                    text=f"The platform asked the supervisor to look at:\n{listed}"[:2000],
+                    text=f"{asks}:\n{listed}"[:2000],
                     run_id=run.id,
                 )
             )
@@ -451,7 +500,25 @@ class Operations:
                     f"- {incident.summary}\n  Project: {project.name if project else 'none'}. "
                     f"Ids: {', '.join(ids)}."
                 )
-            return INSTRUCTIONS + "\n\n" + "\n".join(lines)
+            followed = (
+                incidents[0].run_id
+                if incidents and all(i.kind == following.KIND for i in incidents)
+                else None
+            )
+        if followed is not None:
+            # A run it follows: its record in the fixed, short form goes with the moments.
+            try:
+                record = json.dumps(self.following.record(followed), indent=1, default=str)
+            except ProjectNotFound:
+                record = "The run is not there any more."
+            return (
+                following.INSTRUCTIONS
+                + "\n\nThe moments:\n"
+                + "\n".join(lines)
+                + "\n\nThe run's record:\n"
+                + record[:24_000]
+            )
+        return INSTRUCTIONS + "\n\n" + "\n".join(lines)
 
     def conclude(
         self, incident_id: UUID, *, diagnosis: str, confidence: str, run_id: UUID | None
@@ -528,6 +595,11 @@ class Operations:
                     )
                     incident.diagnosis = (reply or "The supervisor gave no diagnosis.")[:6_000]
                     self._close(session, incident)
+                elif incident.kind == following.KIND:
+                    # A moment whose turn gave no answer has passed: it is no trouble
+                    # to put before the administrator.
+                    incident.state, incident.closed_at = "handled", datetime.now(UTC)
+                    incident.diagnosis = following.PASSED
                 elif int(facts.get("looks") or 0) >= MAX_LOOKS:
                     incident.state = "waiting"
                     incident.facts = {**facts, "needs": "administrator"}
@@ -589,7 +661,7 @@ class Operations:
                 needs = (incident.facts or {}).get("needs")
                 if incident.state == "waiting" and needs != "administrator":
                     continue
-                if incident.state == "open" and enabled:
+                if incident.state == "open" and (enabled or incident.kind == following.KIND):
                     continue
                 entries.append(
                     {

@@ -233,7 +233,10 @@ def test_switched_off_trouble_waits_in_the_inbox_and_can_be_dismissed(site: Any)
     assert entry["run_id"] == run_id and "The tests failed." in entry["detail"]
     assert entry["project"] == "falcone-workflow"
     listed = site.operations.listing()
-    assert listed["settings"] == {"enabled": False, "per_hour": 6} and listed["total"] == 1
+    assert (
+        listed["settings"] == {"enabled": False, "per_hour": 6, "follow": False}
+        and listed["total"] == 1
+    )
     closed = site.operations.dismiss(UUID(entry["incident_id"]))
     assert closed["state"] == "dismissed"
     assert [e for e in site.toolbox.inbox_entries() if e["kind"] == "incident"] == []
@@ -533,13 +536,13 @@ def test_the_console_lists_incidents_and_saves_how_the_supervisor_operates(site:
             return client.post(f"/api/dashboard{path}", json={"csrf_token": csrf, **fields})
 
         listed = client.get("/api/dashboard/supervisor/incidents").json()
-        assert listed["settings"] == {"enabled": True, "per_hour": 6}
+        assert listed["settings"] == {"enabled": True, "per_hour": 6, "follow": False}
         (incident,) = listed["items"]
         assert incident["run_id"] == run_id and incident["state"] == "open"
 
         settings = client.get("/api/dashboard/supervisor/settings").json()
         definition = settings["definition"]
-        assert definition["operations"] == {"enabled": True, "per_hour": 6}
+        assert definition["operations"] == {"enabled": True, "per_hour": 6, "follow": False}
         assert "retry_run" in {tool["name"] for tool in settings["catalogue"]}
         saved = post(
             "/supervisor/settings",
@@ -551,7 +554,7 @@ def test_the_console_lists_incidents_and_saves_how_the_supervisor_operates(site:
             operations={"enabled": False, "per_hour": 2},
         )
         assert saved.status_code == 200, saved.text
-        assert saved.json()["operations"] == {"enabled": False, "per_hour": 2}
+        assert saved.json()["operations"] == {"enabled": False, "per_hour": 2, "follow": False}
         # Switched off, the incident is the administrator's: it is in the inbox.
         inbox = client.get("/api/dashboard/inbox").json()["items"]
         assert [entry["kind"] for entry in inbox if entry["kind"] == "incident"] == ["incident"]

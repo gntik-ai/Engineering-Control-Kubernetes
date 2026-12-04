@@ -823,6 +823,27 @@ function Trouble({ draft, change }: { draft: Draft; change: (next: Partial<Draft
             />
             <FieldDescription>One look covers up to five incidents. Past the limit, trouble waits for the next hour.</FieldDescription>
           </Field>
+          <label className="flex items-start gap-3">
+            <Switch
+              checked={Boolean(draft.operations.follow)}
+              disabled={!draft.operations.enabled}
+              onCheckedChange={(follow) => change({ operations: { ...draft.operations, follow } })}
+              aria-label="The supervisor follows every run"
+            />
+            <span>
+              <span className="font-medium">The supervisor follows every run</span>
+              <span className="block text-[13px] text-muted-foreground">
+                The platform tells the supervisor where a run of work stands at the moments that matter: the end of each
+                stage (whether the bug shows, the fix made and checked, the pull request and its checks, the deployment
+                and the last check), an answer that is not the expected one, more rounds than runs of the flow use, a step
+                far longer than usual. It reads the run&rsquo;s record and may add a note for the next step, pause the run at
+                the end of its step, or propose something to you; it never approves, publishes, merges or deploys. The
+                looks come out of the same number within an hour, trouble first, and each uses the subscription like one
+                message. A moment that is not looked at within 45 minutes is closed. Switched off, what happens to every
+                run is still written down and shown on its page.
+              </span>
+            </span>
+          </label>
         </CardBody>
       </Card>
       <div className="flex items-center justify-between gap-3">

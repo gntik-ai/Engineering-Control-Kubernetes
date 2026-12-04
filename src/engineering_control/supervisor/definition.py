@@ -644,6 +644,72 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         modes=MODES,
     ),
     Tool(
+        "get_run_record",
+        "read",
+        "Read a run's record",
+        "A run so far in a fixed, short form: its stages (A whether the bug shows, B the "
+        "fix made and checked, C the pull request and its checks, D the deployment and the "
+        "last check) with every step, its answer and the answer that is expected, the "
+        "rounds it used against what runs of its flow use, what it cost, its queue, where "
+        "it stands in the line of calls, the notes added to it, and what you said and did "
+        "about it before. No model is asked.",
+        _schema({"run": _RUN}, ("run",)),
+    ),
+    Tool(
+        "add_run_note",
+        "operate",
+        "Add a note for a run's next step",
+        "Add a note to what a step of a run that has not begun is told: for the step that "
+        "begins next, or for the next step of the name you give. A note is information for "
+        "the one that works; it takes nothing of the step's instruction away and never "
+        "says how a step is to decide. It is told once, is seen on the run's page, and can "
+        "be taken back until a step was told it.",
+        _schema(
+            {
+                "run": _RUN,
+                "note": {"type": "string", "minLength": 8, "maxLength": 1200},
+                "step": {"type": "string", "description": "The step's name. Optional."},
+                "reason": _REASON,
+            },
+            ("run", "note", "reason"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
+        "take_back_run_note",
+        "operate",
+        "Take back a note",
+        "Take back a note for a run that no step was told yet.",
+        _schema(
+            {
+                "run": _RUN,
+                "note": {"type": "string", "description": "The note's id."},
+                "reason": _REASON,
+            },
+            ("run", "note", "reason"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
+        "pause_run",
+        "operate",
+        "Pause a run at the end of its step",
+        "Hold a run of work: the step that is under way ends as it began, and nothing "
+        "further of the run begins, in a sandbox or of the platform's own, until the "
+        "administrator or you let it go on. Nothing is lost. Give the reason: it is shown "
+        "with the run and in the inbox.",
+        _schema({"run": _RUN, "reason": _REASON}, ("run", "reason")),
+        modes=MODES,
+    ),
+    Tool(
+        "resume_run",
+        "operate",
+        "Let a paused run go on",
+        "Let a run go on that you paused. A run the administrator paused is theirs to let go.",
+        _schema({"run": _RUN, "reason": _REASON}, ("run", "reason")),
+        modes=MODES,
+    ),
+    Tool(
         "conclude_incident",
         "operate",
         "Close an incident",
@@ -1131,8 +1197,10 @@ def clean_providers(providers: Any) -> list[str]:
 
 
 # Whether the supervisor looks at trouble with the work by itself, and how often within an
-# hour at most. See ``supervisor/operations.py``.
-OPERATIONS: Final = {"enabled": True, "per_hour": 6}
+# hour at most. See ``supervisor/operations.py``. And whether it follows every run: is
+# given a turn at the moments of a run that matter, out of the same turns an hour. That
+# is the administrator's to switch on. See ``supervisor/following.py``.
+OPERATIONS: Final = {"enabled": True, "per_hour": 6, "follow": False}
 OPERATIONS_PER_HOUR_MAX: Final = 30
 
 
@@ -1147,7 +1215,11 @@ def clean_operations(value: Any) -> dict[str, Any]:
         raise ProjectInvalid("How often within an hour is a whole number")
     if not 1 <= per_hour <= OPERATIONS_PER_HOUR_MAX:
         raise ProjectInvalid(f"Between 1 and {OPERATIONS_PER_HOUR_MAX} times within an hour")
-    return {"enabled": bool(value.get("enabled", True)), "per_hour": per_hour}
+    return {
+        "enabled": bool(value.get("enabled", True)),
+        "per_hour": per_hour,
+        "follow": bool(value.get("follow", False)),
+    }
 
 
 def clean_models(models: Any) -> dict[str, str]:

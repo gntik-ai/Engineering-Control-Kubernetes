@@ -1220,6 +1220,21 @@ def step_sent(
     ticket.account_id, ticket.provider = account.id, account.provider[:32]
 
 
+def step_left(db: Session, step: SandboxStep) -> None:
+    """A step that does not begin for now (its run is paused) leaves the line: what it
+    has waiting is closed, and it joins again when it asks for an account."""
+    now = datetime.now(UTC)
+    left = False
+    for ticket in db.scalars(
+        select(ModelCall).where(ModelCall.step_id == step.id, ModelCall.state == "waiting")
+    ):
+        ticket.state, ticket.outcome, ticket.ended_at = "failed", "taken", now
+        _give_back(db, ticket)
+        left = True
+    if left:
+        _moved()
+
+
 def step_ended(db: Session, step: SandboxStep, state: str, outcome: str) -> None:
     for ticket in db.scalars(
         select(ModelCall).where(ModelCall.step_id == step.id, ModelCall.state.in_(OPEN))

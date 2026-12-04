@@ -98,7 +98,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0117 keeps the models that weigh a fix, and what else names a fixed bug's issue.
     # 0118 keeps what a project lets the platform publish and merge without asking.
     # 0119 keeps whether the platform may ask Argo CD to synchronize a project's staging.
-    assert (head, parent) == ("0119", "0118")
+    # 0120 keeps what happens to a run as it happens, and what was changed for one run.
+    assert (head, parent) == ("0120", "0119")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -231,7 +232,11 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert "more" in {c["name"] for c in inspect(engine).get_columns("bug_fixes")}
     assert "unasked" in {c["name"] for c in inspect(engine).get_columns("projects")}
     assert "syncs" in {c["name"] for c in inspect(engine).get_columns("project_environments")}
+    following = {"run_events", "run_amendments"}
+    assert following <= set(inspect(engine).get_table_names())
     command.downgrade(config, parent)
+    assert not following & set(inspect(engine).get_table_names())
+    command.downgrade(config, "0118")
     assert "syncs" not in {c["name"] for c in inspect(engine).get_columns("project_environments")}
     command.downgrade(config, "0117")
     assert "unasked" not in {c["name"] for c in inspect(engine).get_columns("projects")}

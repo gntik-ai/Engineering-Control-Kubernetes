@@ -3216,6 +3216,59 @@ class SupervisorIncident(UUIDPrimaryKey, Timestamps, Base):
     )
 
 
+class RunEvent(UUIDPrimaryKey, Timestamps, Base):
+    """One thing that happened to a run, written as it happens (migration 0120): a step
+    began or ended and how, the run went on after a task of the platform's own, it waits
+    for the administrator, it was decided, it ended.
+
+    The feed the supervisor's following reads. ``weighed_at`` is set once the platform
+    has looked at the event and said whether it is a moment the supervisor is asked
+    about; ``task`` and ``stage`` are filled in then, from the run's flow.
+    """
+
+    __tablename__ = "run_events"
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("sandbox_runs.id", ondelete="CASCADE"), index=True
+    )
+    # began, ended, progress, back, waits, decided, finished, paused, went_on
+    kind: Mapped[str] = mapped_column(String(16))
+    step: Mapped[str | None] = mapped_column(String(40))
+    position: Mapped[int | None] = mapped_column(Integer)
+    task: Mapped[str | None] = mapped_column(String(40))
+    stage: Mapped[str | None] = mapped_column(String(1))
+    state: Mapped[str | None] = mapped_column(String(20))
+    outcome: Mapped[str | None] = mapped_column(String(40))
+    detail: Mapped[str | None] = mapped_column(String(600))
+    facts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    weighed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class RunAmendment(UUIDPrimaryKey, Timestamps, Base):
+    """What was changed for one run while it ran (migration 0120). The run's flow is not
+    touched, and other runs are not either.
+
+    ``kind`` is ``note``: a text added to what a step that has not begun is told.
+    ``step`` names the step it is for; without one it is for the step that begins next.
+    ``about`` is the position of the step it was written about. It is used once, by the
+    step ``used_position``; until then it can be taken back.
+    """
+
+    __tablename__ = "run_amendments"
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("sandbox_runs.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16))
+    step: Mapped[str | None] = mapped_column(String(40))
+    about: Mapped[int | None] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    # Who made it: the supervisor or the administrator. And why.
+    by: Mapped[str] = mapped_column(String(16))
+    why: Mapped[str | None] = mapped_column(String(600))
+    used_position: Mapped[int | None] = mapped_column(Integer)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    taken_back_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class WorkQueue(UUIDPrimaryKey, Timestamps, Base):
     """Items of one project to be worked on in order (migration 0032).
 

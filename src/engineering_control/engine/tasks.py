@@ -49,7 +49,7 @@ from engineering_control.github_app import ChangedFile, GitHubApp, GitHubAppErro
 from engineering_control.sandbox import audit, deliver, discover, steps
 from engineering_control.sandbox.flows import Checkouts, End, Plan, why_no_answer
 from engineering_control.sandbox.pods import GATEWAY_LABEL
-from engineering_control.sandbox.runs import Lease, Runs, StepWork
+from engineering_control.sandbox.runs import NOTES_SAID, Lease, Runs, StepWork
 
 # What the branch of a run that publishes nothing is called after.
 _BRANCH_WORDS: Final = {"audit-code": "audit", "discover-enhancements": "discovery"}
@@ -93,6 +93,10 @@ class Context:
     # The agent the task names, as the administrator defined it: what it is told and how
     # it works. None when the task names none.
     agent: dict[str, Any] | None = None
+    # The notes that wait for this step: added to what it is told, by whoever follows
+    # the run. And the ones it was told, once its instruction is built.
+    notes: list[dict[str, Any]] = field(default_factory=list)
+    notes_told: list[str] = field(default_factory=list)
 
     @property
     def data(self) -> dict[str, Any]:
@@ -138,6 +142,7 @@ class Context:
         """The prompt with what the task's agent is told put before it, when the task
         names an agent. Which agent, and a hash of what it was told, is kept with the
         step."""
+        prompt = self._with_notes(prompt)
         if self.agent is None:
             return prompt
         self.prompt_used = {
@@ -146,6 +151,15 @@ class Context:
             "agent_sha256": str(self.agent["sha256"]),
         }
         return f"{self.agent['told']}\n\n{prompt}"
+
+    def _with_notes(self, prompt: str) -> str:
+        """The instruction with the notes that wait for the step put after it. A note is
+        information for the one that works: it takes nothing of the instruction away."""
+        if not self.notes:
+            return prompt
+        self.notes_told = [str(note["id"]) for note in self.notes]
+        listed = "\n".join(f"- {' '.join(str(note['text']).split())}" for note in self.notes)
+        return f"{prompt}\n\n{NOTES_SAID}{listed}\n"
 
     async def outputs(self, task: str | tuple[str, ...]) -> list[dict[str, Any]]:
         """What the run's steps of that kind of task produced, in the order they ran."""

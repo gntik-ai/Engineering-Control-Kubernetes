@@ -142,7 +142,11 @@ class Engine:
     # --- the launcher's three questions --------------------------------------------------
 
     async def _agent(self, ctx: Context) -> None:
-        """Give the step its agent, when its task names one."""
+        """Give the step its agent, when its task names one, and the notes that wait for
+        it."""
+        notes_for = getattr(self.runs, "notes_for", None)
+        if notes_for is not None and not ctx.dry:
+            ctx.notes = await asyncio.to_thread(notes_for, ctx.item.step_id)
         named = str(ctx.node.params.get("agent") or "")
         if not named:
             return
@@ -153,6 +157,15 @@ class Engine:
                 "in the flow, or none"
             )
         ctx.agent = found
+
+    async def _told(self, ctx: Context, noted: dict[str, Any]) -> None:
+        """Keep with the step what it was told with: the wording, the model, and the notes
+        that were added for it, which are used from now on."""
+        if ctx.notes_told:
+            noted["notes"] = list(ctx.notes_told)
+            await asyncio.to_thread(self.runs.notes_told, ctx.item.step_id, ctx.notes_told)
+        if noted:
+            await asyncio.to_thread(self.runs.note_step, ctx.item.step_id, noted)
 
     async def _agents(self, document: Document) -> dict[str, dict[str, Any]]:
         """The agents the flow's tasks name, for choosing who a task is given to."""
@@ -171,8 +184,7 @@ class Engine:
             noted["prompt"] = ctx.prompt_used
         if ctx.model_used is not None:
             noted["model"] = ctx.model_used
-        if noted:
-            await asyncio.to_thread(self.runs.note_step, item.step_id, noted)
+        await self._told(ctx, noted)
         return plan
 
     async def conclude(
@@ -233,8 +245,7 @@ class Engine:
             noted["model"] = ctx.model_used
         if ctx.prompt_used is not None:
             noted["prompt"] = ctx.prompt_used
-        if noted:
-            await asyncio.to_thread(self.runs.note_step, item.step_id, noted)
+        await self._told(ctx, noted)
         return asked
 
     async def questions(self, item: StepWork) -> list[tuple[str, Question]]:
@@ -252,8 +263,7 @@ class Engine:
             noted["model"] = ctx.model_used
         if ctx.prompt_used is not None:
             noted["prompt"] = ctx.prompt_used
-        if noted:
-            await asyncio.to_thread(self.runs.note_step, item.step_id, noted)
+        await self._told(ctx, noted)
         return asked
 
     async def unasked(self, item: StepWork, done: Done) -> Result:

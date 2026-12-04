@@ -62,6 +62,7 @@ from engineering_control.sandbox.runs import (
     LeaseHeld,
     Runs,
     StepWork,
+    pause_of,
 )
 from engineering_control.sandbox.triggers import PUSH_LOOK_EVERY, Triggers
 from engineering_control.sandbox.workbench import Workbench, WorkbenchError, WorkbenchLost
@@ -359,6 +360,15 @@ class Launcher:
             )
         elif item.cancel_requested:
             await self._cancel(item)
+        elif (held := pause_of(item.run_data)) is not None and (
+            item.state == "pending" or (item.state == "done" and item.run_data.get("at"))
+        ):
+            # The run is paused: the step that was under way has ended as it began, and
+            # nothing further begins, in a sandbox or of the platform's own, until it is
+            # let go on.
+            if item.state == "pending":
+                said = f"Paused by the {held.get('by') or 'administrator'}: {held['why']}"
+                await asyncio.to_thread(self.runs.step_held, item.step_id, said)
         elif item.state == "done":
             end = await flow.done(item)
             if end.follow is not None:

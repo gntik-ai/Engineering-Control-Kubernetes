@@ -36,6 +36,7 @@ from engineering_control.engine.document import parse as parse_flow
 from engineering_control.engine.prompts import CONTRACTS
 from engineering_control.engine.records import described
 from engineering_control.engine.simulate import recorded, simulate
+from engineering_control.flow_library import WORK_KINDS
 from engineering_control.flow_library import flow_catalogue as library
 from engineering_control.github_app import GitHubApp, GitHubAppError
 from engineering_control.models import calls as model_calls
@@ -54,6 +55,7 @@ from engineering_control.supervisor import processes
 from engineering_control.supervisor.definition import PROVIDERS as SUPERVISOR_PROVIDERS
 from engineering_control.supervisor.definition import TRYING
 from engineering_control.supervisor.definition import catalogue as tool_catalogue
+from engineering_control.supervisor.following import Following
 from engineering_control.table_sort import Direction
 
 # How many runs and queues the start page lists; the rest is on their own pages.
@@ -1120,9 +1122,42 @@ class DashboardService:
             found = self.repository.runs.get(run_id)
             # Where it stands in the line of calls, and what was said of its turn.
             found["line"] = model_calls.of_run(self.repository.sessions, run_id)
+            if found.get("kind") in WORK_KINDS:
+                # What whoever follows the run added, said and did, beside its steps.
+                record = Following(self.repository.sessions).record(run_id)
+                found["followed"] = {
+                    "paused": record["run"]["paused"],
+                    "stages": {
+                        str(step["position"]): group["stage"]
+                        for group in record["stages"]
+                        for step in group["steps"]
+                    },
+                    "rounds": record["rounds"],
+                    "notes": record["notes"],
+                    "said": record["said_before"],
+                    "actions": record["actions"],
+                }
             return found
 
         return await asyncio.to_thread(read)
+
+    async def pause_run(self, run_id: UUID, why: str) -> dict[str, object]:
+        return await asyncio.to_thread(
+            lambda: self.repository.runs.pause(run_id, why=why, by="administrator")
+        )
+
+    async def resume_run(self, run_id: UUID) -> dict[str, object]:
+        return await asyncio.to_thread(
+            lambda: self.repository.runs.resume(run_id, by="administrator")
+        )
+
+    async def add_run_note(self, run_id: UUID, text: str, step: str | None) -> dict[str, object]:
+        return await asyncio.to_thread(
+            lambda: self.repository.runs.add_note(run_id, text=text, by="administrator", step=step)
+        )
+
+    async def take_back_run_note(self, run_id: UUID, note_id: UUID) -> dict[str, object]:
+        return await asyncio.to_thread(self.repository.runs.take_back_note, run_id, note_id)
 
     async def run_flow(self, run_id: UUID) -> dict[str, object]:
         return await asyncio.to_thread(self.repository.runs.flow_of, run_id)

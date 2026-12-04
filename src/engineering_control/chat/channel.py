@@ -280,6 +280,9 @@ class ChatChannel:
             return f"The account **{entry.get('account')}** needs a sign-in."
         if kind == "lane_still":
             return f"A lane of calls stands still: {entry.get('detail')}"
+        if kind == "run_paused":
+            held = f"The run **{entry.get('run')}** is held at the end of its step."
+            return f"{held} {entry.get('detail')}"
         if kind == "supervisor_action":
             return f"The supervisor proposes: **{entry.get('summary')}**"
         if kind == "queue_proposed":
