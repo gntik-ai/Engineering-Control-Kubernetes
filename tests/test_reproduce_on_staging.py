@@ -117,8 +117,17 @@ def test_the_task_and_the_flow_say_what_they_are() -> None:
     nodes = {node.id: node for node in flow.nodes}
     assert nodes["tests"].next == {"passed": "installed", "failed": "installed"}
     assert nodes["installed"].next == {"read": "staging", "unknown": "reproduce"}
-    # Shown or not, a test is written next; what cannot be told ends the run there.
-    assert nodes["staging"].next == {"shows": "reproduce", "does_not_show": "reproduce"}
+    # Shown, not shown or not to be told there: a test is written next. Many a bug is in
+    # what staging does not show, and the agent has twenty minutes to look, not fifty.
+    assert nodes["staging"].next == {
+        "shows": "reproduce",
+        "does_not_show": "reproduce",
+        "cannot_tell": "reproduce",
+    }
+    assert nodes["staging"].params["minutes"] == 20
+    weighed = {node.id: node for node in BUILTIN["fix-bug-weighed"].nodes}
+    assert set(weighed["staging"].next.values()) == {"suspects"}
+    assert set(weighed["staging"].next) == {"shows", "does_not_show", "cannot_tell"}
 
 
 async def staged(stage: Any) -> Argo:
@@ -279,20 +288,33 @@ async def test_the_sandbox_reaches_staging_and_nothing_else_of_the_project(stage
 
 
 @pytest.mark.asyncio
-async def test_what_cannot_be_told_ends_the_run_and_waits_for_the_reporter(stage: Any) -> None:
+async def test_what_staging_cannot_tell_is_tried_in_a_test_before_it_waits_for_the_reporter(
+    stage: Any,
+) -> None:
     await staged(stage)
     run = stage.runs.start_item(stage.item_id, toolchain=stage.toolchain)
     await to_staging(stage, run["id"])
     # The agent believes it shows; run again, the script says so once in two.
     answer = said("shows", missing="Which account the cookie belongs to.")
     await _sandbox(stage, "staging", looked(answer, (SHOWN, 3), (NOT_SHOWN, 0)))
+    # The run does not end there: a test at the head of the default branch is tried.
+    going = stage.run(run["id"])
+    assert going["state"] == "running"
+    told = _steps(stage, run["id"])["staging"]
+    assert told["outcome"] == "cannot_tell" and "did not say the same thing twice" in told["detail"]
+    assert going["data"]["reproduction"]["script"] == "", "a script that shows nothing is not kept"
+    no_test = {
+        "decision": "BLOCKED",
+        "summary": "",
+        "tests": [],
+        "blocked_reason": "The report names no account, so no test can sign in as it.",
+    }
+    await _sandbox(stage, "reproduce", _implemented("chatgpt", no_test))
     for _ in range(2):
         await stage.launcher.tick()
     ended = stage.run(run["id"])
-    assert (ended["state"], ended["outcome"]) == ("succeeded", "cannot_tell")
-    assert "did not say the same thing twice" in ended["detail"]
-    assert [step["name"] for step in ended["steps"]][-2:] == ["installed", "staging"]
-    assert ended["data"]["reproduction"]["script"] == "", "a script that shows nothing is not kept"
+    assert (ended["state"], ended["outcome"]) == ("failed", "blocked")
+    assert [step["name"] for step in ended["steps"]][-3:] == ["installed", "staging", "reproduce"]
     fix, stands, record = bug_of(stage, run["id"])
     # Not confirmed, and it says what the report lacks.
     assert record is None or record.confirmed_at is None

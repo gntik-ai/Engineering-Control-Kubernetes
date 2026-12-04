@@ -81,6 +81,10 @@ holds work.
 amend_run. It changes this one run from its next step on, is checked like a flow that is \
 saved, and can be taken back. Within what the flow gives it holds at once; more minutes or \
 rounds, another model, and which steps the run takes wait for the administrator.
+   - A step that says its sandbox lacks something (a browser, a database, a tool): what \
+the platform knows by name it adds by itself and takes the step again, and the record \
+says so. For anything else, amend_run with put_before and the task workspace.provide adds \
+it for this run; the sandbox image is not changed.
    - A flow that should be different for the runs to come: propose_flow. A change of one \
 run that helped is worth proposing.
    You never approve, publish, merge or deploy.

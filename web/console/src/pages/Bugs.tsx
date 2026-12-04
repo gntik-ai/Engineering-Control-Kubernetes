@@ -1006,7 +1006,7 @@ export function BugsPage({ project }: { project: string }) {
                       {data.fixing.section} of the engine, and that section&rsquo;s flow runs:{' '}
                       <span className="text-foreground">{data.fixing.flow?.name}</span>.{' '}
                       {data.fixing.confirms
-                        ? 'It first finds out whether the bug shows on this project’s staging: a script says so, and the platform runs it twice more without an agent. A bug that shows there is confirmed by that; one that cannot be told waits for its reporter. '
+                        ? 'It first finds out whether the bug shows on this project’s staging: a script says so, and the platform runs it twice more without an agent. A bug that shows there is confirmed by that. Shown there or not, a test in the code is tried next; a bug that neither staging nor a test can show waits for its reporter. '
                         : ''}
                       {data.fixing.flow?.key === 'fix-bug'
                         ? 'It writes a test that fails because of the bug, fixes the bug so that the test passes, and waits for your word before a pull request is opened. The bug is fixed when you merge that pull request on GitHub. A bug no test can show says so. '

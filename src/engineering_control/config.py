@@ -98,6 +98,10 @@ class Settings(BaseSettings):
         # Where Go's module proxy hands out the modules it does not serve itself (it
         # answers a request for a large module with a redirect there).
         "storage.googleapis.com",
+        # Where a project's own Playwright fetches its browser from, when a run is given
+        # one (engine/provide.py).
+        "cdn.playwright.dev",
+        "playwright.download.prss.microsoft.com",
     )
     # The supervisor's tools: the listener of the service that serves them, and where the
     # launcher tells a turn of the supervisor to find it.

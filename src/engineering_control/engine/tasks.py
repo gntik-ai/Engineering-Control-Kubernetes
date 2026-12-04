@@ -27,7 +27,7 @@ from engineering_control.agent_models import flags
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.project_records import ProjectNotFound, application_host
 from engineering_control.dashboard.staging import Staging, StagingUnknown
-from engineering_control.engine import checks_reading, reproduction, weighing
+from engineering_control.engine import checks_reading, provide, reproduction, weighing
 from engineering_control.engine.catalogue import (
     AUDITING,
     CHECKS_MINUTES,
@@ -586,6 +586,62 @@ class Install:
             + (" of the flow's own." if own else " of the project's."),
             output={"commands": lines, "own": own},
             data=data,
+        )
+
+
+class Provide:
+    """Add to the run's sandbox what a step found missing: fetched onto the run's volume
+    or started beside every later step. The image is not changed."""
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        try:
+            entries = provide.wanted(ctx.params)
+        except (provide.Unknown, ValueError) as error:
+            raise ValueError(str(error)) from error
+        return Plan(provide.job(entries), workspace=True, deadline_seconds=2400)
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        try:
+            entries = provide.wanted(ctx.params)
+        except (provide.Unknown, ValueError) as error:
+            return Failed("provide_failed", str(error))
+        failed = _failed_command(commands, "provide ")
+        if failed is not None:
+            return Failed(
+                "provide_failed",
+                f"{provide.titles(entries)} could not be added to the sandbox: {_tail(failed)}",
+            )
+        before = [entry for entry in ctx.data.get("provided") or [] if isinstance(entry, dict)]
+        own = sum(1 for entry in before if entry.get("own"))
+        added = []
+        for entry in entries:
+            if entry.get("own"):
+                own += 1
+                entry = {**entry, "key": f"own-{own}"}
+            elif provide.has(before, str(entry["key"])):
+                continue
+            added.append(provide.kept(entry, step=ctx.node.id))
+        provided = [*before, *added]
+        # The run's agents are told what it was given, with the project's own rules.
+        toolchain = dict(ctx.data.get("toolchain") or {})
+        rules = [str(rule) for rule in toolchain.get("rules") or []]
+        rules += [line for line in provide.told(added) if line not in rules]
+        services = [entry["title"] for entry in added if entry.get("service")]
+        detail = f"Added to the sandbox for this run: {provide.titles(entries)}."
+        if services:
+            detail += " Started beside every later step: " + ", ".join(services) + "."
+        return Done(
+            "ok",
+            "provided",
+            detail,
+            output={"added": [{"key": e["key"], "title": e["title"]} for e in added]},
+            data={"provided": provided, "toolchain": {**toolchain, "rules": rules}},
+            # The step this one was put before is taken with what it was given.
+            given={
+                key: value
+                for key, value in (ctx.item.input or {}).items()
+                if key not in provide.NOTED
+            },
         )
 
 
@@ -3074,6 +3130,7 @@ class ProposeEnhancements:
 SANDBOX: Final[dict[str, SandboxTask]] = {
     "workspace.clone": Clone(),
     "workspace.install": Install(),
+    "workspace.provide": Provide(),
     "check.tests": RunTests(),
     "check.secrets": ScanSecrets(),
     "workspace.checkout": Checkout(),

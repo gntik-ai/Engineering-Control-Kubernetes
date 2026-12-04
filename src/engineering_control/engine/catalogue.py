@@ -453,6 +453,57 @@ _TASKS: Final = (
         ),
     ),
     TaskType(
+        "workspace.provide",
+        "Workspace",
+        "Add to the sandbox",
+        "Add to the run's sandbox what a step found missing, for this run alone: the "
+        "sandbox image is not changed. What the platform knows how to add is named "
+        "(playwright-chromium, postgres, redis); anything else is commands written here, "
+        "run in the repository's folder with the network open to package registries, "
+        "which put what they fetch on the run's own volume. Every later step is given "
+        "it. No agent takes part.",
+        "sandbox",
+        needs=("checkout",),
+        outcomes=("ok",),
+        params=(
+            Param(
+                "add",
+                "line",
+                "",
+                "What the platform adds by itself, by name, separated by commas: "
+                "playwright-chromium (the browser of the project's own Playwright), "
+                "postgres, redis (a service beside every later step, empty at each start).",
+                high=200,
+                pattern=r"[a-z][a-z0-9-]{1,39}(\s*,\s*[a-z][a-z0-9-]{1,39}){0,5}",
+                shape="names of what the platform adds, separated by commas",
+            ),
+            Param(
+                "commands",
+                "commands",
+                [],
+                "Commands that add something else, one a line, run in the repository's "
+                "folder. A program they put in the folder $PROVIDED_BIN is found by name "
+                "in every later step.",
+            ),
+            Param(
+                "environment",
+                "line",
+                "",
+                "Settings every later step is given, as NAME=value separated by spaces.",
+                high=1200,
+                pattern=r"[A-Z][A-Z0-9_]{0,60}=\S{0,300}(\s+[A-Z][A-Z0-9_]{0,60}=\S{0,300}){0,11}",
+                shape="settings written as NAME=value, separated by spaces",
+            ),
+            Param(
+                "title",
+                "line",
+                "",
+                "What the commands add, in a few words: the run's agents are told so.",
+                high=80,
+            ),
+        ),
+    ),
+    TaskType(
         "check.tests",
         "Deterministic checks",
         "Run the tests",

@@ -27,6 +27,8 @@ ACCOUNT_HOME: Final = "/account-home"
 # with, as the files ``username`` and ``password``.
 IDENTITY: Final = "/run/application"
 RUNNER: Final = "sandbox-step"
+# The container of a pod that carries the step out; what stands beside it has other names.
+STEP: Final = "step"
 NODE_LABEL: Final = "engineering-control/sandbox"
 PART_OF: Final = {"app.kubernetes.io/part-of": "engineering-control"}
 
@@ -135,10 +137,13 @@ def step_pod(
     labels: dict[str, str] | None = None,
     browser_grant: str | None = None,
     identity_secret: str | None = None,
+    services: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The pod of one step. ``job`` is what the runner inside executes. It holds no
     credential of an account or of GitHub's that outlives the step: at most a token the
-    platform issued for this step alone and takes back when the step ends."""
+    platform issued for this step alone and takes back when the step ends. ``services``
+    are what the run was given to stand beside its steps: each starts before the step,
+    is reached on the pod's own address only, and ends with it."""
     labels = {
         **(labels or {}),
         **PART_OF,
@@ -184,6 +189,7 @@ def step_pod(
                     "persistentVolumeClaim": {"claimName": account.home_claim},
                 }
             )
+    beside = [_beside(service, volumes) for service in services or []]
     return {
         "apiVersion": "v1",
         "kind": "Pod",
@@ -213,9 +219,12 @@ def step_pod(
                 "fsGroup": SANDBOX_UID,
                 "seccompProfile": {"type": "RuntimeDefault"},
             },
+            # A service beside the step: started first, kept up while the step runs,
+            # stopped when the step has ended, and no part of how the step ended.
+            **({"initContainers": beside} if beside else {}),
             "containers": [
                 {
-                    "name": "step",
+                    "name": STEP,
                     "image": sandboxes.image,
                     "args": [RUNNER],
                     "workingDir": WORKSPACE,
@@ -247,6 +256,48 @@ def step_pod(
             ],
             "volumes": volumes,
         },
+    }
+
+
+def _beside(service: dict[str, Any], volumes: list[dict[str, Any]]) -> dict[str, Any]:
+    """The container of a service that stands beside a step: as unprivileged as the step
+    itself, with folders of its own to write to and no way out of the pod."""
+    name = f"service-{service['name']}"[:40]
+    mounts = []
+    for index, folder in enumerate(service.get("writable") or [], start=1):
+        volume = f"{name}-{index}"
+        volumes.append({"name": volume, "emptyDir": {"sizeLimit": "2Gi"}})
+        mounts.append({"name": volume, "mountPath": str(folder)})
+    port = int(service["port"])
+    return {
+        "name": name,
+        "image": str(service["image"]),
+        "restartPolicy": "Always",
+        **({"args": [str(arg) for arg in service["args"]]} if service.get("args") else {}),
+        "env": [
+            {"name": str(key), "value": str(value)}
+            for key, value in sorted((service.get("env") or {}).items())
+        ],
+        "ports": [{"containerPort": port}],
+        # The step starts when the service answers on its port.
+        "startupProbe": {
+            "tcpSocket": {"port": port},
+            "periodSeconds": 1,
+            "failureThreshold": 120,
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "resources": {
+            "requests": {"cpu": "50m", "memory": "128Mi"},
+            "limits": {
+                "cpu": str(service.get("cpu") or "1"),
+                "memory": str(service.get("memory") or "1Gi"),
+            },
+        },
+        "volumeMounts": mounts,
     }
 
 

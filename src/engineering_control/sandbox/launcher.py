@@ -33,6 +33,7 @@ from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.ranking import Ranker
 from engineering_control.dashboard.staging import Staging
 from engineering_control.dashboard.without_asking import WithoutAsking
+from engineering_control.engine import provide
 from engineering_control.engine.agents import Agents
 from engineering_control.engine.asking import Unasked
 from engineering_control.engine.evaluations import Evaluations
@@ -125,7 +126,10 @@ def pod_progress(pod: dict[str, Any]) -> tuple[str, str | None]:
         return "failed", status.get("message") or status.get("reason")
     if phase == "Running":
         return "running", None
-    for container in status.get("containerStatuses") or []:
+    for container in [
+        *(status.get("initContainerStatuses") or []),
+        *(status.get("containerStatuses") or []),
+    ]:
         waiting = (container.get("state") or {}).get("waiting") or {}
         if waiting.get("reason") in _STUCK:
             return "starting", _STUCK[waiting["reason"]]
@@ -930,6 +934,8 @@ class Launcher:
             if plan.application_hosts and self.grant_key
             else None,
             identity_secret=plan.identity_secret,
+            # What the run was given to stand beside its steps.
+            services=provide.services(item.run_data),
         )
         await self.cluster.create_pod(manifest)
         await asyncio.to_thread(self.runs.step_started, item.step_id, manifest["metadata"]["name"])

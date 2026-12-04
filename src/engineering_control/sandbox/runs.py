@@ -50,7 +50,7 @@ from engineering_control.db.models import (
     WorkQueue,
     WorkQueueEntry,
 )
-from engineering_control.engine import amend, parts, routing, stages
+from engineering_control.engine import amend, parts, provide, routing, stages
 from engineering_control.engine.builtin import (
     BUILTIN,
     CANDIDATE_OF,
@@ -2087,11 +2087,13 @@ class Runs:
         by: str,
         why: str,
         dry: bool = False,
+        ended: str | None = None,
     ) -> dict[str, Any]:
         """Change what this one run follows, from its next step on. The flow with the
         change is checked like a flow that is saved; what breaks a rule of every flow is
         refused, with the rule named. ``dry`` only checks, and says the change in words
-        and whether it goes beyond what the run's flow gives."""
+        and whether it goes beyond what the run's flow gives. ``ended`` names the task
+        whose step is just being concluded: it is no longer under way."""
         value = dict(value or {})
         reason = " ".join(str(why or "").split())[:600]
         if len(reason) < 8:
@@ -2116,6 +2118,8 @@ class Runs:
                 raise ProjectConflict("The flow this run follows cannot be read")
             data = dict(run.data or {})
             running, pending = self._under_way(session, run)
+            if ended:
+                running.discard(ended)
             name = str(step or "").strip()[:40] or None
             try:
                 current = amend.apply(started, [_note_row(row) for row in made])
@@ -2323,6 +2327,23 @@ class Runs:
                 "rounds_allowed": routing.rounds_allowed(document, dict(run.data or {}))
                 if document is not None
                 else None,
+                # What the run was given beyond the sandbox image, and what can be added.
+                "provided": [
+                    {
+                        "key": entry.get("key"),
+                        "title": entry.get("title"),
+                        "adds": entry.get("adds"),
+                        "at": entry.get("at"),
+                        "service": bool(entry.get("service")),
+                        "own": bool(entry.get("own")),
+                    }
+                    for entry in (run.data or {}).get("provided") or []
+                    if isinstance(entry, dict)
+                ],
+                "can_add": [
+                    {"key": known.key, "title": known.title, "adds": known.adds}
+                    for known in provide.CATALOGUE.values()
+                ],
             }
 
     def step_output(self, run_id: UUID, name: str) -> dict[str, Any] | None:

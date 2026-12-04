@@ -427,7 +427,9 @@ The list is the setting `ENGINEERING_SANDBOX_EGRESS_HOSTS` (a JSON list; a leadi
 names every host under a domain). Its default, in `src/engineering_control/config.py`,
 holds the two subscriptions' hosts (`api.anthropic.com`; `chatgpt.com`, `auth.openai.com`,
 `api.openai.com`), GitHub's hosts for checking out, and the npm, PyPI, crates.io and Go
-module registries. For Go that is three hosts: the module proxy, the checksum database,
+module registries. It also holds the two hosts Playwright fetches its browsers from
+(`cdn.playwright.dev`, `playwright.download.prss.microsoft.com`), for the step that adds
+a project's browser to a run ("Add to the sandbox"). For Go that is three hosts: the module proxy, the checksum database,
 and `storage.googleapis.com`, where the module proxy sends a request for a large module
 (without it `go mod download` fails with "Proxy Authentication Required" on such a
 module, as `musematic`'s did). It is a host anything can be stored on, like GitHub's;

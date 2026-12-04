@@ -849,6 +849,7 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
   const [changing, setChanging] = useState(false);
   const { paused, notes, said, actions, rounds } = followed;
   const made = followed.made ?? [];
+  const provided = followed.provided ?? [];
   if (!running && !paused && notes.length === 0 && said.length === 0 && actions.length === 0 && made.length === 0) return null;
   const [offered, setOffered] = useState<{ flow: string; version: number; problems?: unknown[] } | null>(null);
   const send = (key: string, path: string, body?: Record<string, unknown>, then?: (answer: unknown) => void) => {
@@ -964,6 +965,7 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
         <ChangeRun
           tasks={followed.tasks ?? []}
           rounds={followed.rounds_allowed ?? null}
+          canAdd={followed.can_add ?? []}
           pending={pending === 'amend'}
           busy={pending !== null}
           onChange={(body, then) =>
@@ -973,6 +975,20 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
             })
           }
         />
+      ) : null}
+      {provided.length ? (
+        <p className="text-[13px]" id="run-provided">
+          <span className="font-medium">Added to this run&rsquo;s sandbox:</span>{' '}
+          {provided.map((entry, index) => (
+            <span key={entry.key} title={entry.adds}>
+              {index ? ', ' : ''}
+              {entry.title}
+              {entry.service ? ' (beside every later step)' : ''}
+              {entry.at ? `, before ${entry.at.replace(/^provide-\d+$/, 'the step that needed it')}` : ''}
+            </span>
+          ))}
+          . The sandbox image is as it was.
+        </p>
       ) : null}
       {made.length ? (
         <ul className="grid gap-1 text-[13px]" id="run-amendments">
@@ -1054,12 +1070,25 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
   );
 }
 
+/** How long the run stood without anything working on it: what its sandboxes did not take of the time from
+ * its start to its end. Said when it is a quarter of an hour or more, because a run that took a day may have
+ * worked an hour of it. */
+function waited(run: Run): string {
+  if (!run.started_at) return '';
+  const until = run.finished_at ? Date.parse(run.finished_at) : Date.now();
+  const whole = Math.round((until - Date.parse(run.started_at)) / 60000);
+  const stood = whole - (run.usage?.minutes ?? 0);
+  if (!Number.isFinite(stood) || stood < 15) return '';
+  return ` From its start to ${run.finished_at ? 'its end' : 'now'}: ${minutes(whole)}, of which ${minutes(stood)} nothing worked on it: it waited for a decision, an account or its turn.`;
+}
+
 const CHANGES: { value: string; label: string }[] = [
   { value: 'minutes', label: 'How long a task may work' },
   { value: 'instruction', label: 'The instruction of a task' },
   { value: 'model', label: 'The model and effort of a task' },
   { value: 'rounds', label: 'How many rounds the run has' },
   { value: 'skip', label: 'Pass a task' },
+  { value: 'provide', label: 'Add something to the sandbox' },
   { value: 'before', label: 'Put a task before another' },
   { value: 'back', label: 'Send the run back to a task' },
 ];
@@ -1070,12 +1099,14 @@ const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'];
 function ChangeRun({
   tasks,
   rounds,
+  canAdd,
   pending,
   busy,
   onChange,
 }: {
   tasks: RunTask[];
   rounds: number | null;
+  canAdd: { key: string; title: string; adds: string }[];
   pending: boolean;
   busy: boolean;
   onChange: (body: Record<string, unknown>, then: () => void) => void;
@@ -1090,6 +1121,10 @@ function ChangeRun({
   const [task, setTask] = useState('');
   const [called, setCalled] = useState('');
   const [why, setWhy] = useState('');
+  const [adding, setAdding] = useState<string[]>([]);
+  const [commands, setCommands] = useState('');
+  const [environment, setEnvironment] = useState('');
+  const [title, setTitle] = useState('');
   const catalogue = useResource<FlowCatalogue>(apiUrl('flows/catalogue'));
   const free = tasks.filter((entry) => !entry.under_way);
   const offered =
@@ -1122,8 +1157,26 @@ function ChangeRun({
         }
       : null;
   else if (change === 'before') value = task && /^[a-z][a-z0-9_-]{0,39}$/.test(called) ? { id: called, task } : null;
-  else value = {};
-  const kind = change === 'minutes' || change === 'instruction' || change === 'model' ? 'set' : change;
+  else if (change === 'provide') {
+    const lines = commands
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    // A name of its own among the run's tasks.
+    let number = 1;
+    while (tasks.some((entry) => entry.id === `provide-${number}`)) number += 1;
+    const given: Record<string, unknown> = {};
+    if (adding.length) given.add = adding.join(', ');
+    if (lines.length) given.commands = lines;
+    if (environment.trim()) given.environment = environment.trim();
+    if (title.trim()) given.title = title.trim();
+    value =
+      adding.length || lines.length || environment.trim()
+        ? { id: `provide-${number}`, task: 'workspace.provide', with: given }
+        : null;
+  } else value = {};
+  const kind =
+    change === 'minutes' || change === 'instruction' || change === 'model' ? 'set' : change === 'provide' ? 'before' : change;
   const putable = (catalogue.data?.tasks ?? []).filter(
     (entry) => entry.where !== 'control' && entry.where !== 'platform' && entry.where !== 'part' && !(catalogue.data?.hidden ?? []).includes(entry.key),
   );
@@ -1150,7 +1203,15 @@ function ChangeRun({
         </Field>
         {change !== 'rounds' ? (
           <Field>
-            <FieldLabel>{change === 'before' ? 'Before which task' : change === 'back' ? 'Back to which task' : 'Which task'}</FieldLabel>
+            <FieldLabel>
+              {change === 'before'
+                ? 'Before which task'
+                : change === 'provide'
+                  ? 'Which task needs it first'
+                  : change === 'back'
+                    ? 'Back to which task'
+                    : 'Which task'}
+            </FieldLabel>
             <SimpleSelect
               aria-label="Which task"
               items={[{ value: '', label: 'Choose a task' }, ...offered.map((entry) => ({ value: entry.id, label: `${entry.id} (${entry.title})` }))]}
@@ -1220,6 +1281,50 @@ function ChangeRun({
           ) : null}
         </Field>
       ) : null}
+      {change === 'provide' ? (
+        <div className="grid gap-2" id="run-provide">
+          <p className="text-[12px] text-muted-foreground">
+            What a step found missing is added for this run alone, by a step of its own before the task that needs it;
+            the sandbox image is not changed, and every later step of the run has it. What the platform knows by name
+            it also adds by itself, when a step shows that it lacks it.
+          </p>
+          <div className="grid gap-1">
+            {canAdd.map((entry) => (
+              <label key={entry.key} className="flex items-baseline gap-2 text-[13px]">
+                <input
+                  type="checkbox"
+                  checked={adding.includes(entry.key)}
+                  onChange={(event) =>
+                    setAdding(event.target.checked ? [...adding, entry.key] : adding.filter((key) => key !== entry.key))
+                  }
+                />
+                <span>
+                  <span className="font-medium">{entry.title}</span>
+                  <span className="text-muted-foreground"> · {entry.adds}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <Field>
+            <FieldLabel>Anything else: commands, one a line</FieldLabel>
+            <Textarea value={commands} onValueChange={setCommands} rows={2} maxRows={8} maxLength={4000} />
+            <p className="text-[12px] text-muted-foreground">
+              Run in the repository&rsquo;s folder, without a shell, with the network open to package registries. A
+              program they put in the folder /workspace/.provided/bin is found by name in every later step.
+            </p>
+          </Field>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="grid gap-1 text-[13px]">
+              Settings for every later step, as NAME=value
+              <Input className="w-80" value={environment} maxLength={1200} onChange={(event) => setEnvironment(event.target.value)} />
+            </label>
+            <label className="grid gap-1 text-[13px]">
+              What the commands add, in a few words
+              <Input className="w-56" value={title} maxLength={80} onChange={(event) => setTitle(event.target.value)} />
+            </label>
+          </div>
+        </div>
+      ) : null}
       {change === 'skip' ? (
         <p className="text-[12px] text-muted-foreground">
           What led to the task leads where the task leads when all is well. The task stays on the canvas, marked.
@@ -1246,6 +1351,10 @@ function ChangeRun({
               setText('');
               setNumber('');
               setStep('');
+              setAdding([]);
+              setCommands('');
+              setEnvironment('');
+              setTitle('');
             })
           }
         >
@@ -1472,7 +1581,7 @@ function RunDetail({ id }: { id: string }) {
                     ' to a model over an API' +
                     (run.usage.cost ? ' for ' + dollars(run.usage.cost) : '')
                   : ''}
-                .
+                .{waited(run)}
               </p>
             ) : null}
             {run.data.evaluation ? (

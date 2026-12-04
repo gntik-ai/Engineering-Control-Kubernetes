@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any, Final
 
-from engineering_control.engine import stages, validate
+from engineering_control.engine import provide, stages, validate
 from engineering_control.engine.catalogue import BUDGETS, TASKS
 from engineering_control.engine.document import NODE_ID, Document, Node
 
@@ -37,6 +37,8 @@ KINDS: Final = (*DOCUMENT_KINDS, BACK)
 SETTINGS: Final = ("instruction", "models", "minutes")
 # How many amendments one run may have.
 AT_MOST: Final = 40
+# Why commands somebody wrote wait for the administrator, whatever a project allows.
+OWN_COMMANDS: Final = "Commands and settings of your own writing run on the administrator's word."
 
 
 class Refused(ValueError):
@@ -46,6 +48,12 @@ class Refused(ValueError):
         super().__init__(text)
         self.rule = rule
         self.text = text
+
+
+def _with(value: dict[str, Any]) -> dict[str, Any]:
+    """The settings a task that is put in is given."""
+    given = value.get("with")
+    return dict(given) if isinstance(given, dict) else {}
 
 
 def _lead(
@@ -118,6 +126,11 @@ def apply_one(document: Document, kind: str, step: str | None, value: dict[str, 
             raise Refused("task", f"There is no task {value.get('task')} to put there.")
         if put.where == "control":
             raise Refused("task", "A task that only chooses a way cannot be put in for one run.")
+        if put.key == provide.TASK:
+            try:
+                provide.wanted(_with(value))
+            except (provide.Unknown, ValueError) as unknown:
+                raise Refused("setting", str(unknown)) from unknown
         if not NODE_ID.fullmatch(new_id) or document.node(new_id) is not None:
             raise Refused(
                 "task", f"{new_id or 'The new task'} needs a name of its own in the flow."
@@ -196,6 +209,12 @@ def beyond(
     """Why an amendment goes beyond what the supervisor changes by itself, when it does:
     which steps a run takes, more minutes or rounds than its flow gives, a model other
     than the flow's or one that reasons harder. None: it stays within the flow."""
+    if kind == BEFORE and value.get("task") == provide.TASK:
+        # What the platform knows how to add to a sandbox is added without a word; what
+        # somebody wrote is not.
+        given = _with(value)
+        own = given.get("commands") or str(given.get("environment") or "").strip()
+        return OWN_COMMANDS if own else None
     if kind in STRUCTURE:
         return "Which steps a run takes is yours to say."
     if kind == ROUNDS:
@@ -243,6 +262,12 @@ def words(kind: str, step: str | None, value: dict[str, Any]) -> str:
         return f"{step} is passed."
     if kind == BACK:
         return f"The run goes back to {step} when the step under way has ended."
+    if kind == BEFORE and value.get("task") == provide.TASK:
+        try:
+            names = provide.titles(provide.wanted(dict(value.get("with") or {})))
+        except (provide.Unknown, ValueError):
+            names = "something"
+        return f"{names} is added to the sandbox before {step}."
     if kind == BEFORE:
         return f"{value.get('id')} ({value.get('task')}) is put before {step}."
     said = []

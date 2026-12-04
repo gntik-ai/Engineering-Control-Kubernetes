@@ -31,7 +31,7 @@ import structlog
 
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.staging import Staging
-from engineering_control.engine import catalogue, conditions, parts, routing
+from engineering_control.engine import amend, catalogue, conditions, parts, provide, routing
 from engineering_control.engine.agents import Agents
 from engineering_control.engine.asking import MODEL
 from engineering_control.engine.bench_tasks import BENCH
@@ -186,7 +186,8 @@ class Engine:
         if ctx.model_used is not None:
             noted["model"] = ctx.model_used
         await self._told(ctx, noted)
-        return plan
+        # What the run was given beyond the image is there for every step of it.
+        return replace(plan, job=provide.equip(plan.job, item.run_data))
 
     async def conclude(
         self, item: StepWork, commands: list[dict[str, Any]] | None, log: str
@@ -210,6 +211,19 @@ class Engine:
             if trouble is not None:
                 return trouble
         concluded = await STEPS[ctx.node.task].conclude(ctx, commands, log)
+        if not ctx.dry:
+            lacking, known = self._lacking(ctx, concluded, commands)
+            if lacking:
+                again = await self._provide(ctx, concluded, lacking)
+                if again is not None:
+                    return again
+            elif known and isinstance(concluded, Failed):
+                # It was added already, and the step says the same: nothing more to add.
+                concluded = replace(
+                    concluded,
+                    detail=f"{concluded.detail} {provide.titles(known)} had been added to "
+                    "this run's sandbox before this step.",
+                )
         if isinstance(concluded, Done):
             # How the task ended, in the flow's own words: what a simulation of a changed
             # flow goes by when it is asked how this run would have gone on.
@@ -223,6 +237,96 @@ class Engine:
                 follow=(Follow(item.name, item.provider, concluded.given),),
             )
         return await self._route(ctx, concluded)
+
+    # --- what a step lacks ---------------------------------------------------------------
+
+    @staticmethod
+    def _lacking(
+        ctx: Context, concluded: Any, commands: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        """What the step shows that its sandbox lacks and the platform can add: what the
+        run was not given yet, and what it was given already. An agent that could not
+        do its task says so in its own words; commands that failed show it in theirs."""
+        if ctx.node.task == provide.TASK:
+            return [], []
+        said = shown = ""
+        if isinstance(concluded, Failed) and ctx.task.account:
+            output = concluded.output or {}
+            said = " ".join(
+                str(part) for part in (concluded.detail, output.get("blocked_reason")) if part
+            )
+        elif isinstance(concluded, Failed) or ctx.node.task == "check.tests":
+            shown = "\n".join(
+                f"{command.get('stdout') or ''}\n{command.get('stderr') or ''}"[-40_000:]
+                for command in commands
+                if command.get("exit_code") not in (0, None)
+            )
+        if not said and not shown:
+            return [], []
+        found = provide.lacks(said=said, shown=shown)
+        given = [lack for lack in found if provide.has(ctx.item.run_data, lack["key"])]
+        return [lack for lack in found if lack not in given], given
+
+    async def _provide(
+        self, ctx: Context, concluded: Any, lacking: list[dict[str, str]]
+    ) -> Result | None:
+        """Add what the step lacks to the run's sandbox, and take the step again: a task
+        that adds it is put before the step, for this run alone, and the run goes there.
+        None where that cannot be done: the step then ends as it would have."""
+        item, document, node = ctx.item, ctx.document, ctx.node
+        given = [e for e in item.run_data.get("provided") or [] if isinstance(e, dict)]
+        change = getattr(self.runs, "amend", None)
+        if change is None or len(given) + len(lacking) > provide.AT_MOST:
+            return None
+        number = 1
+        while document.node(f"provide-{number}") is not None:
+            number += 1
+        new_id = f"provide-{number}"
+        names = provide.titles(lacking)
+        sign = lacking[0]["sign"]
+        try:
+            await asyncio.to_thread(
+                lambda: change(
+                    item.run_id,
+                    kind=amend.BEFORE,
+                    step=node.id,
+                    value={
+                        "id": new_id,
+                        "task": provide.TASK,
+                        "with": {"add": ", ".join(lack["key"] for lack in lacking)},
+                    },
+                    by="supervisor",
+                    why=f"A fixed rule, no model asked: {node.id} showed that its sandbox "
+                    f"lacks {names} (“{sign}”).",
+                    ended=node.id,
+                )
+            )
+        except Exception as refused:  # noqa: BLE001 - the step then ends as it would have
+            LOG.warning("not_provided", run=str(item.run_id), step=node.id, why=str(refused))
+            return None
+        base = concluded.detail if isinstance(concluded, (Failed, Done)) else None
+        one = len(lacking) == 1
+        detail = (
+            f"{base or 'The step could not do its work.'} Its sandbox lacks {names}: "
+            f"{'it is' if one else 'they are'} added for this run, and {node.id} is taken again."
+        )
+        lacked = [
+            *(item.run_data.get("lacked") or []),
+            {"step": node.id, "keys": [lack["key"] for lack in lacking], "sign": sign},
+        ]
+        LOG.info("provided", run=str(item.run_id), step=node.id, added=names)
+        return Result(
+            Verdict(True, "lacks", detail),
+            output=concluded.output,
+            data={"lacked": lacked},
+            follow=(
+                Follow(
+                    new_id,
+                    None,
+                    {key: value for key, value in (item.input or {}).items() if key != "went"},
+                ),
+            ),
+        )
 
     # --- a step that asks a model --------------------------------------------------------
 

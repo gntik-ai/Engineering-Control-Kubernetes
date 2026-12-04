@@ -192,6 +192,7 @@ Done when: for the first project, the console shows what is installed on staging
   - *Shows:* the bug is confirmed by that, where nobody had confirmed it (its severity stays the administrator's to give), and the run goes on to the test. The script is kept for the check after the fix is deployed (Q5).
   - *Does not show:* the test is written all the same, at the head of the default branch. If it fails there, the bug is newer than staging and is fixed. If it passes too, the run ends and the bug stands as **Cannot reproduce**, with what was tried.
   - *Cannot tell:* the run ends there, and the bug stands as **Waits for its reporter**, with what the report would have to say.
+    (Changed on 4 December 2026, see Q8: the test in the code is tried next, as after "does not show"; the bug waits for its reporter only when the test cannot be written either.)
   Both standings are read from the bug's last run, like "In progress": a later run, or the bug being closed, takes them away.
 - **The flow "Fix a bug"** now goes: clone, install, tests, *what is installed on staging*, *reproduce on staging*, the failing test, the fix, the same test, review, tests, scan, collection, the administrator's word, pull request. A project with no staging, or with one nobody said the address of, skips the two new tasks and runs as before.
 - **A bug that is new may be started and queued** where the project has a staging and the flow of its section Bugs shows the bug there first: showing it is what confirms it. Elsewhere a fix still starts from a bug the administrator confirmed with a severity. The supervisor's skill for making a queue says so, and `make_queue` admits such a bug.
@@ -474,6 +475,54 @@ Done when: in a run of each type, a note, a changed parameter and a skipped step
 - **The second run, paused at once:** it held after its clone. On it: the suspects passed (the reproduction on staging then led to `reproduce`), the project's tests put before the check of the bug's test under a name of its own (36 tasks, every way out of it leading to that check), two rounds for the run in place of four. Taken back one by one, the run followed its 35 tasks and four rounds again, as it started. Then it was stopped.
 - **Not tried on live:** sending a run back (it needs a step that works, and is tried in the test cluster), the supervisor's own changes (they need a turn of the supervisor that follows a run, and the switch is the administrator's), and "Offer it to the flow" (it would have left a draft of the flow in the library). A run of "Deliver issue" was changed in the test cluster only.
 
+### Q8. What a sandbox lacks, and where a bug's time goes
+
+**Asked on 4 December 2026, from the bug reports.** (1) In a first run the agent said Chromium was not installed. The same can happen with anything that is not in the image or the pod. The supervisor is to add or start what is missing and take the flow up again; the image stays as it is, and what is added is added while the run runs. (2) The other executions stand still with no reason given, and one bug took more than 300 minutes: why a run is interrupted, and above all why it takes so long.
+
+**What was found (read on live, nothing pressed).** Nothing was under way: all 50 runs had ended, the line of calls was idle, no lane was closed. What stands still is the seven open bugs of Falcone, each parked by the way its last run ended:
+
+| Bug | Standing | Why |
+| --- | --- | --- |
+| #1676 | New | Its last fix was stopped by hand (the trials of Q7); the one before ended blocked: "Chromium unavailable" |
+| #1649, #1646, #1056, #1007 | Waits for its reporter | The step on staging answered "cannot tell", and that ended the run at its fifth step. Two of them are `chore(deps)` issues, one asks for a verification, one is a fault of a runtime's sandbox that staging's addresses cannot show |
+| #1255 | Cannot reproduce | The failing test was not written: the agent said the revision was not in its checkout and "Chromium unavailable" |
+| #1551 | In progress | Its pull request (#2028) is open and waits to be merged |
+
+- **The long one is a wait, not work.** The run of #1551 with "Fix a bug" took 865 minutes from its start (2 December, 07:36) to its end (22:01). Its thirteen steps in ten sandboxes took 53 minutes and had ended at 08:30. For the other 811 minutes the run stood at the administrator's decision to publish. The queue "Bugs by severity, 2 December" (six bugs, one at a time) stood behind it all that time: started 06:37, finished 22:46.
+- **The interruption was a fault of the platform, since corrected.** The run of #1551 with "Fix a bug, weighed" (4 December) worked 69 minutes through 25 steps: two rounds of a fix (16 minutes) and the tests (9 minutes) each. The decision model came out 79% sure where 80% is asked, the third reading was called, and it failed at once: "A subscription cannot be asked from here: no sandbox can be started". The launcher's own service for models had no way to start a question in a sandbox. That was corrected the same morning (with Q5). The run's 69 minutes were lost all the same, because a run that failed cannot be taken up at the step it failed at.
+- **Where the working time goes.** The project's tests take about 8.6 minutes before any change and about 9 after every change (ten commands; one of them, `pnpm --dir apps/web-console test`, fails every time because the folder is not there: a command of the project's manifest in the original repository, which is not changed from here). The fix takes 16 to 28 minutes. The step on staging took 43.6 minutes on #1007 to say that it could not tell.
+- **Chromium.** The image has Debian's Chromium, for the platform's own helper that shows a bug on staging. The project's own Playwright asks for the browser of its own version under `~/.cache/ms-playwright`, which is empty in every sandbox, and the proxy did not let Playwright's downloads through. The agent looked, found nothing and said "Chromium unavailable" without trying.
+
+**As built: what a run lacks is added for that run.**
+
+- **A list of what the platform adds by itself** (`engine/provide.py`: fixed, no model asked). Each entry has the commands that add it, what the later steps are given, and the words by which a step shows that it lacks it:
+
+  | Name | What the run has then | How |
+  | --- | --- | --- |
+  | `playwright-chromium` | The Chromium that the project's own Playwright drives, of the version each Playwright in the repository asks for | Fetched by the project's own `playwright install chromium` onto the run's volume; `PLAYWRIGHT_BROWSERS_PATH` points every later step at it |
+  | `postgres` | A PostgreSQL 16 on 127.0.0.1:5432, empty at every start | Started beside every later step; `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` and `DATABASE_URL` are set |
+  | `redis` | A Redis 7 on 127.0.0.1:6379, empty at every start | Started beside every later step; `REDIS_URL` and `REDIS_HOST` are set |
+
+- **The task "Add to the sandbox"** (`workspace.provide`). A step of its own in the sandbox image, with the run's volume and the network open to the proxy's list. It writes under `/workspace/.provided` and nowhere else, so what it fetches is there for every later step of the run and gone with the run. What it added is kept with the run: the settings every later command gets (under the command's own), the folders put in front of the search path, the services, and a sentence that every later agent is told ("Added to this sandbox for this run: … do not report the browser as missing without having tried to launch it").
+- **A service runs beside the step, in the step's pod.** It is a container of its own that starts before the step and ends with it (a sidecar), unprivileged like the step, with folders of its own to write to and no volume of the run. The step starts when the service answers on its port. Nothing of it outlives the step: every step that needs data makes it.
+- **The rule that takes the step again** (in the engine, fixed, no model asked). When an agent could not do its task, what it said is read against the list; when commands failed (or the project's tests ran), what they printed is. If something on the list is missing and the run was not given it yet, the task that adds it is put before the step for this run alone (an amendment of Q7, made by "supervisor" with the words that showed it), the step ends as "lacks", and the run goes on with the added task and then the same step again. Each thing is added once in a run and a run is given six at most; a step that says the same again after it was added ends as it would have, and its detail says that it had been added.
+- **The image is not changed.** Nothing is installed into it and nothing outlives the run. The proxy's list gained Playwright's two download hosts (`cdn.playwright.dev`, `playwright.download.prss.microsoft.com`); the images of the two services are pulled by the cluster, not through the proxy.
+- **What is not on the list.** The administrator adds it from the run's page ("Change this run", "Add something to the sandbox"): names of the list, or commands and settings of their own writing, with a title. The supervisor does the same with `amend_run` (`put_before`, task `workspace.provide`): a name of the list holds at once; commands and settings of its own writing wait for the administrator's word, whatever the project's switch for the steps of a run says. Settings that are the platform's own (the way out, the home, the search path, what the subscriptions' clients read) are refused. The run's page lists what was added under "Added to this run's sandbox".
+
+**As built: what the analysis asked for.**
+
+- **A queue of bugs goes on while a run waits for a decision.** In a queue of bugs (not one that follows an epic's plan), an entry whose run stands at the administrator's decision holds no place: the next bug starts. Other queues keep their order, where the next issue may build on what the one before publishes.
+- **"Cannot tell" on staging no longer ends the run.** The test in the code is tried next, as after "does not show": for a bug staging's addresses cannot show (a dependency, a fault inside a runtime) the test is the only way to show it. A bug that neither staging nor a test can show stands as before. The step on staging has 20 minutes.
+- **The run's page says how long nothing worked on a run:** "From its start to its end: 14 h 25 min, of which 13 h 31 min nothing worked on it: it waited for a decision, an account or its turn", where that is a quarter of an hour or more.
+
+**Not built, and proposed.**
+
+- **Taking a failed run up again at the step it failed at**, with its volume kept. It is what would have saved the 69 minutes, and it is the general answer to a lack the list does not know: the run fails, the lack is added, the run goes on where it was.
+- **Keeping for a project what its runs were given**, so that the next run starts with it. Today each run finds its lack once (some minutes of a step) and is given it then.
+- **A message to the administrator when a run begins to wait for them**, on the chat channel. The 811 minutes were a decision nobody knew was asked.
+- **An agent that passes over the browser tests instead of saying it is blocked** is not seen by the rule: the rule reads a step that failed, or commands that failed.
+- **The command of the project's manifest that always fails** (`pnpm --dir apps/web-console test`) is the administrator's to correct in the original repository.
+
 ## The line for the calls to models (L0 to L5)
 
 Six phases of their own, because every phase from Q1 on asks models, most of them through a subscription: the classifier's trial, the reproduction on staging, the maker and the checker, the repairs of a red check, the supervisor's turns. They are built before those spend.
@@ -668,6 +717,7 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 | Q5 | Open decisions 3 and 4: the token may sync, and how a merge reaches the chart | Nothing beyond the runs |
 | Q6 | The switch "The supervisor follows every run" (off until they turn it on), and the limit of supervisor turns an hour | The supervisor's turns |
 | Q7 | The project's switch "The supervisor may change which steps a run takes" (off until they turn it on); every change beyond what a flow gives, in the inbox | Nothing beyond the runs |
+| Q8 | Nothing | The downloads of what is added to a run; no model is asked |
 | L0 | Nothing | Nothing |
 | L1 | Nothing | Nothing: the same calls, in order |
 | L2 | Nothing | Nothing |

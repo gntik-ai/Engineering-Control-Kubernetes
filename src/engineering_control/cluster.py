@@ -203,7 +203,12 @@ class Cluster:
         response = await self._request(
             "GET",
             f"{self._path('pods', name)}/log",
-            params={"tailLines": str(tail_lines), "limitBytes": str(limit_bytes)},
+            # The step's own container: a service beside it prints elsewhere.
+            params={
+                "tailLines": str(tail_lines),
+                "limitBytes": str(limit_bytes),
+                "container": "step",
+            },
         )
         if response.status_code in (400, 404):
             return ""

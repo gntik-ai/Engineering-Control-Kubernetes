@@ -706,7 +706,13 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "scanned or not decided is refused, with the rule named. Within what the flow "
         "gives (an instruction, fewer minutes or rounds, the same model reasoning no "
         "harder) it holds at once; beyond that, and for which steps a run takes, the "
-        "administrator is asked, unless the project lets you. Read get_run_record first.",
+        "administrator is asked, unless the project lets you. To add to the run's sandbox "
+        "what a step found missing, put the task workspace.provide before that step: its "
+        "setting add names what the platform adds by itself (playwright-chromium, "
+        "postgres, redis), which holds at once; commands (lines run in the repository's "
+        "folder, which put programs in $PROVIDED_BIN), environment (NAME=value words) "
+        "and title add anything else, on the administrator's word. Read get_run_record "
+        "first.",
         _schema(
             {
                 "run": _RUN,

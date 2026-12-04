@@ -1427,7 +1427,12 @@ class Toolbox:
                 dry=True,
             )
             confirm = checked["beyond"]
-            if confirm and change in amend.STRUCTURE and run["project"]:
+            if (
+                confirm
+                and confirm != amend.OWN_COMMANDS
+                and change in amend.STRUCTURE
+                and run["project"]
+            ):
                 allowed = WithoutAsking(self.sessions).of(str(run["project"]))
                 if allowed.get("amend_unasked"):
                     confirm = None

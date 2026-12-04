@@ -689,3 +689,34 @@ def test_queues_and_budgets_in_the_console(tmp_path: Path) -> None:
     client.cookies.clear()
     assert client.get("/api/dashboard/queues").status_code == 401
     assert client.get("/api/dashboard/budgets").status_code == 401
+
+
+def test_a_queue_of_bugs_goes_on_while_a_run_waits_for_a_decision(world: Any) -> None:
+    with world.sessions.begin() as session:
+        for key in world.items[:3]:
+            session.get_one(BacklogItem, key).issue_labels = [{"name": "bug"}]
+    queue = world.queue(0, 1, 2, kind="bugs")
+    queue_id = UUID(queue["id"])
+    world.queues.start(queue_id)
+    assert world.queues.advance() == 1
+    assert world.queues.advance() == 0, "one at a time while it works"
+    # The first bug's run stands at the administrator's decision: nothing works on it,
+    # so the queue goes on with the next bug instead of standing behind the decision.
+    world.end(0, "waiting")
+    assert world.queues.advance() == 1
+    assert world.states(queue["id"]) == [
+        ("Expired cookie", "running"),
+        ("Export to CSV", "running"),
+        ("Slow search", "waiting"),
+    ]
+    assert world.queues.get(queue_id)["entries"][0]["detail"] == "Awaiting approval"
+    assert world.queues.advance() == 0, "one at a time still"
+    world.end(1, "succeeded")
+    assert world.queues.advance() == 1
+    world.end(2, "succeeded")
+    world.queues.advance()
+    # It has not finished while a decision is still open.
+    assert world.queues.get(queue_id)["state"] == "running"
+    world.end(0, "succeeded")
+    world.queues.advance()
+    assert world.queues.get(queue_id)["state"] == "finished"

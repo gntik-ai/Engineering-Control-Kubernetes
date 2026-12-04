@@ -14,6 +14,9 @@ from engineering_control.engine import reviews
 from engineering_control.engine.document import FORMAT, Document, parse
 
 _PROVIDERS: Final = ["chatgpt", "claude"]
+# How long an agent may look for a bug on staging: where it shows, it shows within
+# minutes, and one run took 44 minutes to say that it could not tell.
+STAGING_MINUTES: Final = 20
 # How many groups of files a run that summarises in batches picks at a time.
 SUMMARY_GROUPS: Final = 20
 
@@ -238,11 +241,17 @@ _FIX: Final[dict[str, Any]] = {
             # Whether the bug shows there. Shown or not, a test is written next: staging
             # says the bug is real where it runs, the test says the fix is one. A bug
             # that shows neither there nor in a test ends as one that cannot be
-            # reproduced. What cannot be told ends the run here, with the question.
+            # reproduced. What cannot be told there is tried in a test as well: many a
+            # bug is in what staging does not show (a dependency, a sandbox, a build),
+            # and a run that ended here left every such bug waiting for its reporter.
             "id": "staging",
             "task": "staging.reproduce",
-            "with": {"providers": _PROVIDERS},
-            "next": {"shows": "reproduce", "does_not_show": "reproduce"},
+            "with": {"providers": _PROVIDERS, "minutes": STAGING_MINUTES},
+            "next": {
+                "shows": "reproduce",
+                "does_not_show": "reproduce",
+                "cannot_tell": "reproduce",
+            },
         },
         {
             # A test that shows the bug, and nothing else. An agent that cannot write
@@ -331,8 +340,12 @@ _FIX_WEIGHED: Final[dict[str, Any]] = {
         {
             "id": "staging",
             "task": "staging.reproduce",
-            "with": {"providers": _PROVIDERS},
-            "next": {"shows": "suspects", "does_not_show": "suspects"},
+            "with": {"providers": _PROVIDERS, "minutes": STAGING_MINUTES},
+            "next": {
+                "shows": "suspects",
+                "does_not_show": "suspects",
+                "cannot_tell": "suspects",
+            },
         },
         {
             # Where to start reading: no model is asked. With or without files found,

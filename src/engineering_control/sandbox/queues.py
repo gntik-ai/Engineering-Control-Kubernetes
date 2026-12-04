@@ -46,7 +46,7 @@ from engineering_control.db.models import (
 )
 from engineering_control.flow_library import WORK_KINDS
 from engineering_control.sandbox.deliver import toolchain_for
-from engineering_control.sandbox.execution_order import QueueChanged
+from engineering_control.sandbox.execution_order import QueueChanged, room_in
 from engineering_control.sandbox.runs import Runs
 
 UNDER_WAY: Final = ("draft", "running", "paused")
@@ -819,10 +819,11 @@ class Queues:
                 queue.finished_at = datetime.now(UTC)
                 queue.pause_reason = None
                 return 0
-            room = queue.at_once - running
+            planned = session.get(EpicExecutionPlan, queue_id) is not None
+            # A run of a bug that waits for the administrator's decision holds no place.
+            room = room_in(session, queue, entries)
             candidates = [(entry.id, entry.item_id) for entry in waiting[: max(room, 0)]]
             project_id, project_name = project.id, project.name
-            planned = session.get(EpicExecutionPlan, queue_id) is not None
         started = 0
         for entry_id, item_id in candidates:
             with self.sessions() as session:

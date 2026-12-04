@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from heapq import heapify, heappop, heappush
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from engineering_control.dashboard.project_records import ProjectConflict, ProjectInvalid
@@ -23,6 +23,30 @@ from engineering_control.engine.library import plan_for_item
 
 class QueueChanged(ProjectConflict):
     """A concurrent pause, move or dispatch won the queue lock."""
+
+
+def room_in(db: Session, queue: WorkQueue, slots: Sequence[WorkQueueEntry]) -> int:
+    """How many more items the queue may start now.
+
+    In a queue of bugs, a run that waits for the administrator's decision holds no
+    place: a bug stands apart from the others, so the queue goes on with its next one
+    meanwhile instead of standing behind a decision for as long as it takes. A queue of
+    the plan's items keeps its order: the next item waits.
+    """
+    running = [slot for slot in slots if slot.state == "running"]
+    awaiting = 0
+    if queue.kind == "bugs" and db.get(EpicExecutionPlan, queue.id) is None:
+        runs = [slot.run_id for slot in running if slot.run_id]
+        if runs:
+            awaiting = int(
+                db.scalar(
+                    select(func.count())
+                    .select_from(SandboxRun)
+                    .where(SandboxRun.id.in_(runs), SandboxRun.state == "waiting")
+                )
+                or 0
+            )
+    return queue.at_once - len(running) + awaiting
 
 
 def ordered(preferred: Sequence[str], requires: Mapping[str, list[str]]) -> list[str]:
@@ -157,7 +181,7 @@ def reserve_dispatch(
             .order_by(WorkQueueEntry.position)
         )
     )
-    room = queue.at_once - sum(e.state == "running" for e in slots)
+    room = room_in(db, queue, slots)
     if entry.id not in [e.id for e in slots if e.state == "waiting"][: max(room, 0)]:
         raise QueueChanged("Waiting for an earlier queue entry.")
     plan = db.get(EpicExecutionPlan, queue.id)

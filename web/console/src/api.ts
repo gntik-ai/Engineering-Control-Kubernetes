@@ -1087,6 +1087,9 @@ export interface RunFollowed {
   made?: RunAmendment[];
   tasks?: RunTask[];
   rounds_allowed?: number | null;
+  /** What the run was given beyond the sandbox image, and what the platform can add by name. */
+  provided?: { key: string; title: string; adds: string; at: string | null; service: boolean; own: boolean }[];
+  can_add?: { key: string; title: string; adds: string }[];
   paused: { why: string; by: string; at: string | null } | null;
   /** The stage of each step, by its position: A, B, C or D. */
   stages: Record<string, string | null>;
