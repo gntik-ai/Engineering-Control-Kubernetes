@@ -24,6 +24,7 @@ from engineering_control.dashboard.project_records import (
 )
 from engineering_control.dashboard.project_sections import Guide
 from engineering_control.dashboard.repository import DashboardRepository
+from engineering_control.engine import amend
 from engineering_control.engine import validate as validate_flow
 from engineering_control.engine.builtin import BUILTIN as BUILTIN_FLOWS
 from engineering_control.engine.builtin import CANDIDATE_OF, STARTERS, summarise_code
@@ -1136,6 +1137,8 @@ class DashboardService:
                     "notes": record["notes"],
                     "said": record["said_before"],
                     "actions": record["actions"],
+                    # What was changed for this run, and what of it can be changed now.
+                    **self.repository.runs.amendments(run_id),
                 }
             return found
 
@@ -1158,6 +1161,55 @@ class DashboardService:
 
     async def take_back_run_note(self, run_id: UUID, note_id: UUID) -> dict[str, object]:
         return await asyncio.to_thread(self.repository.runs.take_back_note, run_id, note_id)
+
+    async def amend_run(
+        self, run_id: UUID, kind: str, step: str | None, value: dict[str, Any], why: str
+    ) -> dict[str, object]:
+        return await asyncio.to_thread(
+            lambda: self.repository.runs.amend(
+                run_id, kind=kind, step=step, value=value, by="administrator", why=why
+            )
+        )
+
+    async def take_back_run_amendment(self, run_id: UUID, amendment_id: UUID) -> dict[str, object]:
+        return await asyncio.to_thread(
+            self.repository.runs.take_back_amendment, run_id, amendment_id
+        )
+
+    async def run_amendment_to_flow(self, run_id: UUID, amendment_id: UUID) -> dict[str, object]:
+        """Offer what was changed for one run as a change to its flow: the flow's draft
+        with the amendment made, to be tried in the Lab and published like any draft."""
+
+        def offer() -> dict[str, Any]:
+            runs, flows = self.repository.runs, self.repository.flows
+            made = next(
+                (row for row in runs.amendments(run_id)["made"] if row["id"] == str(amendment_id)),
+                None,
+            )
+            if made is None:
+                raise ProjectNotFound(str(amendment_id))
+            if made["kind"] not in amend.DOCUMENT_KINDS:
+                raise ProjectInvalid("Sending a run back is no change to its flow")
+            key = str(runs.flow_of(run_id)["key"])
+            version = flows.draft(key) or flows.version_in_force(key)
+            # A flow of the platform's own that was never changed has no version yet.
+            before = flows.document(key, version) if version else BUILTIN_FLOWS.get(key)
+            if before is None:
+                raise ProjectConflict(f"The flow {key} has no version in the library to change")
+            try:
+                after = amend.apply_one(
+                    before, made["kind"], made["step"], dict(made["value"] or {})
+                )
+                amend.check(before, after)
+            except amend.Refused as refused:
+                raise ProjectInvalid(
+                    f"The flow cannot take this as it is ({refused.rule}): {refused.text} "
+                    "A task that comes from a part is changed in the part."
+                ) from refused
+            saved = flows.save_draft(key, after.as_dict(), note=f"From a run: {made['text']}")
+            return {"flow": key, "version": saved["version"], "problems": saved["problems"]}
+
+        return await asyncio.to_thread(offer)
 
     async def run_flow(self, run_id: UUID) -> dict[str, object]:
         return await asyncio.to_thread(self.repository.runs.flow_of, run_id)

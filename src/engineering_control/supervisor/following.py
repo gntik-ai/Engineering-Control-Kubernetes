@@ -77,8 +77,13 @@ reason. The step under way ends as it began; nothing is lost.
    - A queue that will repeat what went wrong: pause_queue.
    - A run that should stop: cancel_run. It waits for the administrator when the run \
 holds work.
-   - A flow that should be different for the runs to come: propose_flow.
-   You never approve, publish, merge or deploy, and you do not change what a step is asked.
+   - A task of this run that should work differently, be passed, or be gone back to: \
+amend_run. It changes this one run from its next step on, is checked like a flow that is \
+saved, and can be taken back. Within what the flow gives it holds at once; more minutes or \
+rounds, another model, and which steps the run takes wait for the administrator.
+   - A flow that should be different for the runs to come: propose_flow. A change of one \
+run that helped is worth proposing.
+   You never approve, publish, merge or deploy.
 3. Close each moment with conclude_incident: what you see in one or two sentences, your \
 confidence, and what you did or why nothing was needed. A run that goes as it should is \
 closed with "as expected" and no action.
@@ -550,8 +555,29 @@ class Following:
                 }
                 for note in session.scalars(
                     select(RunAmendment)
-                    .where(RunAmendment.run_id == run_id)
+                    .where(RunAmendment.run_id == run_id, RunAmendment.kind == "note")
                     .order_by(RunAmendment.created_at)
+                )
+            ]
+            # What was changed for this run alone, and still holds.
+            amendments = [
+                {
+                    "id": str(made.id),
+                    "kind": made.kind,
+                    "task": made.step,
+                    "text": made.text,
+                    "by": made.by,
+                    "why": made.why,
+                    "began_with_it": made.used_position,
+                }
+                for made in session.scalars(
+                    select(RunAmendment)
+                    .where(
+                        RunAmendment.run_id == run_id,
+                        RunAmendment.kind != "note",
+                        RunAmendment.taken_back_at.is_(None),
+                    )
+                    .order_by(RunAmendment.created_at, RunAmendment.id)
                 )
             ]
             found = {
@@ -595,6 +621,7 @@ class Following:
                 if entry is not None
                 else None,
                 "notes": notes,
+                "amendments": amendments,
                 "said_before": said_before,
                 "actions": actions,
             }

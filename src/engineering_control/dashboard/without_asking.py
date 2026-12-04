@@ -9,6 +9,11 @@ Two things, each off until the administrator turns it on, each for one project:
 - ``merge_unasked``: a pull request that GitHub's checks passed is merged without the
   administrator's word. A pull request nothing checked is never merged without it.
 
+- ``amend_unasked``: the supervisor may change which steps a run of the project takes (a
+  step passed, a task put before another, the run sent back) without the administrator's
+  word. Whatever is set, such a change is checked like a flow that is saved, and what
+  breaks a rule of every flow is refused.
+
 Nothing here reaches GitHub: the flows read it where they would wait.
 """
 
@@ -21,7 +26,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_control.dashboard.project_records import active_project
 
-SETTINGS: Final = ("publish_unasked", "merge_unasked")
+SETTINGS: Final = ("publish_unasked", "merge_unasked", "amend_unasked")
 
 
 def _read(kept: dict[str, Any] | None) -> dict[str, Any]:
@@ -42,12 +47,20 @@ class WithoutAsking:
             project = active_project(db, name)
             return {"project": project.name, **_read(project.unasked)}
 
-    def save(self, name: str, *, publish_unasked: bool, merge_unasked: bool) -> dict[str, Any]:
+    def save(
+        self,
+        name: str,
+        *,
+        publish_unasked: bool,
+        merge_unasked: bool,
+        amend_unasked: bool = False,
+    ) -> dict[str, Any]:
         with self.sessions() as db:
             project = active_project(db, name)
             project.unasked = {
                 "publish_unasked": bool(publish_unasked),
                 "merge_unasked": bool(merge_unasked),
+                "amend_unasked": bool(amend_unasked),
                 "changed_at": datetime.now(UTC).isoformat(),
             }
             db.commit()

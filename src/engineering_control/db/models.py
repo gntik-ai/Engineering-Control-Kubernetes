@@ -3251,6 +3251,12 @@ class RunAmendment(UUIDPrimaryKey, Timestamps, Base):
     ``step`` names the step it is for; without one it is for the step that begins next.
     ``about`` is the position of the step it was written about. It is used once, by the
     step ``used_position``; until then it can be taken back.
+
+    The other kinds change the flow the run follows, from its next step on (migration
+    0121), and say how in ``value``: ``set`` a setting of the task ``step``, ``rounds``
+    how many rounds the run has, ``skip`` passes the task ``step``, ``before`` puts a
+    task before it, ``back`` sends the run back to it once, when the step under way has
+    ended. ``text`` says the change in words.
     """
 
     __tablename__ = "run_amendments"
@@ -3261,6 +3267,7 @@ class RunAmendment(UUIDPrimaryKey, Timestamps, Base):
     step: Mapped[str | None] = mapped_column(String(40))
     about: Mapped[int | None] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text)
+    value: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # Who made it: the supervisor or the administrator. And why.
     by: Mapped[str] = mapped_column(String(16))
     why: Mapped[str | None] = mapped_column(String(600))

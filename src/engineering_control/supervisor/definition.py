@@ -691,6 +691,70 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         modes=MODES,
     ),
     Tool(
+        "amend_run",
+        "operate",
+        "Change what one run follows",
+        "Change what one run of work follows from its next step on; its flow and other "
+        "runs are not touched. ``change`` says what: instruction (the instruction of a "
+        "task that is not under way), model (its model and effort on one subscription), "
+        "minutes (how long it may work), rounds (how many rounds the run has), skip (a "
+        "task is passed, by the way it leads when all is well), put_before (a task of the "
+        "catalogue is put before one, under a name of its own), send_back (once, when the "
+        "step under way has ended, the run goes back to a task; that is a round). The "
+        "run's flow with the change is checked like a flow that is saved: what would let "
+        "the run publish what was not read by the other subscription, not tested, not "
+        "scanned or not decided is refused, with the rule named. Within what the flow "
+        "gives (an instruction, fewer minutes or rounds, the same model reasoning no "
+        "harder) it holds at once; beyond that, and for which steps a run takes, the "
+        "administrator is asked, unless the project lets you. Read get_run_record first.",
+        _schema(
+            {
+                "run": _RUN,
+                "change": {
+                    "type": "string",
+                    "enum": [
+                        "instruction",
+                        "model",
+                        "minutes",
+                        "rounds",
+                        "skip",
+                        "put_before",
+                        "send_back",
+                    ],
+                },
+                "step": {"type": "string", "description": "The task's name in the run's flow."},
+                "instruction": {"type": "string", "maxLength": 8000},
+                "provider": {"type": "string", "description": "The subscription the model is of."},
+                "model": {"type": "string", "maxLength": 100},
+                "effort": {"type": "string", "maxLength": 20},
+                "minutes": {"type": "integer", "minimum": 1},
+                "rounds": {"type": "integer", "minimum": 1},
+                "task": {"type": "string", "description": "For put_before: the task's key."},
+                "called": {"type": "string", "description": "For put_before: the new task's name."},
+                "settings": {"type": "object", "description": "For put_before: its settings."},
+                "reason": _REASON,
+            },
+            ("run", "change", "reason"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
+        "take_back_run_amendment",
+        "operate",
+        "Take back a change of a run",
+        "Take back what was changed for one run: it follows its flow without that change "
+        "from its next step on. What a step that began with it did stays done.",
+        _schema(
+            {
+                "run": _RUN,
+                "amendment": {"type": "string", "description": "The amendment's id."},
+                "reason": _REASON,
+            },
+            ("run", "amendment", "reason"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
         "pause_run",
         "operate",
         "Pause a run at the end of its step",

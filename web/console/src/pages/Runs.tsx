@@ -17,6 +17,7 @@ import {
   EmptyState,
   Field,
   FieldLabel,
+  Input,
   Link,
   Page,
   PasswordInput,
@@ -32,7 +33,20 @@ import {
 } from '@gntik-ai/ui';
 import { ArrowLeft, Bot, CircleSlash, GitBranch, Trash2 } from '@gntik-ai/icons';
 import { useEffect, useState } from 'react';
-import { apiUrl, postJson, useResource, type Listing, type Run, type RunFollowed, type RunLine, type RunResult, type RunStep } from '../api';
+import {
+  apiUrl,
+  postJson,
+  useResource,
+  type FlowCatalogue,
+  type Listing,
+  type Run,
+  type RunAmendment,
+  type RunFollowed,
+  type RunLine,
+  type RunResult,
+  type RunStep,
+  type RunTask,
+} from '../api';
 import { Confirm } from '../confirm';
 import { LoadError, ProjectFilter, RefreshButton, Rows, TableFrame, When, mono } from '../parts';
 import { BatchesCard } from './Batches';
@@ -832,14 +846,17 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
   const [why, setWhy] = useState('');
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState('');
+  const [changing, setChanging] = useState(false);
   const { paused, notes, said, actions, rounds } = followed;
-  if (!running && !paused && notes.length === 0 && said.length === 0 && actions.length === 0) return null;
-  const send = (key: string, path: string, body?: Record<string, unknown>, then?: () => void) => {
+  const made = followed.made ?? [];
+  if (!running && !paused && notes.length === 0 && said.length === 0 && actions.length === 0 && made.length === 0) return null;
+  const [offered, setOffered] = useState<{ flow: string; version: number; problems?: unknown[] } | null>(null);
+  const send = (key: string, path: string, body?: Record<string, unknown>, then?: (answer: unknown) => void) => {
     setPending(key);
     setProblem(null);
-    postJson(path, body)
-      .then(() => {
-        then?.();
+    postJson<unknown>(path, body)
+      .then((answer) => {
+        then?.(answer);
         reload();
       })
       .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'It could not be changed.'))
@@ -876,6 +893,11 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
               Add a note for the next step
             </Button>
           ) : null}
+          {running && followed.tasks?.length ? (
+            <Button size="sm" variant="secondary" disabled={pending !== null} onClick={() => setChanging(!changing)}>
+              Change this run
+            </Button>
+          ) : null}
         </span>
       </div>
       {paused ? (
@@ -885,6 +907,13 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
         </p>
       ) : null}
       {problem ? <Alert tone="destructive" title={problem} /> : null}
+      {offered ? (
+        <Alert tone="info" title={`It is in the draft of the flow ${offered.flow} now.`}>
+          The flow itself is as it was. Try the draft in the Lab and publish it like any draft; until then no other run
+          follows it.
+          {offered.problems?.length ? ` The draft has ${offered.problems.length} thing${offered.problems.length === 1 ? '' : 's'} to look at in the designer.` : ''}
+        </Alert>
+      ) : null}
       {pausing && !paused ? (
         <Field>
           <FieldLabel required>Why the run is paused</FieldLabel>
@@ -930,6 +959,38 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
             </Button>
           </div>
         </Field>
+      ) : null}
+      {changing && running ? (
+        <ChangeRun
+          tasks={followed.tasks ?? []}
+          rounds={followed.rounds_allowed ?? null}
+          pending={pending === 'amend'}
+          busy={pending !== null}
+          onChange={(body, then) =>
+            send('amend', `runs/${id}/amendments`, body, () => {
+              setChanging(false);
+              then();
+            })
+          }
+        />
+      ) : null}
+      {made.length ? (
+        <ul className="grid gap-1 text-[13px]" id="run-amendments">
+          {made.map((entry) => (
+            <Amendment
+              key={entry.id}
+              entry={entry}
+              running={running}
+              pending={pending}
+              onTakeBack={() => send(entry.id, `runs/${id}/amendments/${entry.id}/take-back`)}
+              onOffer={() =>
+                send(`offer-${entry.id}`, `runs/${id}/amendments/${entry.id}/to-flow`, undefined, (answer) =>
+                  setOffered(answer as { flow: string; version: number; problems?: unknown[] }),
+                )
+              }
+            />
+          ))}
+        </ul>
       ) : null}
       {waiting.length ? (
         <ul className="grid gap-1 text-[13px]">
@@ -990,6 +1051,255 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
         </ul>
       ) : null}
     </section>
+  );
+}
+
+const CHANGES: { value: string; label: string }[] = [
+  { value: 'minutes', label: 'How long a task may work' },
+  { value: 'instruction', label: 'The instruction of a task' },
+  { value: 'model', label: 'The model and effort of a task' },
+  { value: 'rounds', label: 'How many rounds the run has' },
+  { value: 'skip', label: 'Pass a task' },
+  { value: 'before', label: 'Put a task before another' },
+  { value: 'back', label: 'Send the run back to a task' },
+];
+const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/** One change for this run alone: it holds from the run's next step on, is checked like a
+ * flow that is saved, and can be taken back. */
+function ChangeRun({
+  tasks,
+  rounds,
+  pending,
+  busy,
+  onChange,
+}: {
+  tasks: RunTask[];
+  rounds: number | null;
+  pending: boolean;
+  busy: boolean;
+  onChange: (body: Record<string, unknown>, then: () => void) => void;
+}) {
+  const [change, setChange] = useState('minutes');
+  const [step, setStep] = useState('');
+  const [text, setText] = useState('');
+  const [number, setNumber] = useState('');
+  const [provider, setProvider] = useState('claude');
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('default');
+  const [task, setTask] = useState('');
+  const [called, setCalled] = useState('');
+  const [why, setWhy] = useState('');
+  const catalogue = useResource<FlowCatalogue>(apiUrl('flows/catalogue'));
+  const free = tasks.filter((entry) => !entry.under_way);
+  const offered =
+    change === 'minutes'
+      ? free.filter((entry) => entry.minutes !== null)
+      : change === 'instruction'
+        ? free.filter((entry) => 'instruction' in entry.settings)
+        : change === 'model'
+          ? free.filter((entry) => 'models' in entry.settings)
+          : change === 'back'
+            ? tasks.filter((entry) => entry.where !== 'platform')
+            : change === 'rounds'
+              ? []
+              : free.filter((entry) => !entry.next);
+  const chosen = offered.find((entry) => entry.id === step) ?? null;
+  const count = Number(number);
+  const whole = number.trim() !== '' && Number.isInteger(count) && count > 0;
+  let value: Record<string, unknown> | null = null;
+  if (change === 'rounds') value = whole ? { rounds: count } : null;
+  else if (!chosen) value = null;
+  else if (change === 'minutes') value = whole ? { minutes: count } : null;
+  else if (change === 'instruction') value = text.trim() ? { instruction: text.trim() } : null;
+  else if (change === 'model')
+    value = model.trim()
+      ? {
+          models: {
+            ...(chosen.settings.models ?? {}),
+            [provider]: effort === 'default' ? { model: model.trim() } : { model: model.trim(), effort },
+          },
+        }
+      : null;
+  else if (change === 'before') value = task && /^[a-z][a-z0-9_-]{0,39}$/.test(called) ? { id: called, task } : null;
+  else value = {};
+  const kind = change === 'minutes' || change === 'instruction' || change === 'model' ? 'set' : change;
+  const putable = (catalogue.data?.tasks ?? []).filter(
+    (entry) => entry.where !== 'control' && entry.where !== 'platform' && entry.where !== 'part' && !(catalogue.data?.hidden ?? []).includes(entry.key),
+  );
+  return (
+    <div className="grid gap-2 rounded-md border border-border p-3" id="run-change">
+      <p className="text-[12px] text-muted-foreground">
+        It changes this run alone, from its next step on; a step that is under way ends as it began. The run&rsquo;s flow
+        with the change is checked like a flow that is saved: what would let a change go unread by the other
+        subscription, untested, unscanned or undecided is refused, with the rule it breaks. It can be taken back.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field>
+          <FieldLabel>What is changed</FieldLabel>
+          <SimpleSelect
+            aria-label="What is changed"
+            items={CHANGES}
+            value={change}
+            onValueChange={(next) => {
+              setChange(next ?? 'minutes');
+              setStep('');
+              setNumber('');
+            }}
+          />
+        </Field>
+        {change !== 'rounds' ? (
+          <Field>
+            <FieldLabel>{change === 'before' ? 'Before which task' : change === 'back' ? 'Back to which task' : 'Which task'}</FieldLabel>
+            <SimpleSelect
+              aria-label="Which task"
+              items={[{ value: '', label: 'Choose a task' }, ...offered.map((entry) => ({ value: entry.id, label: `${entry.id} (${entry.title})` }))]}
+              value={step}
+              onValueChange={(next) => setStep(next ?? '')}
+            />
+          </Field>
+        ) : null}
+        {change === 'minutes' || change === 'rounds' ? (
+          <label className="grid gap-1 text-[13px]">
+            {change === 'rounds'
+              ? `Rounds${rounds ? ` (it has ${rounds})` : ''}`
+              : `Minutes${chosen?.minutes ? ` (${chosen.minutes[0]} to ${chosen.minutes[1]}; it has ${chosen.settings.minutes ?? ''})` : ''}`}
+            <Input className="w-28" type="number" min={1} value={number} onChange={(event) => setNumber(event.target.value)} />
+          </label>
+        ) : null}
+        {change === 'model' ? (
+          <>
+            <Field>
+              <FieldLabel>Subscription</FieldLabel>
+              <SimpleSelect
+                aria-label="Subscription"
+                items={(catalogue.data?.providers ?? ['claude', 'chatgpt']).map((name) => ({ value: name, label: name }))}
+                value={provider}
+                onValueChange={(next) => setProvider(next ?? 'claude')}
+              />
+            </Field>
+            <label className="grid gap-1 text-[13px]">
+              Model, as its provider writes it
+              <Input className="w-56" value={model} maxLength={100} onChange={(event) => setModel(event.target.value)} />
+            </label>
+            <Field>
+              <FieldLabel>Effort</FieldLabel>
+              <SimpleSelect
+                aria-label="Effort"
+                items={EFFORTS.map((name) => ({ value: name, label: name === 'default' ? 'The client’s own' : name }))}
+                value={effort}
+                onValueChange={(next) => setEffort(next ?? 'default')}
+              />
+            </Field>
+          </>
+        ) : null}
+        {change === 'before' ? (
+          <>
+            <Field>
+              <FieldLabel>The task put there</FieldLabel>
+              <SimpleSelect
+                aria-label="The task put there"
+                items={[{ value: '', label: 'Choose a task' }, ...putable.map((entry) => ({ value: entry.key, label: entry.title }))]}
+                value={task}
+                onValueChange={(next) => setTask(next ?? '')}
+              />
+            </Field>
+            <label className="grid gap-1 text-[13px]">
+              Its name in this run
+              <Input className="w-40" value={called} maxLength={40} onChange={(event) => setCalled(event.target.value)} />
+            </label>
+          </>
+        ) : null}
+      </div>
+      {change === 'instruction' ? (
+        <Field>
+          <FieldLabel required>The instruction, in place of the one the flow gives</FieldLabel>
+          <Textarea value={text} onValueChange={setText} rows={4} maxRows={12} maxLength={8000} />
+          {chosen?.settings.instruction ? (
+            <p className="text-[12px] text-muted-foreground">The flow gives: {chosen.settings.instruction}</p>
+          ) : null}
+        </Field>
+      ) : null}
+      {change === 'skip' ? (
+        <p className="text-[12px] text-muted-foreground">
+          What led to the task leads where the task leads when all is well. The task stays on the canvas, marked.
+        </p>
+      ) : null}
+      {change === 'back' ? (
+        <p className="text-[12px] text-muted-foreground">
+          Once, when the step that is under way has ended, the run goes back to that task instead of going on. It is a
+          round like any other, and the run&rsquo;s rounds still hold.
+        </p>
+      ) : null}
+      <Field>
+        <FieldLabel required>Why</FieldLabel>
+        <Textarea value={why} onValueChange={setWhy} rows={2} maxRows={5} maxLength={600} />
+      </Field>
+      <div>
+        <Button
+          size="sm"
+          loading={pending}
+          disabled={busy || value === null || why.trim().length < 8}
+          onClick={() =>
+            onChange({ kind, step: change === 'rounds' ? null : step, value: value ?? {}, why: why.trim() }, () => {
+              setWhy('');
+              setText('');
+              setNumber('');
+              setStep('');
+            })
+          }
+        >
+          Change the run
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** One change that was made for this run, with who made it and why, and how it stands. */
+function Amendment({
+  entry,
+  running,
+  pending,
+  onTakeBack,
+  onOffer,
+}: {
+  entry: RunAmendment;
+  running: boolean;
+  pending: string | null;
+  onTakeBack: () => void;
+  onOffer: () => void;
+}) {
+  const gone = entry.taken_back_at !== null;
+  const went = entry.kind === 'back' && entry.used_at !== null;
+  return (
+    <li className="flex flex-wrap items-baseline gap-x-2">
+      <Badge tone={gone ? 'neutral' : 'warning'} size="sm">
+        {gone ? 'Taken back' : went ? 'The run went back' : 'Changed for this run'}
+      </Badge>
+      <span className={gone ? 'text-muted-foreground line-through' : ''}>{entry.text}</span>
+      <span className="text-muted-foreground">
+        by the {entry.by} <When value={entry.at} />
+        {entry.why ? ` · ${entry.why}` : ''}
+        {entry.used_position !== null && entry.kind !== 'back' ? ` · step ${entry.used_position} began with it` : ''}
+      </span>
+      {!gone && running && !went ? (
+        <Button size="sm" variant="ghost" loading={pending === entry.id} disabled={pending !== null} onClick={onTakeBack}>
+          Take back
+        </Button>
+      ) : null}
+      {!gone && entry.kind !== 'back' ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          loading={pending === `offer-${entry.id}`}
+          disabled={pending !== null}
+          onClick={onOffer}
+        >
+          Offer it to the flow
+        </Button>
+      ) : null}
+    </li>
   );
 }
 

@@ -377,6 +377,15 @@ class RunNoteInput(PlainChangeInput):
     step: str | None = Field(default=None, max_length=40)
 
 
+class RunAmendInput(PlainChangeInput):
+    """Change what one run follows, from its next step on."""
+
+    kind: Literal["set", "rounds", "skip", "before", "back"]
+    step: str | None = Field(default=None, max_length=40)
+    value: dict[str, Any] = Field(default_factory=dict)
+    why: str = Field(min_length=8, max_length=600)
+
+
 class BugFixInput(PlainChangeInput):
     # The flow that is tried beside the section's own runs for the bug.
     candidate: bool = False
@@ -959,6 +968,7 @@ class WithoutAskingInput(DashboardModel):
     current_password: str = Field(min_length=1, max_length=128)
     publish_unasked: bool = False
     merge_unasked: bool = False
+    amend_unasked: bool = False
 
 
 class StagingSyncsInput(DashboardModel):

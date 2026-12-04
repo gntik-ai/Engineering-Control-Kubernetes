@@ -177,6 +177,8 @@ export interface WithoutAsking {
   project: string;
   publish_unasked: boolean;
   merge_unasked: boolean;
+  /** The supervisor may change which steps a run of the project takes. */
+  amend_unasked?: boolean;
   changed_at: string | null;
 }
 export interface ProjectCommands {
@@ -1054,7 +1056,37 @@ export interface RunResult {
 
 /** Work done in sandboxes: trying an account, delivering an item, auditing, looking for enhancements. */
 /** What whoever follows a run added, said and did about it. */
+/** What was changed for one run while it ran: a setting of a task, the run's rounds, a task
+ * passed, a task put before another, or the run sent back once. */
+export interface RunAmendment {
+  id: string;
+  kind: 'set' | 'rounds' | 'skip' | 'before' | 'back';
+  step: string | null;
+  text: string;
+  value: Record<string, unknown> | null;
+  by: string;
+  why: string | null;
+  at: string | null;
+  used_position: number | null;
+  used_at: string | null;
+  taken_back_at: string | null;
+}
+/** A task of the flow a run follows, with what one run may have of its own. */
+export interface RunTask {
+  id: string;
+  task: string;
+  title: string;
+  where: string;
+  under_way: boolean;
+  next: boolean;
+  settings: { instruction?: string; minutes?: number; models?: Record<string, { model?: string; effort?: string }> };
+  minutes: [number, number] | null;
+}
 export interface RunFollowed {
+  /** What was changed for this run, in the order it was made. */
+  made?: RunAmendment[];
+  tasks?: RunTask[];
+  rounds_allowed?: number | null;
   paused: { why: string; by: string; at: string | null } | null;
   /** The stage of each step, by its position: A, B, C or D. */
   stages: Record<string, string | null>;

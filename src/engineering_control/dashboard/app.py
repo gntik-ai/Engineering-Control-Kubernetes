@@ -180,6 +180,7 @@ from engineering_control.dashboard.schemas import (
     ReviewPauseInput,
     ReviewSettingsInput,
     ReviewUnheldInput,
+    RunAmendInput,
     RunDecisionInput,
     RunNoteInput,
     RunPauseInput,
@@ -5926,6 +5927,49 @@ def create_app(
             entity="run",
         )
 
+    @app.post("/api/dashboard/runs/{run_id}/amendments")
+    async def amend_run_api(run_id: UUID, request: Request) -> Response:
+        """Change what this one run follows, from its next step on. Checked like a flow
+        that is saved: what breaks a rule of every flow is refused, with the rule named."""
+        return await project_change(
+            request,
+            RunAmendInput,
+            lambda body: service(request).amend_run(
+                run_id, body.kind, body.step, body.value, body.why
+            ),
+            event="dashboard.run_amended",
+            subject=str(run_id),
+            status_code=201,
+            entity="run",
+        )
+
+    @app.post("/api/dashboard/runs/{run_id}/amendments/{amendment_id}/take-back")
+    async def take_back_run_amendment_api(
+        run_id: UUID, amendment_id: UUID, request: Request
+    ) -> Response:
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _body: service(request).take_back_run_amendment(run_id, amendment_id),
+            event="dashboard.run_amendment_taken_back",
+            subject=str(run_id),
+            entity="run",
+        )
+
+    @app.post("/api/dashboard/runs/{run_id}/amendments/{amendment_id}/to-flow")
+    async def run_amendment_to_flow_api(
+        run_id: UUID, amendment_id: UUID, request: Request
+    ) -> Response:
+        """Offer what was changed for the run as a change to its flow: the flow's draft."""
+        return await project_change(
+            request,
+            PlainChangeInput,
+            lambda _body: service(request).run_amendment_to_flow(run_id, amendment_id),
+            event="dashboard.run_amendment_to_flow",
+            subject=str(run_id),
+            entity="run",
+        )
+
     @app.post("/api/dashboard/runs/{run_id}/cancel")
     async def cancel_run_api(run_id: UUID, request: Request) -> Response:
         return await project_change(
@@ -6199,6 +6243,7 @@ def create_app(
                     name,
                     publish_unasked=body.publish_unasked,
                     merge_unasked=body.merge_unasked,
+                    amend_unasked=body.amend_unasked,
                 )
             ),
             event="dashboard.project_without_asking_set",

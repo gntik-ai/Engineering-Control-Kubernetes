@@ -50,7 +50,7 @@ from engineering_control.db.models import (
     WorkQueue,
     WorkQueueEntry,
 )
-from engineering_control.engine import parts
+from engineering_control.engine import amend, parts, routing, stages
 from engineering_control.engine.builtin import (
     BUILTIN,
     CANDIDATE_OF,
@@ -60,8 +60,8 @@ from engineering_control.engine.builtin import (
     MEASURE_WEIGHING,
     kind_of,
 )
-from engineering_control.engine.catalogue import REVIEW_TASKS
-from engineering_control.engine.document import Document
+from engineering_control.engine.catalogue import REVIEW_TASKS, TASKS
+from engineering_control.engine.document import Document, FlowInvalid, parse
 from engineering_control.engine.library import (
     document_in_force,
     plan_for_item,
@@ -311,8 +311,10 @@ def _shown_data(data: dict[str, Any]) -> dict[str, Any]:
     The digest of a supervisor turn's tool token is for the tool service alone.
     """
     if "tools_token" in data or "flow_document" in data:
-        # A run of the evaluation lab carries the flow it tries: the lab shows it.
-        data = {k: v for k, v in data.items() if k not in ("tools_token", "flow_document")}
+        # A run of the evaluation lab carries the flow it tries: the lab shows it. So does
+        # a run that was amended: its page shows it.
+        hidden = ("tools_token", "flow_document", "flow_unamended")
+        data = {k: v for k, v in data.items() if k not in hidden}
     issue = data.get("issue")
     if isinstance(issue, dict) and "body" in issue:
         data = {**data, "issue": {key: value for key, value in issue.items() if key != "body"}}
@@ -372,6 +374,7 @@ def _note_row(note: RunAmendment) -> dict[str, Any]:
         "step": note.step,
         "about": note.about,
         "text": note.text,
+        "value": note.value,
         "by": note.by,
         "why": note.why,
         "at": _when(note.created_at),
@@ -1596,6 +1599,18 @@ class Runs:
                     step=step,
                     facts={"round": (step.input or {}).get("round")},
                 )
+                # What was changed for this task holds from here: said on the run's page.
+                for made in session.scalars(
+                    select(RunAmendment).where(
+                        RunAmendment.run_id == step.run_id,
+                        RunAmendment.kind.in_((amend.SET, amend.BEFORE)),
+                        RunAmendment.used_at.is_(None),
+                        RunAmendment.taken_back_at.is_(None),
+                    )
+                ):
+                    named = (made.value or {}).get("id") if made.kind == amend.BEFORE else made.step
+                    if named == step.name:
+                        made.used_position, made.used_at = step.position, now
 
     def step_again(self, step_id: UUID, detail: str, *, forgiven: bool) -> None:
         """A step that asks a model goes back to waiting: it is asked again on a later
@@ -1914,6 +1929,7 @@ class Runs:
                 .select_from(RunAmendment)
                 .where(
                     RunAmendment.run_id == run_id,
+                    RunAmendment.kind == "note",
                     RunAmendment.used_at.is_(None),
                     RunAmendment.taken_back_at.is_(None),
                 )
@@ -2007,6 +2023,307 @@ class Runs:
                 )
             ):
                 note.used_position, note.used_at = step.position, now
+
+    # --- amendments: what is changed for one run while it runs ---------------------------
+
+    @staticmethod
+    def _started_with(session: Session, run: SandboxRun) -> Document | None:
+        """The flow the run started with, its parts in place: before any amendment."""
+
+        def documents(key: str, version: int) -> Document | None:
+            row = session.scalar(
+                select(FlowVersion.document).where(
+                    FlowVersion.flow_key == key, FlowVersion.version == version
+                )
+            )
+            try:
+                return parse(row) if isinstance(row, dict) else None
+            except FlowInvalid:
+                return None
+
+        data = dict(run.data or {})
+        if data.get("flow_unamended"):
+            data["flow_document"] = data["flow_unamended"]
+        return stages.flow_document(run.kind, data, documents)
+
+    @staticmethod
+    def _amendments(session: Session, run_id: UUID) -> list[RunAmendment]:
+        return list(
+            session.scalars(
+                select(RunAmendment)
+                .where(
+                    RunAmendment.run_id == run_id,
+                    RunAmendment.kind.in_(amend.KINDS),
+                    RunAmendment.taken_back_at.is_(None),
+                )
+                .order_by(RunAmendment.created_at, RunAmendment.id)
+            )
+        )
+
+    @staticmethod
+    def _under_way(session: Session, run: SandboxRun) -> tuple[set[str], set[str]]:
+        """The tasks of the run that are under way, and the ones that are next already."""
+        running: set[str] = set()
+        pending: set[str] = set()
+        for name, state in session.execute(
+            select(SandboxStep.name, SandboxStep.state).where(
+                SandboxStep.run_id == run.id, SandboxStep.state.in_(("pending", "running"))
+            )
+        ):
+            (running if state == "running" else pending).add(str(name))
+        at = (run.data or {}).get("at")
+        if at:
+            # A task of the platform's own that the run stands at.
+            running.add(str(at))
+        return running, pending
+
+    def amend(
+        self,
+        run_id: UUID,
+        *,
+        kind: str,
+        step: str | None,
+        value: dict[str, Any] | None,
+        by: str,
+        why: str,
+        dry: bool = False,
+    ) -> dict[str, Any]:
+        """Change what this one run follows, from its next step on. The flow with the
+        change is checked like a flow that is saved; what breaks a rule of every flow is
+        refused, with the rule named. ``dry`` only checks, and says the change in words
+        and whether it goes beyond what the run's flow gives."""
+        value = dict(value or {})
+        reason = " ".join(str(why or "").split())[:600]
+        if len(reason) < 8:
+            raise ProjectInvalid("Say why the run is changed")
+        if kind not in amend.KINDS:
+            raise ProjectInvalid(f"There is no amendment of the kind {kind}")
+        with self.sessions.begin() as session:
+            run = session.scalar(
+                select(SandboxRun).where(SandboxRun.id == run_id).with_for_update()
+            )
+            if run is None:
+                raise ProjectNotFound(str(run_id))
+            if run.kind not in WORK_KINDS:
+                raise ProjectInvalid("Only a run of work on a project can be changed as it runs")
+            if run.state in FINISHED:
+                raise ProjectConflict("The run has ended: no step of it is to come")
+            made = self._amendments(session, run_id)
+            if len(made) >= amend.AT_MOST:
+                raise ProjectConflict(f"A run has at most {amend.AT_MOST} amendments")
+            started = self._started_with(session, run)
+            if started is None:
+                raise ProjectConflict("The flow this run follows cannot be read")
+            data = dict(run.data or {})
+            running, pending = self._under_way(session, run)
+            name = str(step or "").strip()[:40] or None
+            try:
+                current = amend.apply(started, [_note_row(row) for row in made])
+                if kind == amend.BACK:
+                    node = amend.back_to(current, name)
+                    if any(row.kind == amend.BACK and row.used_at is None for row in made):
+                        raise ProjectConflict("The run is sent back already: take that back first")
+                    name = node.id
+                else:
+                    if name in running:
+                        raise amend.Refused(
+                            "under_way",
+                            f"{name} is under way, and a step ends as it began. Change it "
+                            "when it has ended, or pause the run first.",
+                        )
+                    if kind in (amend.SKIP, amend.BEFORE) and name in pending:
+                        raise amend.Refused(
+                            "under_way",
+                            f"{name} is the run's next step already. Pause the run before "
+                            "the step before it ends, and change it then.",
+                        )
+                    after = amend.apply_one(current, kind, name, value)
+                    amend.check(current, after)
+            except amend.Refused as refused:
+                raise ProjectInvalid(
+                    f"Refused by the rule {refused.rule}: {refused.text}"
+                ) from refused
+            if dry:
+                return {
+                    "text": amend.words(kind, name, value),
+                    "step": name,
+                    "beyond": amend.beyond(started, current, kind, name, value),
+                }
+            about = session.scalar(
+                select(func.max(SandboxStep.position)).where(
+                    SandboxStep.run_id == run_id, SandboxStep.started_at.is_not(None)
+                )
+            )
+            row = RunAmendment(
+                run_id=run_id,
+                kind=kind,
+                step=name,
+                about=about,
+                text=amend.words(kind, name, value),
+                value=value or None,
+                by=by[:16],
+                why=reason,
+            )
+            session.add(row)
+            session.flush()
+            if kind == amend.BACK:
+                run.data = {**data, "send_back": {"to": name, "amendment": str(row.id)}}
+            else:
+                run.data = {
+                    **data,
+                    # What the run started with is kept, so that an amendment can be
+                    # taken back; whether the run carried a flow of its own before.
+                    "flow_unamended": data.get("flow_unamended") or started.as_dict(),
+                    "flow_carried": data.get("flow_carried", bool(data.get("flow_document"))),
+                    "flow_document": after.as_dict(),
+                }
+            _event(
+                session,
+                run,
+                "amended",
+                detail=row.text,
+                facts={"kind": kind, "task": name, "by": row.by, "amendment": str(row.id)},
+            )
+            return _note_row(row)
+
+    def take_back_amendment(self, run_id: UUID, amendment_id: UUID) -> dict[str, Any]:
+        """Take an amendment back: the run follows its flow without it from its next step
+        on. What a step that began with it did stays done."""
+        with self.sessions.begin() as session:
+            run = session.scalar(
+                select(SandboxRun).where(SandboxRun.id == run_id).with_for_update()
+            )
+            row = session.get(RunAmendment, amendment_id, with_for_update=True)
+            if run is None or row is None or row.run_id != run_id or row.kind not in amend.KINDS:
+                raise ProjectNotFound(str(amendment_id))
+            if row.taken_back_at is not None:
+                return _note_row(row)
+            if run.state in FINISHED:
+                raise ProjectConflict("The run has ended: there is nothing to take back from")
+            data = dict(run.data or {})
+            now = datetime.now(UTC)
+            if row.kind == amend.BACK:
+                if row.used_at is not None:
+                    raise ProjectConflict("The run went back already")
+                row.taken_back_at = now
+                run.data = {**data, "send_back": None}
+            else:
+                started = self._started_with(session, run)
+                if started is None:
+                    raise ProjectConflict("The flow this run follows cannot be read")
+                running, _pending = self._under_way(session, run)
+                of = (row.value or {}).get("id") if row.kind == amend.BEFORE else row.step
+                if of in running:
+                    raise ProjectConflict(
+                        f"{of} is under way, and a step ends as it began: take this back "
+                        "when it has ended"
+                    )
+                left = [
+                    _note_row(other)
+                    for other in self._amendments(session, run_id)
+                    if other.id != row.id
+                ]
+                try:
+                    after = amend.apply(started, left)
+                    amend.check(started, after)
+                except amend.Refused as refused:
+                    raise ProjectConflict(
+                        "An amendment made after this one builds on it: take that one "
+                        f"back first ({refused.text})"
+                    ) from refused
+                row.taken_back_at = now
+                if any(other["kind"] in amend.DOCUMENT_KINDS for other in left):
+                    run.data = {**data, "flow_document": after.as_dict()}
+                else:
+                    # Nothing is changed any more: the run follows what it started with.
+                    kept = {
+                        key: found
+                        for key, found in data.items()
+                        if key not in ("flow_unamended", "flow_carried", "flow_document")
+                    }
+                    if data.get("flow_carried"):
+                        kept["flow_document"] = started.as_dict()
+                    run.data = kept
+            _event(
+                session,
+                run,
+                "amended",
+                detail=f"Taken back: {row.text}",
+                facts={"kind": row.kind, "task": row.step, "taken_back": str(row.id)},
+            )
+            session.flush()
+            return _note_row(row)
+
+    def amendment_used(self, run_id: UUID, amendment_id: str) -> None:
+        """The run went back as it was told to: said on its page, and not taken back."""
+        try:
+            wanted = UUID(str(amendment_id))
+        except ValueError:
+            return
+        with self.sessions.begin() as session:
+            row = session.get(RunAmendment, wanted)
+            if row is not None and row.run_id == run_id and row.used_at is None:
+                row.used_at = datetime.now(UTC)
+                row.used_position = session.scalar(
+                    select(func.max(SandboxStep.position)).where(SandboxStep.run_id == run_id)
+                )
+
+    def amendments(self, run_id: UUID) -> dict[str, Any]:
+        """What was changed for the run, and what of it can be changed now: its tasks
+        with the settings one run may have of its own."""
+        with self.sessions() as session:
+            run = session.get(SandboxRun, run_id)
+            if run is None:
+                raise ProjectNotFound(str(run_id))
+            made = [
+                _note_row(row)
+                for row in session.scalars(
+                    select(RunAmendment)
+                    .where(RunAmendment.run_id == run_id, RunAmendment.kind.in_(amend.KINDS))
+                    .order_by(RunAmendment.created_at, RunAmendment.id)
+                )
+            ]
+            # What the run follows now: the flow it carries with what was changed for it,
+            # or the version it started with.
+            document = self._started_with(session, run)
+            carried = (run.data or {}).get("flow_document")
+            if carried and (run.data or {}).get("flow_unamended"):
+                try:
+                    document = parse(carried)
+                except FlowInvalid:
+                    document = None
+            running, pending = self._under_way(session, run)
+            tasks: list[dict[str, Any]] = []
+            for node in document.nodes if document is not None else ():
+                task = TASKS.get(node.task)
+                if task is None or task.where == "control":
+                    continue
+                has = {param.name: param for param in task.params}
+                tasks.append(
+                    {
+                        "id": node.id,
+                        "task": node.task,
+                        "title": task.title,
+                        "where": task.where,
+                        "under_way": node.id in running,
+                        "next": node.id in pending,
+                        "settings": {
+                            name: node.params.get(name, has[name].default)
+                            for name in amend.SETTINGS
+                            if name in has
+                        },
+                        "minutes": [has["minutes"].low, has["minutes"].high]
+                        if "minutes" in has
+                        else None,
+                    }
+                )
+            return {
+                "made": made,
+                "tasks": tasks,
+                "rounds_allowed": routing.rounds_allowed(document, dict(run.data or {}))
+                if document is not None
+                else None,
+            }
 
     def step_output(self, run_id: UUID, name: str) -> dict[str, Any] | None:
         """What the run's latest step of that name produced, whole."""

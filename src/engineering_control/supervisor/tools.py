@@ -49,6 +49,7 @@ from engineering_control.dashboard.project_records import (
     serialize,
 )
 from engineering_control.dashboard.project_sections import SectionRecords
+from engineering_control.dashboard.without_asking import WithoutAsking
 from engineering_control.dashboard.workspace_publishing import confirm_classification
 from engineering_control.db.models import (
     BacklogItem,
@@ -56,7 +57,7 @@ from engineering_control.db.models import (
     SandboxRun,
     SupervisorAction,
 )
-from engineering_control.engine import validate
+from engineering_control.engine import amend, validate
 from engineering_control.engine.catalogue import BUDGETS
 from engineering_control.engine.catalogue import catalogue as task_catalogue
 from engineering_control.engine.conditions import catalogue as condition_catalogue
@@ -540,6 +541,52 @@ class Toolbox:
                     action.detail = "Replaced by a later proposal of the same flow."
                     action.decided_at = datetime.now(UTC)
                     action.decided_via = "supervisor"
+
+    def _amendment(
+        self, run_id: UUID, arguments: dict[str, Any]
+    ) -> tuple[str, str | None, dict[str, Any]]:
+        """What the supervisor asked to change for a run, as the run's record keeps it."""
+        change = str(arguments.get("change") or "")
+        step = str(arguments.get("step") or "").strip() or None
+        if change == "rounds":
+            return amend.ROUNDS, None, {"rounds": arguments.get("rounds")}
+        if not step:
+            raise ProjectInvalid("Say which task of the run's flow it is about")
+        if change == "instruction":
+            said = str(arguments.get("instruction") or "").strip()
+            if not said:
+                raise ProjectInvalid("Write the instruction")
+            return amend.SET, step, {"instruction": said}
+        if change == "minutes":
+            return amend.SET, step, {"minutes": arguments.get("minutes")}
+        if change == "model":
+            provider = str(arguments.get("provider") or "").strip()
+            if not provider or not str(arguments.get("model") or "").strip():
+                raise ProjectInvalid("Say which subscription and which model")
+            tasks = self.runs.amendments(run_id)["tasks"]
+            has = next(
+                (task["settings"].get("models") for task in tasks if task["id"] == step), None
+            )
+            chosen = {"model": str(arguments["model"]).strip()}
+            if arguments.get("effort"):
+                chosen["effort"] = str(arguments["effort"]).strip()
+            return amend.SET, step, {"models": {**(has or {}), provider: chosen}}
+        if change == "skip":
+            return amend.SKIP, step, {}
+        if change == "send_back":
+            return amend.BACK, step, {}
+        if change == "put_before":
+            settings = arguments.get("settings")
+            return (
+                amend.BEFORE,
+                step,
+                {
+                    "id": str(arguments.get("called") or "").strip(),
+                    "task": str(arguments.get("task") or "").strip(),
+                    "with": dict(settings) if isinstance(settings, dict) else {},
+                },
+            )
+        raise ProjectInvalid(f"There is no change of the kind {change}")
 
     def _flow_document(self, arguments: dict[str, Any]) -> Document:
         try:
@@ -1359,6 +1406,36 @@ class Toolbox:
                 project=project,
                 confirm=confirm,
             )
+        if name in ("amend_run", "take_back_run_amendment"):
+            run_id = _uuid(arguments.get("run"), "a run")
+            run = self.runs.get(run_id)
+            if run["kind"] not in WORK_KINDS:
+                raise ProjectInvalid("Only a run of work on a project is changed this way")
+            title = _words(run["title"], 160)
+            if name == "take_back_run_amendment":
+                _uuid(arguments.get("amendment"), "an amendment")
+                return Intent(f"Take back a change of the run “{title}”.", project=run["project"])
+            change, step, value = self._amendment(run_id, arguments)
+            # Checked now, so that what is refused is refused before anyone is asked.
+            checked = self.runs.amend(
+                run_id,
+                kind=change,
+                step=step,
+                value=value,
+                by="supervisor",
+                why=_words(arguments.get("reason"), 600),
+                dry=True,
+            )
+            confirm = checked["beyond"]
+            if confirm and change in amend.STRUCTURE and run["project"]:
+                allowed = WithoutAsking(self.sessions).of(str(run["project"]))
+                if allowed.get("amend_unasked"):
+                    confirm = None
+            return Intent(
+                f"Change the run “{title}”: {checked['text']}",
+                project=run["project"],
+                confirm=confirm,
+            )
         if name in ("add_run_note", "take_back_run_note", "pause_run", "resume_run"):
             run = self.runs.get(_uuid(arguments.get("run"), "a run"))
             if run["kind"] not in WORK_KINDS:
@@ -1666,6 +1743,23 @@ class Toolbox:
                 by="supervisor",
             )
             return {"project": paused["project"], "paused": True}
+        if name == "amend_run":
+            run_id = UUID(str(arguments["run"]))
+            change, step, value = self._amendment(run_id, arguments)
+            made = self.runs.amend(
+                run_id,
+                kind=change,
+                step=step,
+                value=value,
+                by="supervisor",
+                why=_words(arguments.get("reason"), 600),
+            )
+            return {"amendment": made["id"], "changed": made["text"]}
+        if name == "take_back_run_amendment":
+            taken = self.runs.take_back_amendment(
+                UUID(str(arguments["run"])), UUID(str(arguments["amendment"]))
+            )
+            return {"amendment": taken["id"], "taken_back": True}
         if name == "add_run_note":
             noted = self.runs.add_note(
                 UUID(str(arguments["run"])),

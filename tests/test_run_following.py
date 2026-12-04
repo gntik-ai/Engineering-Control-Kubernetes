@@ -314,6 +314,7 @@ def test_a_runs_record_is_fixed_and_short(site: Any) -> None:  # noqa: F811
         "rounds",
         "queue",
         "notes",
+        "amendments",
         "said_before",
         "actions",
         "line",

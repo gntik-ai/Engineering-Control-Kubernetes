@@ -25,21 +25,25 @@ export function WithoutAskingCard({ project }: { project: string }) {
   const stored = settings.data;
   const [publish, setPublish] = useState(false);
   const [merge, setMerge] = useState(false);
+  const [amend, setAmend] = useState(false);
   const [password, setPassword] = useState('');
   useEffect(() => {
     if (!stored) return;
     setPublish(stored.publish_unasked);
     setMerge(stored.merge_unasked);
+    setAmend(Boolean(stored.amend_unasked));
   }, [stored]);
   const save = useSubmit(
-    () => postJson(path, { publish_unasked: publish, merge_unasked: merge, current_password: password }),
+    () => postJson(path, { publish_unasked: publish, merge_unasked: merge, amend_unasked: amend, current_password: password }),
     () => {
       setPassword('');
       settings.reload();
     },
   );
-  const changed = Boolean(stored) && (publish !== stored?.publish_unasked || merge !== stored?.merge_unasked);
-  const asks = stored && !stored.publish_unasked && !stored.merge_unasked;
+  const changed =
+    Boolean(stored) &&
+    (publish !== stored?.publish_unasked || merge !== stored?.merge_unasked || amend !== Boolean(stored?.amend_unasked));
+  const asks = stored && !stored.publish_unasked && !stored.merge_unasked && !stored.amend_unasked;
   return (
     <Card>
       <CardHeader>
@@ -47,7 +51,7 @@ export function WithoutAskingCard({ project }: { project: string }) {
         <div className="ml-auto flex items-center gap-2">
           {stored ? (
             <Badge tone={asks ? 'neutral' : 'warning'} size="sm">
-              {asks ? 'You are asked for both' : 'Something goes without asking'}
+              {asks ? 'You are asked every time' : 'Something goes without asking'}
             </Badge>
           ) : null}
         </div>
@@ -75,6 +79,16 @@ export function WithoutAskingCard({ project }: { project: string }) {
           <p className="-mt-2 text-[12px] text-muted-foreground">
             Off: the run waits once the checks are green and you merge it or leave it open. On: a pull request GitHub
             runs no checks on is still not merged without your word.
+          </p>
+          <Switch
+            label="The supervisor may change which steps a run takes"
+            checked={amend}
+            onCheckedChange={setAmend}
+          />
+          <p className="-mt-2 text-[12px] text-muted-foreground">
+            Off: when the supervisor wants a step of one run passed, a task put before another or the run sent back, it
+            asks you. On: it does so itself. Either way the run&rsquo;s flow with the change is checked like a flow that
+            is saved, and what would let a change go unread, untested, unscanned or undecided is refused.
           </p>
         </div>
         <Field className="max-w-sm">

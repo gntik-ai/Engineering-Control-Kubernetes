@@ -597,6 +597,7 @@ async def test_a_project_may_let_the_platform_publish_and_merge_without_asking(
         "project": PROJECT,
         "publish_unasked": False,
         "merge_unasked": False,
+        "amend_unasked": False,
         "changed_at": None,
     }
     saved = settings.save(PROJECT, publish_unasked=True, merge_unasked=True)

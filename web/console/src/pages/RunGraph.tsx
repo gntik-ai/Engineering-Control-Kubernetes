@@ -118,12 +118,27 @@ function drawn(run: Run, document: FlowDocument, catalogue: FlowCatalogue) {
       }
     }
   }
+  // What was changed for this run alone is said on the task it changed.
+  for (const made of run.followed?.made ?? []) {
+    if (made.taken_back_at) continue;
+    const said =
+      made.kind === 'skip' ? 'Passed for this run' : made.kind === 'before' ? 'Put in for this run' : made.kind === 'back' ? 'The run is sent back here' : 'Changed for this run';
+    const id = made.kind === 'before' ? String(made.value?.id ?? '') : (made.step ?? '');
+    if (!id || (made.kind === 'back' && made.used_at)) continue;
+    metas[id] = [metas[id], said].filter(Boolean).join(' · ');
+    if (made.kind === 'skip' && !tones[id]) tones[id] = 'paused';
+  }
   return { tones, metas, taken };
 }
 
 /** The run on its flow, as a graph that is only looked at. */
 export function RunGraph({ run }: { run: Run }) {
-  const flow = useResource<{ key: string; version: number; document: FlowDocument }>(apiUrl(`runs/${run.id}/flow`));
+  // The run follows its flow with what was changed for it: read again when that changes.
+  const made = run.followed?.made ?? [];
+  const changes = made.filter((entry) => !entry.taken_back_at && entry.kind !== 'back').length;
+  const flow = useResource<{ key: string; version: number; document: FlowDocument }>(
+    apiUrl(`runs/${run.id}/flow`, { amended: `${made.length}-${changes}` }),
+  );
   const catalogue = useResource<FlowCatalogue>(apiUrl('flows/catalogue'));
   const renderers = useMemo(() => (catalogue.data ? renderersOf(catalogue.data) : []), [catalogue.data]);
   const graph = useMemo(
@@ -142,6 +157,7 @@ export function RunGraph({ run }: { run: Run }) {
           The run on its flow{' '}
           <span className="text-[12px] font-normal text-muted-foreground">
             {flow.data.document.name}, {versionName(flow.data.version).toLowerCase()}
+            {changes ? `, with ${changes} ${changes === 1 ? 'change' : 'changes'} for this run` : ''}
           </span>
         </CardTitle>
       </CardHeader>

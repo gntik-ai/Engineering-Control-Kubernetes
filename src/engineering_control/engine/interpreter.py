@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, Final
 
 import structlog
@@ -442,6 +443,16 @@ class Engine:
         if ctx.task.account and item.provider:
             data["ran"] = routing.ran_on(item.run_data.get("ran") or {}, node, item.provider)
         round_number = int(item.input.get("round") or 1)
+        # A run that was sent back goes back here, once, whatever this task leads to: to
+        # a task of its flow, as a round like any other, so the rounds it has still hold.
+        sent = None if ctx.dry else item.run_data.get("send_back")
+        back = document.node(str(sent.get("to") or "")) if isinstance(sent, dict) else None
+        if back is not None and isinstance(sent, dict):
+            node = replace(node, next={**node.next, done.outcome: back.id})
+            data["send_back"] = None
+            used = getattr(self.runs, "amendment_used", None)
+            if used is not None:
+                await asyncio.to_thread(used, item.run_id, str(sent.get("amendment") or ""))
         to = routing.follow(
             document,
             node,

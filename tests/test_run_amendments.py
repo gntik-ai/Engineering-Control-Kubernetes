@@ -1,0 +1,282 @@
+"""Changing a flow while it runs: what is changed for one run is applied to the flow the
+run started with, checked like a flow that is saved, followed from the run's next step
+on, seen on its page and taken back."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from engineering_control.engine import amend, parts, validate
+from engineering_control.engine.builtin import BUILTIN
+from engineering_control.engine.document import parse
+from tests.test_fix_bug import _to_bugs
+from tests.test_model_edits import stage  # noqa: F401 - a fixture
+from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
+    _implemented,
+    _prepared,
+    world,
+)
+
+WHY = "The suite was green on this commit an hour ago."
+
+
+def _flow(key: str) -> Any:
+    document, wrong, _origin = parts.expand(BUILTIN[key])
+    assert not wrong
+    return document
+
+
+def _refused(document: Any, kind: str, step: str | None, value: dict[str, Any]) -> str:
+    with pytest.raises(amend.Refused) as refused:
+        amend.check(document, amend.apply_one(document, kind, step, value))
+    return refused.value.rule
+
+
+def _pod(world: Any) -> str:  # noqa: F811
+    return str(world.fake.only_pod()["metadata"]["labels"]["engineering-control/step"])
+
+
+# --- what is fixed ------------------------------------------------------------------------
+
+
+def test_an_amendment_is_made_on_the_flow_the_run_started_with() -> None:
+    flow = _flow("fix-bug-weighed")
+    # A task passed: what led to it leads where it leads when all is well.
+    passed = amend.apply_one(flow, amend.SKIP, "suspects", {})
+    assert passed.node("staging").next == {
+        way: ("reproduce" if to == "suspects" else to)
+        for way, to in flow.node("staging").next.items()
+    }
+    assert passed.node("suspects") is not None and validate.errors(passed) == []
+    # A setting of a task, and the run's rounds.
+    slower = amend.apply_one(flow, amend.SET, "fix", {"minutes": 20})
+    assert (
+        slower.node("fix").params["minutes"] == 20
+        and flow.node("fix").params != slower.node("fix").params
+    )
+    assert amend.apply_one(flow, amend.ROUNDS, None, {"rounds": 2}).budgets["rounds"] == 2
+    # A task put before another: whatever led there leads to it, and it leads on.
+    put = amend.apply_one(flow, amend.BEFORE, "fix", {"id": "again", "task": "check.tests"})
+    assert set(put.node("again").next.values()) == {"fix"}
+    assert "fix" not in {
+        to for node in put.nodes if node.id != "again" for to in node.next.values()
+    }
+    # It reads as a flow like any other, and the flow it was made on is as it was.
+    assert parse(put.as_dict()).as_dict() == put.as_dict()
+    assert flow.node("again") is None
+    # Several, in the order they were made.
+    both = amend.apply(
+        flow,
+        [
+            {"kind": "skip", "step": "suspects", "value": None},
+            {"kind": "note", "step": None, "value": None},
+            {"kind": "set", "step": "fix", "value": {"minutes": 20}},
+            {"kind": "back", "step": "fix", "value": None},
+        ],
+    )
+    assert (
+        both.node("fix").params["minutes"] == 20
+        and both.node("staging").next == passed.node("staging").next
+    )
+
+
+def test_what_holds_for_every_flow_cannot_be_amended_away() -> None:
+    for key in ("deliver-issue", "fix-bug", "fix-bug-weighed"):
+        flow = _flow(key)
+        # The reader of the other subscription, the tests, the scan, the decision.
+        assert _refused(flow, amend.SKIP, "scan", {}) == "publish_scanned"
+        assert _refused(flow, amend.SKIP, "verify", {}) == "collect_after_tests"
+        assert _refused(flow, amend.SKIP, "reread", {}) == "publish_reviewed"
+        assert _refused(flow, amend.SKIP, "approve", {}) == "needs"
+        assert _refused(flow, amend.SKIP, "push", {}) == "publish_decided"
+        # The limits of time and of rounds.
+        assert _refused(flow, amend.SET, "repair", {"minutes": 300}) == "setting"
+        assert _refused(flow, amend.ROUNDS, None, {"rounds": 99}) == "budget"
+        # Nothing but what one run may have of its own, and only of tasks it has.
+        assert _refused(flow, amend.SET, "repair", {"providers": ["claude"]}) == "setting"
+        assert _refused(flow, amend.SET, "verify", {"minutes": 10}) == "setting"
+        assert _refused(flow, amend.SKIP, "nowhere", {}) == "task"
+        assert (
+            _refused(flow, amend.BEFORE, "repair", {"id": "repair", "task": "check.tests"})
+            == "task"
+        )
+        assert _refused(flow, amend.BEFORE, "repair", {"id": "ask", "task": "no.such"}) == "task"
+        # What the platform does itself comes after the sandboxes' tasks, also for one run.
+        assert _refused(flow, amend.BEFORE, "publish", {"id": "more", "task": "check.secrets"}) == (
+            "platform_last"
+        )
+    assert _refused(_flow("deliver-issue"), amend.SKIP, "review", {}) == "publish_reviewed"
+    with pytest.raises(amend.Refused, match="sent back to one that is"):
+        amend.back_to(_flow("deliver-issue"), "publish")
+
+
+def test_what_the_supervisor_changes_by_itself_stays_within_the_flow() -> None:
+    flow = _flow("deliver-issue")
+    gives = flow.node("repair").params.get("minutes", 50)
+
+    def beyond(kind: str, step: str | None, value: dict[str, Any]) -> str | None:
+        return amend.beyond(flow, flow, kind, step, value)
+
+    assert beyond(amend.SET, "repair", {"instruction": "Keep the public interface."}) is None
+    assert beyond(amend.SET, "repair", {"minutes": gives}) is None
+    assert beyond(amend.SET, "repair", {"minutes": gives + 1}) == (
+        "More minutes than the flow gives this task."
+    )
+    assert beyond(amend.ROUNDS, None, {"rounds": 1}) is None
+    assert beyond(amend.ROUNDS, None, {"rounds": 5}) == "More rounds than the run's flow gives it."
+    assert "other than the one the flow gives" in str(
+        beyond(amend.SET, "repair", {"models": {"claude": {"model": "another-model"}}})
+    )
+    for kind in amend.STRUCTURE:
+        assert beyond(kind, "repair", {}) == "Which steps a run takes is yours to say."
+
+
+# --- a run that follows what was changed for it -----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_run_follows_its_flow_with_what_was_changed_for_it(world: Any) -> None:  # noqa: F811
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    run_id = UUID(run["id"])
+    before = world.runs.flow_of(run_id)["document"]
+
+    def amend_run(kind: str, step: str | None, **value: Any) -> dict[str, Any]:
+        return world.runs.amend(
+            run_id, kind=kind, step=step, value=value, by="administrator", why=WHY
+        )
+
+    with pytest.raises(Exception, match="Say why"):
+        world.runs.amend(run_id, kind="skip", step="tests", value={}, by="administrator", why="x")
+    # The step that is next already keeps its place; the ones after it can be changed.
+    with pytest.raises(Exception, match="Refused by the rule under_way: prepare is the run's next"):
+        amend_run("skip", "prepare")
+    skipped = amend_run("skip", "tests")
+    assert (skipped["kind"], skipped["text"], skipped["why"]) == ("skip", "tests is passed.", WHY)
+    slower = amend_run("set", "implement", minutes=20)
+    with pytest.raises(Exception, match="Refused by the rule publish_reviewed"):
+        amend_run("skip", "review")
+    with pytest.raises(Exception, match="Refused by the rule setting"):
+        amend_run("set", "implement", minutes=300)
+    # The flow is as it was; the run carries what it follows, and its page draws that.
+    carried = world.runs.flow_of(run_id)["document"]
+    tasks = {task["id"]: task for task in carried["tasks"]}
+    assert (
+        tasks["install"]["next"]["ok"] == "implement"
+        and tasks["implement"]["with"]["minutes"] == 20
+    )
+    shown = world.run(run["id"])["data"]
+    assert "flow_document" not in shown and "flow_unamended" not in shown
+
+    await world.launcher.tick()
+    assert _pod(world) == "prepare"
+    # A step that is under way ends as it began.
+    with pytest.raises(Exception, match="Refused by the rule under_way: prepare is under way"):
+        amend_run("skip", "prepare")
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "install"
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    # The tests before any change were passed, and the implementer has twenty minutes.
+    assert _pod(world) == "implement"
+    assert world.job()["commands"][0]["timeout"] == 20 * 60
+    made = {row["id"]: row for row in world.runs.amendments(run_id)["made"]}
+    assert made[slower["id"]]["used_position"] == 3 and made[skipped["id"]]["used_position"] is None
+
+    # Sent back: once, when the step under way has ended, as a round.
+    back = amend_run("back", "implement")
+    with pytest.raises(Exception, match="sent back already"):
+        amend_run("back", "implement")
+    world.fake.finish(_implemented())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    after = world.run(run["id"])
+    assert [step["name"] for step in after["steps"]] == [
+        "prepare",
+        "install",
+        "implement",
+        "implement",
+    ]
+    assert after["steps"][-1]["input"]["round"] == 2 and after["data"]["send_back"] is None
+    with pytest.raises(Exception, match="went back already"):
+        world.runs.take_back_amendment(run_id, UUID(back["id"]))
+    events = [event["kind"] for event in world.runs.amendments(run_id)["made"]]
+    assert events == ["skip", "set", "back"]
+
+    # Taken back: the run follows its flow without it from its next step on.
+    with pytest.raises(Exception, match="implement is under way"):
+        world.runs.take_back_amendment(run_id, UUID(slower["id"]))
+    taken = world.runs.take_back_amendment(run_id, UUID(skipped["id"]))
+    assert taken["taken_back_at"] is not None
+    tasks = {task["id"]: task for task in world.runs.flow_of(run_id)["document"]["tasks"]}
+    assert tasks["install"]["next"]["ok"] == "tests" and tasks["implement"]["with"]["minutes"] == 20
+    world.fake.finish(_implemented())
+    await world.launcher.tick()
+    world.runs.take_back_amendment(run_id, UUID(slower["id"]))
+    # Nothing is changed any more: the run follows the version it started with.
+    assert world.runs.flow_of(run_id)["document"] == before
+    world.runs.request_cancel(run_id)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    with pytest.raises(Exception, match="The run has ended"):
+        amend_run("rounds", None, rounds=2)
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_run_of_each_type_takes_a_note_a_setting_and_a_passed_step(stage: Any) -> None:  # noqa: F811
+    delivered = stage.runs.start_item(stage.item_id, toolchain=stage.toolchain)
+    assert delivered["data"]["flow"]["key"] == "deliver-issue"
+    stage.runs.request_cancel(UUID(delivered["id"]))
+    await stage.launcher.tick()
+    _to_bugs(stage)
+    fixed = stage.runs.start_item(stage.item_id, toolchain=stage.toolchain)
+    assert fixed["data"]["flow"]["key"] == "fix-bug"
+    for run, task in ((delivered, None), (fixed, "fix")):
+        run_id = UUID(run["id"])
+        if task is None:
+            with pytest.raises(Exception, match="The run has ended"):
+                stage.runs.amend(
+                    run_id, kind="skip", step="tests", value={}, by="administrator", why=WHY
+                )
+            continue
+        note = stage.runs.add_note(run_id, text="Start at the sign-out path.", by="administrator")
+        setting = stage.runs.amend(
+            run_id, kind="set", step=task, value={"minutes": 15}, by="administrator", why=WHY
+        )
+        passed = stage.runs.amend(
+            run_id, kind="skip", step="tests", value={}, by="administrator", why=WHY
+        )
+        with pytest.raises(Exception) as refused:
+            stage.runs.amend(
+                run_id, kind="skip", step="scan", value={}, by="administrator", why=WHY
+            )
+        assert "Refused by the rule publish_scanned" in str(refused.value)
+        assert "was not scanned for secrets" in str(refused.value)
+        said = stage.runs.amendments(run_id)
+        assert [row["id"] for row in said["made"]] == [setting["id"], passed["id"]]
+        assert [row["id"] for row in stage.runs.notes(run_id)] == [note["id"]]
+        of = {found["id"]: found for found in said["tasks"]}
+        assert of[task]["settings"]["minutes"] == 15 and of["prepare"]["next"] is True
+        kinds = [event.kind for event in _feed(stage, run_id)]
+        assert kinds.count("amended") == 2
+
+
+def _feed(world: Any, run_id: UUID) -> list[Any]:  # noqa: F811
+    from sqlalchemy import select
+
+    from engineering_control.db.models import RunEvent
+
+    with world.sessions() as session:
+        return list(
+            session.scalars(
+                select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.created_at)
+            )
+        )
