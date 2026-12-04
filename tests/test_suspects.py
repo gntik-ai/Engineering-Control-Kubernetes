@@ -328,7 +328,13 @@ def test_places_are_counted_as_how_often_a_fixs_file_is_among_the_ten() -> None:
 def _gathered(cases: list[dict[str, Any]], files: dict[str, dict[str, Any]]) -> str:
     code = sorted(files)
     found = {case["key"]: case["found"] for case in cases}
-    answer = {"files": files, "found": found, "code": code, "indexed": {"code": len(code)}}
+    answer = {
+        "files": files,
+        "found": found,
+        "code": code,
+        "tests": [path for path in code if files[path]["test"]],
+        "indexed": {"code": len(code)},
+    }
     return _tool_log("suspects", answer)
 
 
@@ -353,14 +359,16 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
         project, repository, section = item.project_id, item.repository, item.section_id
     assert measures.shown("falcone-workflow")["fixes"]["closed"] == 0
 
-    # Three closed bugs whose fix is known: one whose file the map puts first, one whose
-    # file meaning has to lift, and one whose file is no longer in the code.
+    # Four closed bugs whose fix is known: one whose file the map puts first, one whose
+    # file meaning has to lift, one whose file is no longer in the code, and one whose
+    # fix changed a test and nothing else.
     bugs: dict[int, str] = {}
     with world.sessions.begin() as db:
         for number, title, fixed in (
             (21, "bug: the session survives sign-out", ["src/auth/session.ts"]),
             (22, "bug: an expired cookie is accepted", ["src/auth/cookie.ts", "docs/auth.md"]),
             (23, "bug: the old exporter crashes", ["src/legacy/export.ts"]),
+            (24, "bug: the renderer is not tested", ["tests/render.test.ts"]),
         ):
             bug = BacklogItem(
                 project_id=project,
@@ -400,6 +408,7 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
         "src/render.ts": {"names": ["render"], "test": False, "lines": 9},
         "src/auth/session.ts": {"names": ["sessionFromCookie"], "test": False, "lines": 9},
         "src/auth/cookie.ts": {"names": ["expireCookie"], "test": False, "lines": 9},
+        "tests/render.test.ts": {"names": [], "test": True, "lines": 9},
     }
     in_order = [[path, 5.0, "it mentions it"] for path in files]
     door.answers = [
@@ -408,6 +417,7 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
                 {"key": bugs[21], "found": [in_order[1], in_order[0], in_order[2]]},
                 {"key": bugs[22], "found": in_order},
                 {"key": bugs[23], "found": in_order},
+                {"key": bugs[24], "found": in_order},
             ],
             files,
         )
@@ -421,7 +431,7 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
     assert {q["key"] for q in asked["questions"]} == set(bugs.values())
     assert asked["limit"] == suspects.CANDIDATES
     assert any(q["text"].startswith("bug: an expired cookie") for q in asked["questions"])
-    assert "asked about 3 closed bugs" in step["detail"]
+    assert "asked about 4 closed bugs" in step["detail"]
     assert world.run(run["id"])["state"] == "succeeded"
 
     # The console ranks what was gathered and counts, by each way of ranking.
@@ -431,8 +441,8 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
     assert measures.due() == []
     shown = measures.shown("falcone-workflow")
     assert shown["fixes"] == {
-        "closed": 3,
-        "found": 3,
+        "closed": 4,
+        "found": 4,
         "none": 0,
         "failed": 0,
         "left": 0,
@@ -442,7 +452,9 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
     assert shown["run"]["being_measured"] is False
     summary = shown["measurement"]["summary"]
     assert (summary["bugs"], summary["fix_gone"], summary["given"]) == (2, 1, 10)
-    assert summary["best"] == suspects.PAIRS and summary["code_files"] == 3
+    # A bug does not lie in the test its fix added: that one is left out, and counted.
+    assert summary["tests_only"] == 1
+    assert summary["best"] == suspects.PAIRS and summary["code_files"] == 4
     by_map, by_all = summary["methods"][suspects.WORDS], summary["methods"][suspects.PAIRS]
     # The map alone puts the cookie's file third for its bug; with meaning it stands
     # second. Both find both among the ten.

@@ -704,15 +704,23 @@ MEASURE_WEIGHING: Final = parse(
         "summary": "Check the repository out at a fix that was merged, with the commit "
         "before it, and have it read against a closed bug's report as a fix is read: the "
         "four questions with their passages, the decision model's number, and the third "
-        "reading where it is in doubt. Nothing is published.",
+        "reading where a fix the reader passed is in doubt. Nothing is published.",
         "start": "prepare",
         "tasks": [
             {"id": "prepare", "task": "workspace.clone", "next": {"ok": "install"}},
             {"id": "install", "task": "workspace.install", "next": {"ok": "bundle"}},
             {"id": "bundle", "task": "change.collect", "next": {"ok": "review"}},
-            # Whatever the reader says ends the run but a pass, which is weighed.
-            {"id": "review", "task": "fix.review", "next": {"pass": "weigh"}},
+            # A pass is weighed and, in doubt, read a third time, as a fix of today is. A
+            # fix the reader turns down is weighed too and ends there: a measurement
+            # wants the decision model's number for every fix that was read, and a
+            # reader may turn down every fix a project merged.
+            {
+                "id": "review",
+                "task": "fix.review",
+                "next": {"pass": "weigh", "changes": "weigh_beside"},
+            },
             {"id": "weigh", "task": "fix.verdict", "next": {"doubt": "third"}},
+            {"id": "weigh_beside", "task": "fix.verdict", "next": {}},
             {"id": "third", "task": "fix.third", "next": {}},
         ],
         "budgets": {"minutes": 120},

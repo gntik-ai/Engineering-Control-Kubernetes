@@ -27,6 +27,8 @@ interface Shown {
       best: string;
       bugs: number;
       fix_gone: number;
+      /** Absent in a measurement made before these were told apart. */
+      tests_only?: number;
       given: number;
       candidates: number;
       code_files: number;
@@ -97,6 +99,9 @@ export function BugSuspects({ project }: { project: string }) {
               {whole(summary.code_files)} files of code.
               {summary.fix_gone
                 ? ` ${some(summary.fix_gone, 'bug was', 'bugs were')} left out: every file of the fix is gone from the code.`
+                : ''}
+              {summary.tests_only
+                ? ` ${some(summary.tests_only, 'bug was', 'bugs were')} left out: the fix changed tests only, and a bug does not lie in the test its fix added.`
                 : ''}
             </p>
             <TableFrame>

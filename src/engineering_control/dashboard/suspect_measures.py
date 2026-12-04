@@ -157,10 +157,16 @@ class SuspectMeasures:
         places: dict[str, list[int | None]] = {}
         listed: list[dict[str, Any]] = []
         gone = 0
+        tests_only = 0
         for case in gathered["cases"]:
             if not case.get("fix"):
-                # Every file its fix changed is gone from the code: nothing can find it.
-                gone += 1
+                # Its fix changed tests only, so the code does not say where the bug
+                # lay; or every file it changed is gone from the code. Nothing can find
+                # either.
+                if case.get("tests_only"):
+                    tests_only += 1
+                else:
+                    gone += 1
                 continue
             files = [
                 {
@@ -194,6 +200,7 @@ class SuspectMeasures:
             "best": best,
             "bugs": len(listed),
             "fix_gone": gone,
+            "tests_only": tests_only,
             "given": suspects.GIVEN,
             "candidates": suspects.CANDIDATES,
             "code_files": int((gathered.get("indexed") or {}).get("code") or 0),

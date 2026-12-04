@@ -43,7 +43,9 @@ def case_of(run: SandboxRun, steps: list[SandboxStep]) -> dict[str, Any]:
     last: dict[str, SandboxStep] = {}
     for step in steps:
         last[step.name] = step
-    review, weigh, third = last.get("review"), last.get("weigh"), last.get("third")
+    review, third = last.get("review"), last.get("third")
+    # Weighed after a pass, or beside what the reader turned down.
+    weigh = last.get("weigh") or last.get("weigh_beside")
     read = ((review.output or {}).get("read") or {}) if review is not None else {}
     reader = None
     if review is not None and review.state == "succeeded":
@@ -75,15 +77,23 @@ def case_of(run: SandboxRun, steps: list[SandboxStep]) -> dict[str, Any]:
 
 
 def counted(cases: list[dict[str, Any]], sure: float) -> dict[str, Any]:
-    """Of the runs of one kind that ended with the reader's word: how many it passed,
-    how many the decision model was sure of, and how many went on without the
-    administrator as a fix of today would."""
+    """Of the runs of one kind that ended with the reader's word: how many it said are
+    the bug's fix, how many it passed, how many the decision model was sure of, and how
+    many went on without the administrator as a fix of today would."""
     read = [case for case in cases if case["reader"] in ("pass", "changes", "stopped")]
     passed = [case for case in read if case["reader"] == "pass"]
-    weighed = [case for case in passed if isinstance(case["number"], int | float)]
+    # Every fix that was read is weighed, whatever its reader said of it.
+    weighed = [case for case in read if isinstance(case["number"], int | float)]
     return {
         "runs": len(cases),
         "read": len(read),
+        # The reader's two answers that say the change is the bug's fix, whatever else
+        # it asks for: it removes the cause, and the test is the bug's.
+        "a_fix": sum(
+            case["answers"].get("cause") == "removes_the_cause"
+            and case["answers"].get("test") == "is_the_bugs"
+            for case in read
+        ),
         "passed": len(passed),
         "weighed": len(weighed),
         "sure": sum(case["number"] >= sure for case in weighed),

@@ -114,8 +114,17 @@ def test_a_passage_is_looked_for_in_the_words_of_the_change() -> None:
     assert weighing.read(spaced, DIFF)["unsupported"] == []
     invented = _answers(cause={"passage": "if (session.isExpired()) { return null; }"})
     assert weighing.read(invented, DIFF)["unsupported"] == ["cause"]
+    # A line copied as the diff shows it carries the diff's mark, and is the change's
+    # all the same; so are several such lines.
+    marked = _answers(cause={"passage": "+  if (session && session.expiresAt > Date.now()) {"})
+    assert weighing.read(marked, DIFF)["unsupported"] == []
+    assert weighing.unmarked("+a = 1\n-b = 2\n c") == "a = 1\nb = 2\n c"
+    assert weighing.read(_answers(cause={"passage": "+  if (session.isExpired()) {"}), DIFF)[
+        "unsupported"
+    ] == ["cause"]
     # A passage too short to mean anything is not one, and neither is none at all.
     assert weighing.read(_answers(cause={"passage": "}"}), DIFF)["unsupported"] == ["cause"]
+    assert weighing.read(_answers(cause={"passage": "+}"}), DIFF)["unsupported"] == ["cause"]
     assert weighing.read(_answers(test={"passage": ""}), DIFF)["unsupported"] == ["test"]
     # Where the change was cut when it was collected, what is not found cannot be told.
     cut = weighing.read(invented, DIFF, complete=False)
@@ -733,7 +742,9 @@ async def test_the_reading_is_tried_on_fixes_that_were_merged(stage: Any) -> Non
         "decision": "REQUEST_CHANGES",
         "summary": "This change does not touch what the report describes.",
     }
-    stage.provider.answers = [_decided(0.9, 0.05, "sound")]
+    # The decision model is asked about both: a measurement wants its number for every
+    # fix that was read, also one its reader turned down.
+    stage.provider.answers = [_decided(0.9, 0.05, "sound"), _decided(0.9, 0.05, "sound")]
     reading = None
     for _ in range(6):
         reading = _pods_of(stage, "review")
@@ -758,7 +769,8 @@ async def test_the_reading_is_tried_on_fixes_that_were_merged(stage: Any) -> Non
 
     ended = {run: stage.run(run) for run in (own, other)}
     assert (ended[own]["state"], ended[own]["outcome"]) == ("succeeded", "sound"), ended[own]
-    assert (ended[other]["state"], ended[other]["outcome"]) == ("succeeded", "changes_requested")
+    assert (ended[other]["state"], ended[other]["outcome"]) == ("succeeded", "sound")
+    assert "third" not in _steps(stage, other), "what the reader turned down is not read again"
     assert "pull" not in stage.hub.created, "nothing is published by a measurement"
 
     measured = measures.shown(name)["measurement"]
@@ -771,6 +783,7 @@ async def test_the_reading_is_tried_on_fixes_that_were_merged(stage: Any) -> Non
     assert measured["counted"]["own"] == {
         "runs": 1,
         "read": 1,
+        "a_fix": 1,
         "passed": 1,
         "weighed": 1,
         "sure": 1,
@@ -780,7 +793,21 @@ async def test_the_reading_is_tried_on_fixes_that_were_merged(stage: Any) -> Non
         "unsupported": 0,
         "numbers": [0.9],
     }
-    assert (measured["counted"]["other"]["passed"], measured["counted"]["other"]["read"]) == (0, 1)
+    # The other bug's fix: weighed beside its reader's word, and gone on nowhere.
+    assert (by_kind["other"]["number"], by_kind["other"]["weighed"]) == (0.9, "sound")
+    assert measured["counted"]["other"] == {
+        "runs": 1,
+        "read": 1,
+        "a_fix": 0,
+        "passed": 0,
+        "weighed": 1,
+        "sure": 1,
+        "on": 0,
+        "third_asked": 0,
+        "asked_twice": 0,
+        "unsupported": 0,
+        "numbers": [0.9],
+    }
     await stage.http.aclose()
     await stage.github.aclose()
 

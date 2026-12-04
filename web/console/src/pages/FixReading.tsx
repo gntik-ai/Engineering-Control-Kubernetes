@@ -134,6 +134,8 @@ export function FixModels({ project }: { project: string }) {
 interface Counted {
   runs: number;
   read: number;
+  /** Absent in a measurement counted before this was. */
+  a_fix?: number;
   passed: number;
   weighed: number;
   sure: number;
@@ -209,6 +211,9 @@ export function BugReading({ project }: { project: string }) {
     <TableRow>
       <TableCell>{label}</TableCell>
       <TableCell className={mono + ' text-right'}>
+        {whole(counted.a_fix ?? 0)} of {whole(counted.read)}
+      </TableCell>
+      <TableCell className={mono + ' text-right'}>
         {whole(counted.passed)} of {whole(counted.read)}
       </TableCell>
       <TableCell className={mono + ' text-right'}>
@@ -217,8 +222,8 @@ export function BugReading({ project }: { project: string }) {
       <TableCell className={mono + ' text-right'}>{whole(counted.on)}</TableCell>
       <TableCell className="text-[13px] text-muted-foreground">
         {own
-          ? 'A fix that was merged: passing it is right.'
-          : 'Not the fix of this bug: passing it is wrong.'}
+          ? 'A fix that was merged: calling it the fix is right.'
+          : 'Not the fix of this bug: calling it the fix is wrong.'}
       </TableCell>
     </TableRow>
   );
@@ -276,6 +281,7 @@ export function BugReading({ project }: { project: string }) {
                 <TableHeader>
                   <TableRow>
                     <TableHead>What was read against the bug’s report</TableHead>
+                    <TableHead className="text-right">The reader said it is the fix</TableHead>
                     <TableHead className="text-right">The reader passed</TableHead>
                     <TableHead className="text-right">The decision model was sure</TableHead>
                     <TableHead className="text-right">Went on without a doubt</TableHead>
@@ -292,8 +298,10 @@ export function BugReading({ project }: { project: string }) {
               {measurement.counted.own.asked_twice + measurement.counted.other.asked_twice
                 ? `${some(measurement.counted.own.asked_twice + measurement.counted.other.asked_twice, 'reading was', 'readings were')} asked a second time because a passage was not in the change; ${whole(measurement.counted.own.unsupported + measurement.counted.other.unsupported)} still rested on one that is not. `
                 : 'Every passage the readers gave is in the change it was said to be from. '}
-              The other bug’s fix is good code that fixes something else: turning it down is easy. It says that not
-              everything is passed, not how a near miss would fare.
+              “Said it is the fix”: the reader answered that the change removes the cause and that the test is the
+              bug’s, whatever else it asked for. The decision model is asked about every fix that was read, also one
+              its reader turned down. The other bug’s fix is good code that fixes something else: turning it down is
+              easy. It says that not everything is passed, not how a near miss would fare.
             </p>
             <details className="text-[13px]">
               <summary>Run by run</summary>

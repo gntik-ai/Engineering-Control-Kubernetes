@@ -35,8 +35,9 @@ SAID: Final[dict[str, str]] = {
     "nothing_seen": "nothing it could break was seen",
     "could_break_something": "it could break something",
 }
-# The answers that need no passage: nothing in a change shows what is not in it.
-NO_PASSAGE: Final = frozenset({"no_test", "what_the_fix_needs", "nothing_seen"})
+# The answers that need no passage: nothing in a change shows what is not in it. A
+# change that neither removes the cause nor hides the symptom does not touch the bug.
+NO_PASSAGE: Final = frozenset({"no_test", "what_the_fix_needs", "nothing_seen", "neither"})
 # The answers a reader that passes a fix cannot give: the fix does not fix.
 NOT_A_FIX: Final = frozenset({"hides_the_symptom", "neither", "is_not_the_bugs"})
 
@@ -76,10 +77,22 @@ def change_texts(diff: str) -> dict[str, str]:
     return {name: "\n".join(lines) for name, lines in texts.items()}
 
 
+def unmarked(passage: str) -> str:
+    """The passage without the mark a diff puts before each of its lines. A reader that
+    copies a line out of the change as the diff shows it copies its ``+`` or ``-`` too,
+    and the change's own text is kept without them."""
+    return "\n".join(line[1:] if line[:1] in ("+", "-") else line for line in passage.splitlines())
+
+
 def within(passage: str, text: str) -> bool:
-    """Whether the passage is in the text, as written but for case and spacing."""
-    said = plain(passage).strip("\"'“”‘’` ")
-    return len(said) >= PASSAGE_LEAST and said in plain(text)
+    """Whether the passage is in the text, as written but for case and spacing, and
+    for the marks of a diff before its lines."""
+    whole = plain(text)
+    for candidate in (passage, unmarked(passage)):
+        said = plain(candidate).strip("\"'“”‘’` ")
+        if len(said) >= PASSAGE_LEAST and said in whole:
+            return True
+    return False
 
 
 def read(answer: dict[str, Any], diff: str, *, complete: bool = True) -> dict[str, Any]:
@@ -102,12 +115,13 @@ def read(answer: dict[str, Any], diff: str, *, complete: bool = True) -> dict[st
         said = str(entry.get("answer") or "")
         if said not in known:
             said = ""
-        passage = " ".join(str(entry.get("passage") or "").split())[:PASSAGE_KEPT]
+        written = str(entry.get("passage") or "")
+        passage = " ".join(written.split())[:PASSAGE_KEPT]
         file = str(entry.get("file") or "").strip()[:400]
         found: bool | None
         if said in NO_PASSAGE:
             found = None
-        elif within(passage, whole):
+        elif within(written, whole):
             found = True
         else:
             found = False if complete else None

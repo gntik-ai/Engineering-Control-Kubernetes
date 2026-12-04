@@ -304,6 +304,7 @@ class SuspectsMeasured:
         if isinstance(found, str):
             return Failed("gather_failed", f"The map could not be asked: {found}")
         code = set(found.get("code") or [])
+        tests = set(found.get("tests") or [])
         asked = found.get("found") or {}
         gathered = []
         for case in known:
@@ -316,9 +317,14 @@ class SuspectsMeasured:
                     "number": case["number"],
                     "title": str(case["title"])[:200],
                     # The files of its fix that are still code of the checkout: one that
-                    # is gone can be found by nothing.
-                    "fix": [path for path in case["fix"] if path in code],
+                    # is gone can be found by nothing. And not its tests: where the bug
+                    # lies is asked, and it does not lie in the test its fix added.
+                    "fix": [path for path in case["fix"] if path in code and path not in tests],
                     "gone": sum(path not in code for path in case["fix"]),
+                    "tests_only": not any(
+                        path in code and path not in tests for path in case["fix"]
+                    )
+                    and any(path in tests for path in case["fix"]),
                     "found": asked[case["key"]],
                 }
             )

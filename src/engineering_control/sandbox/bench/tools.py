@@ -628,6 +628,8 @@ def suspects(question: dict[str, Any]) -> dict[str, Any]:
         # Every path of the checkout that is code: a file a fix changed that is not
         # among them is gone, and cannot be found by anything.
         "code": sorted(path for path, entry in every.items() if entry["lang"]),
+        # And which of them are tests: a bug does not lie in the test its fix added.
+        "tests": sorted(path for path, entry in every.items() if entry["lang"] and entry["test"]),
         "indexed": answer.get("indexed") or index()["summary"],
         "history": answer.get("history", 0),
     }
