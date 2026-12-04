@@ -2134,8 +2134,8 @@ class Runs:
                     if kind in (amend.SKIP, amend.BEFORE) and name in pending:
                         raise amend.Refused(
                             "under_way",
-                            f"{name} is the run's next step already. Pause the run before "
-                            "the step before it ends, and change it then.",
+                            f"{name} is the run's next step already, and keeps its place. "
+                            "Its settings and the steps after it can be changed.",
                         )
                     after = amend.apply_one(current, kind, name, value)
                     amend.check(current, after)

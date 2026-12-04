@@ -373,8 +373,11 @@ async def test_a_paused_run_begins_nothing_until_it_is_let_go_on(site: Any) -> N
         "paused",
         "went_on",
     ]
-    # A run that has ended has nothing to pause.
+    # A run that has ended has nothing to pause, and is not shown as held.
+    site.runs.pause(run_id, why="Held once more, and then it ends.", by="administrator")
+    assert site.operations.following.record(run_id)["run"]["paused"] is not None
     site.runs.run_finished(run_id, state="cancelled", outcome="cancelled", detail=None)
+    assert site.operations.following.record(run_id)["run"]["paused"] is None
     with pytest.raises(Exception, match="nothing to pause"):
         site.runs.pause(run_id, why="Too late for that.", by="administrator")
 

@@ -602,7 +602,8 @@ class Following:
                     )
                     if run.started_at
                     else None,
-                    "paused": pause_of(run.data),
+                    # A run that has ended is held by nothing: it has nothing left to begin.
+                    "paused": pause_of(run.data) if run.state in ("queued", "running") else None,
                 },
                 "stages": grouped,
                 "after_the_steps": happened,
