@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import threading
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -58,6 +59,7 @@ from engineering_control.dashboard.connections import (
 from engineering_control.dashboard.project_records import ProjectConflict
 from engineering_control.dashboard.workspace_review import shape
 from engineering_control.db.models import (
+    ConnectionEvent,
     ConnectionFinding,
     OrganizeRun,
     ProjectConnection,
@@ -648,9 +650,15 @@ class ConnectionAnalysis:
                     db, run, c, f, said=said, doubt=connection_lines.DOUBT[doubt]
                 )
 
+            # A suggestion that cannot be used is left out and said in the connection's
+            # history; the rest of the answer is kept. Before, one of them failed the
+            # whole batch, which was then asked again every ten minutes with the same
+            # question, and paid for each time.
+            left: list[str] = []
             for suggestion in suggestions:
                 if suggestion["source"] not in offered:
-                    raise ValueError("The model returned an unknown source")
+                    left.append("The model returned an unknown source")
+                    continue
                 src, options = offered[suggestion["source"]]
                 target = options.get(suggestion["target"])
                 action, kind, reason = (
@@ -660,9 +668,11 @@ class ConnectionAnalysis:
                 )
                 title, body = suggestion["title"].strip(), suggestion["description"].strip()
                 if not reason or kind not in KINDS or action not in ("link", "edit", "create"):
-                    raise ValueError("A suggestion has incomplete evidence")
+                    left.append("A suggestion has incomplete evidence")
+                    continue
                 if action in ("link", "edit") and (not target or kind != target.kind):
-                    raise ValueError("The selected target was not offered")
+                    left.append("The selected target was not offered")
+                    continue
                 if action == "link":
                     # The two anchor directions describe the same item link.
                     if target and not db.scalar(
@@ -681,7 +691,8 @@ class ConnectionAnalysis:
                 parents = sorted(set(suggestion["parents"]))
                 parent_kind = {"stories": "epics", "issues": "stories"}.get(kind)
                 if not title or len(title) > 300 or not body or len(body) > 40000:
-                    raise ValueError("The proposal needs a valid title and description")
+                    left.append("The proposal needs a valid title and description")
+                    continue
                 if (
                     action == "create"
                     and parent_kind
@@ -690,7 +701,8 @@ class ConnectionAnalysis:
                         or not all(p in options and options[p].kind == parent_kind for p in parents)
                     )
                 ):
-                    raise ValueError("A proposal needs approved parents in its owning project")
+                    left.append("A proposal needs approved parents in its owning project")
+                    continue
                 if action == "create" and not parent_kind:
                     parents = []
                 if action == "create":
@@ -770,6 +782,26 @@ class ConnectionAnalysis:
                 )
                 db.flush()
                 listed(f, suggestion)
+            if left:
+                kinds = Counter(left)
+                why = "; ".join(f"{text} ({count})" for text, count in kinds.most_common())
+                db.add(
+                    ConnectionEvent(
+                        connection_id=c.id,
+                        message=(
+                            f"{len(left)} of the {len(suggestions)} suggestions {b.model} made "
+                            f"for a batch could not be used and were left out: {why}. "
+                            "The others were kept."
+                        )[:1000],
+                    )
+                )
+                logging.getLogger(__name__).warning(
+                    "Connection review left out %d of %d suggestions connection=%s: %s",
+                    len(left),
+                    len(suggestions),
+                    c.id,
+                    why,
+                )
             # What an earlier analysis suggested for these records and nobody repeats
             # now is not dropped: it is put before the administrator as such.
             asked = [item.id for item, _, _ in b.rows if item.id]

@@ -4,11 +4,12 @@ has room for its question."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
@@ -37,13 +38,16 @@ class Refuses:
         raise ModelError("openai", self.detail, later=self.later)
 
 
-def carried_out(client: Any, repo: Any) -> str:
+def carried_out(client: Any, repo: Any, made: dict[str, str] | None = None) -> str:
     """A connection whose plan is carried out: the next tick asks a model."""
     target = add_project(repo)
     anchor = repo.planning.save("falcone", "epics", "FaaS orchestration", "Workflow lifecycle", [])
     epic = repo.planning.save("falcone-serverless", "epics", "Execution", "Runtime lifecycle", [])
-    repo.planning.save("falcone-serverless", "stories", "Durable jobs", None, [UUID(epic["id"])])
-    assert anchor["id"]
+    story = repo.planning.save(
+        "falcone-serverless", "stories", "Durable jobs", None, [UUID(epic["id"])]
+    )
+    if made is not None:
+        made.update(anchor=anchor["id"], story=story["id"])
     with repo.sessions.begin() as db:
         db.add(
             WorkspaceImport(
@@ -73,6 +77,36 @@ def carried_out(client: Any, repo: Any) -> str:
     assert client.get(path).json()["status"] == "planned"
     assert write(client, path + "/carry-out").status_code == 200
     return str(key)
+
+
+class OneWrong:
+    """A model whose answer holds a link that can be used and one to a record it was
+    never offered."""
+
+    def __init__(self, story: str) -> None:
+        self.story, self.asked = story, 0
+
+    async def ask(self, q: Question, *, retry: bool) -> Reply:
+        self.asked += 1
+        ctx = json.loads(q.prompt)
+        results = []
+        for record in ctx["records"] if ctx["source"] == "falcone" else []:
+            for target in (self.story, str(uuid4())):
+                results.append(
+                    {
+                        "source": record["source"]["id"],
+                        "target": target,
+                        "kind": "stories",
+                        "action": "link",
+                        "title": "",
+                        "description": "",
+                        "parents": [],
+                        "reason": "Both define the lifecycle of durable jobs.",
+                    }
+                )
+        return Reply(
+            {"suggestions": results}, "", "openai", "test-model", uuid4(), "fixture", {}, 0.1, 1
+        )
 
 
 def told(repo: Any, now: datetime) -> list[tuple[str, str]]:
@@ -152,5 +186,34 @@ def test_no_room_for_the_question_is_a_wait_and_not_a_failure(tmp_path: Path) ->
         assert model.asked == 2
         with repo.sessions() as db:
             assert db.get(ProjectConnection, UUID(key)).review_run_id == record.id
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_a_suggestion_that_cannot_be_used_is_left_out_and_the_batch_is_kept(
+    tmp_path: Path,
+) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        made: dict[str, str] = {}
+        key = carried_out(client, repo, made)
+        model = OneWrong(made["story"])
+        check(repo, model)
+        path = F + "/" + key
+        data = client.get(path).json()
+        # Before, the one link to a record that was not offered failed the whole batch:
+        # nothing of the answer was kept, and the same question was asked again every
+        # ten minutes.
+        assert data["status"] == "ready" and data["processed"] == data["total"]
+        assert [(f["action"], f["target"]["id"]) for f in data["findings"]] == [
+            ("link", made["story"])
+        ]
+        said = [h["message"] for h in data["history"] if "could not be used" in h["message"]]
+        assert said == [
+            "1 of the 2 suggestions test-model made for a batch could not be used and were "
+            "left out: The selected target was not offered (1). The others were kept."
+        ]
+        with repo.sessions() as db:
+            assert db.scalar(select(ReviewFlowRun.outcome)) == "succeeded"
     finally:
         client.__exit__(None, None, None)
