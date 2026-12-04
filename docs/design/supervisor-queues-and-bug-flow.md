@@ -513,7 +513,7 @@ Done when: in a run of each type, a note, a changed parameter and a skipped step
 
 - **A queue of bugs goes on while a run waits for a decision.** In a queue of bugs (not one that follows an epic's plan), an entry whose run stands at the administrator's decision holds no place: the next bug starts. Other queues keep their order, where the next issue may build on what the one before publishes.
 - **"Cannot tell" on staging no longer ends the run.** The test in the code is tried next, as after "does not show": for a bug staging's addresses cannot show (a dependency, a fault inside a runtime) the test is the only way to show it. A bug that neither staging nor a test can show stands as before. The step on staging has 20 minutes.
-- **The run's page says how long nothing worked on a run:** "From its start to its end: 14 h 25 min, of which 13 h 31 min nothing worked on it: it waited for a decision, an account or its turn", where that is a quarter of an hour or more.
+- **The run's page says how long nothing worked on a run:** "From its start to its end: 14 h 25 min, of which 13 h 32 min nothing worked on it: it waited for a decision, an account or its turn", where that is a quarter of an hour or more.
 
 **Not built, and proposed.**
 
@@ -522,6 +522,21 @@ Done when: in a run of each type, a note, a changed parameter and a skipped step
 - **A message to the administrator when a run begins to wait for them**, on the chat channel. The 811 minutes were a decision nobody knew was asked.
 - **An agent that passes over the browser tests instead of saying it is blocked** is not seen by the rule: the rule reads a step that failed, or commands that failed.
 - **The command of the project's manifest that always fails** (`pnpm --dir apps/web-console test`) is the administrator's to correct in the original repository.
+
+**Tried before the deploy.** Eight new tests (`tests/test_provide.py`, and one in `tests/test_queues.py`), and the two tests of what staging cannot tell rewritten for the new way. Among them, with the launcher and a made-up cluster: a delivery whose `implement` ends blocked with "Chromium unavailable; PR CI runs the browser tests" ends that step as "lacks", runs `provide-1`, and takes `implement` again with the setting and the sentence; the same answer a second time ends the run blocked, saying that the browser had been added. The project's tests failing with `ECONNREFUSED 127.0.0.1:5432` get `provide-1` and run again with the PostgreSQL beside them. A queue of two bugs starts the second while the first run stands at its decision.
+
+**Tried in containers here (4 December 2026),** because no run was started on live (below).
+
+- **The browser.** An image with the sandbox image's base and system packages, run as a step runs: user 10002, the root read-only, no capabilities, no new privileges, a folder for the run's volume. The Playwright that Falcone's console asks for (1.58.2) was installed in a folder of a repository. Before anything was added, launching the browser failed with the words the rule reads: "Executable doesn't exist at /home/agent/.cache/ms-playwright/…" and "Please run the following command to download new browsers". The list's script, run as the added step runs it, found that Playwright and fetched its Chromium (145; 622 MB of a run's 10 GiB) from `cdn.playwright.dev`, which sends the request on to `storage.googleapis.com`, a host the proxy's list had already. Then, with no network at all and only `PLAYWRIGHT_BROWSERS_PATH` set, the project's Playwright launched the browser and read a page. The libraries the browser needs are the ones the image has for Debian's Chromium.
+- **The services.** Each with the restrictions of a step's pod (user 10002, the root read-only, no capabilities, only its own folders to write to): Redis answered PING; PostgreSQL 16 started, and a sign-in with the settings a step is given worked.
+
+**On live (4 December 2026).** Deployed with the line emptied and no sandbox at work; eight pods on the new image; no migration. Read without pressing anything:
+
+- The task "Add to the sandbox" is in the catalogue with its four settings, and a run's page offers the three names of the list.
+- "Fix a bug" and "Fix a bug, weighed" in force lead "cannot tell" on staging to the test in the code, and give the step on staging 20 minutes. The Bugs page says so.
+- The page of #1551's long run says: "From its start to its end: 14 h 25 min, of which 13 h 32 min nothing worked on it: it waited for a decision, an account or its turn."
+
+**Not tried on live.** No run was started. A run spends a subscription and is the administrator's to start; this session's permission check refused the start, and that was not worked around. So four things have not been seen on live: the rule taking a step again in a real run; the download through the platform's own proxy; a service beside a step in the cluster (its image is pulled by the node from Docker Hub); and an agent that uses the browser once it is told that it is there. The next fix started on #1676 or #1255 shows the first, the second and the last.
 
 ## The line for the calls to models (L0 to L5)
 
