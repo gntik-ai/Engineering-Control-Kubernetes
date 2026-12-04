@@ -73,6 +73,9 @@ class End:
     # Not an end: the platform waits for something outside (GitHub's checks) and is to be
     # asked again at the launcher's next pass. ``outcome`` and ``detail`` say what for.
     again: bool = False
+    # Not an end either: the run goes on in a sandbox with this step, after a task the
+    # platform carried out itself (what GitHub's checks failed was read; it is repaired).
+    follow: Follow | None = None
 
 
 class Flow(Protocol):

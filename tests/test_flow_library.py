@@ -33,6 +33,7 @@ from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
     _ran,
     _reviewed,
     _verified,
+    green_and_decided,
     world,
 )
 from tests.test_sandbox_runs import SANDBOXES
@@ -175,7 +176,9 @@ async def test_a_flow_made_here_runs_for_its_section_like_the_platforms_own(worl
     world.runs.decide(UUID(run["id"]), "publish")
     await world.launcher.tick()
     done = world.run(run["id"])
-    assert (done["state"], done["outcome"]) == ("succeeded", "published")
+    assert (done["state"], done["outcome"]) == ("running", "checking")
+    done = await green_and_decided(world, run["id"])
+    assert (done["state"], done["outcome"]) == ("succeeded", "merged")
     assert world.hub.created["pull"]["head"] == done["data"]["branch"]
 
     # Its runs are what its evaluation lab can go through again, and only its own.
@@ -343,7 +346,7 @@ def test_the_console_makes_copies_and_brings_flows_in(world: Any) -> None:  # no
         )
         assert made.status_code == 201 and made.json()["state"] == "draft"
         assert made.json()["document"]["summary"] == "Deliver with more care."
-        assert len(made.json()["document"]["tasks"]) == 10
+        assert len(made.json()["document"]["tasks"]) == 22
         assert post("/flows", key="careful-delivery", name="Twice").status_code == 409
         assert post("/flows", key="nope", name="Nope", copy_of="nothing").status_code == 404
         # A flow with nothing in it yet: one task, to build on.

@@ -32,6 +32,7 @@ from engineering_control.config import Settings, get_settings
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.ranking import Ranker
 from engineering_control.dashboard.staging import Staging
+from engineering_control.dashboard.without_asking import WithoutAsking
 from engineering_control.engine.agents import Agents
 from engineering_control.engine.asking import Unasked
 from engineering_control.engine.evaluations import Evaluations
@@ -181,6 +182,8 @@ class Launcher:
         self.batches: Batches | None = Batches(models) if models is not None else None
         self._swept = 0.0
         self._calls: dict[UUID, asyncio.Task[Reply]] = {}
+        # The runs whose volume was let go while they wait for something outside.
+        self._let_go: set[UUID] = set()
         self._questions: dict[UUID, Question] = {}
         # What a step's grant to reach a project's own application is signed with.
         self.grant_key = grant_key
@@ -212,6 +215,8 @@ class Launcher:
             Staging(sessions, getattr(models, "sealing_key", None)) if sessions else None,
             # The ranking service reads texts for the tasks that rank: no model is asked.
             ranker,
+            # What each project lets the platform publish and merge without asking.
+            WithoutAsking(sessions) if sessions else None,
         )
         self.flows: dict[str, Flow] = {
             "account_check": AccountCheck(),
@@ -352,6 +357,23 @@ class Launcher:
             await self._cancel(item)
         elif item.state == "done":
             end = await flow.done(item)
+            if end.follow is not None:
+                # The run goes on in a sandbox after a task of the platform's own: what
+                # the task left and the step that follows are written together.
+                follow = end.follow
+                await asyncio.to_thread(
+                    lambda: self.runs.go_on(
+                        item.run_id,
+                        end.data,
+                        name=follow.name,
+                        provider=follow.provider,
+                        given=follow.given,
+                        outcome=end.outcome,
+                        detail=end.detail,
+                    )
+                )
+                self._let_go.discard(item.run_id)
+                return True
             if end.data:
                 await asyncio.to_thread(self.runs.merge_data, item.run_id, end.data)
             if end.again:
@@ -362,11 +384,20 @@ class Launcher:
                             item.run_id, outcome=end.outcome, detail=end.detail
                         )
                     )
+                    if item.run_data.get("repairs") and item.run_id not in self._let_go:
+                        # A run that repaired its pull request cloned it anew. While it
+                        # waits for GitHub it needs nothing of that: its volume is let
+                        # go, once, and a later repair clones again.
+                        self._let_go.add(item.run_id)
+                        await self._release_workspace(item)
             elif end.wait is not None:
                 outcome, detail = end.wait
                 await asyncio.to_thread(
                     lambda: self.runs.run_waiting(item.run_id, outcome=outcome, detail=detail)
                 )
+                # A run that repaired its pull request cloned it anew: nothing of that
+                # is needed while it waits.
+                await self._release_workspace(item)
             else:
                 await self._finish(item, state=end.state, outcome=end.outcome, detail=end.detail)
         elif item.state == "pending":

@@ -68,6 +68,7 @@ from engineering_control.dashboard.staging import Staging
 from engineering_control.dashboard.structure import Structure
 from engineering_control.dashboard.suspect_measures import SuspectMeasures
 from engineering_control.dashboard.weighing_measures import WeighingMeasures
+from engineering_control.dashboard.without_asking import WithoutAsking
 from engineering_control.dashboard.workspace_import import WorkspaceImports
 from engineering_control.dashboard.workspace_issues import WorkspaceIssueInventory
 from engineering_control.dashboard.workspace_metrics import WorkspaceMetrics
@@ -269,6 +270,8 @@ class DashboardRepository:
         self.cases = Cases(self.sessions, self.definitions, self.conversation.note)
         # A project's staging, read from Argo CD. Its key is set where the console has one.
         self.staging = Staging(self.sessions)
+        # What each project lets the platform publish and merge without asking.
+        self.without_asking = WithoutAsking(self.sessions)
         self.operations = Operations(self.sessions, self.conversation)
         # The console decides on what the supervisor proposed and reads its record; the
         # supervisor's own calls go through the tool service.

@@ -39,6 +39,10 @@ VERIFY_ROUNDS_CEILING: Final = 3
 # How long GitHub's checks on a pull request are waited for: usually, and at most.
 CHECKS_MINUTES: Final = 30
 CHECKS_MINUTES_CEILING: Final = 180
+# How often a run repairs what GitHub's checks failed on its pull request: usually, and
+# at most.
+REPAIR_ROUNDS: Final = 3
+REPAIR_ROUNDS_CEILING: Final = 5
 # What an item a flow produces can be, for the backlog to show and to sort by.
 ITEM_KINDS: Final = ("finding", "clean-up", "ui-finding", "ux-finding")
 # The tasks that report candidate findings, and the tasks that verify them.
@@ -109,6 +113,13 @@ class TaskType:
     # task merges one: a pull request is merged only by way of the first.
     checked: tuple[str, ...] = ()
     merges: bool = False
+    # It adds to the pull request the run opened: what it publishes has to be reviewed,
+    # tested, scanned and collected as any change, and is covered by the decision that
+    # opened the pull request.
+    adds: bool = False
+    # The platform carries it out and tasks in a sandbox may follow it: the run goes on
+    # in a sandbox from there.
+    returns: bool = False
     # A loop goes round it: coming back to it is the loop's next step, not a round.
     loops: bool = False
     approval: bool = False  # the administrator decides here
@@ -144,6 +155,8 @@ class TaskType:
                 "checked": list(self.checked),
             },
             "merges": self.merges,
+            "adds": self.adds,
+            "returns": self.returns,
             "loops": self.loops,
             "approval": self.approval,
             "application": self.application,
@@ -404,6 +417,15 @@ _TASKS: Final = (
                 "the files uses it. 0 reads none.",
                 low=0,
                 high=1000,
+            ),
+            Param(
+                "at",
+                "choice",
+                "branch",
+                "Where the clone stands. branch: at the head of the branch. pull_request: "
+                "at the pull request the run opened, as it is now, so that the run goes "
+                "on from its own change after GitHub's checks failed on it.",
+                choices=("branch", "pull_request"),
             ),
         ),
     ),
@@ -1147,6 +1169,54 @@ _TASKS: Final = (
         ),
     ),
     TaskType(
+        "github.rerun",
+        "GitHub",
+        "Run the failed checks again",
+        "Start the failed jobs of GitHub Actions on the run's pull request again, once "
+        "for a commit. A check that passes the second time was no failure of the change. "
+        "No agent takes part.",
+        "platform",
+        needs=("pull_request", "checks"),
+        outcomes=("again", "no"),
+    ),
+    TaskType(
+        "github.failed_check",
+        "GitHub",
+        "Read a failed check",
+        "Read what failed on the run's pull request: the failing jobs' logs, cut to the "
+        "failure, the files they name, and whether the same checks fail on the branch "
+        "without the change. What is read is left for the agent that repairs. No model "
+        "is asked. When the repairs are used up the run ends and the pull request stays "
+        "open.",
+        "platform",
+        returns=True,
+        needs=("pull_request", "checks"),
+        produces=("failed_check",),
+        outcomes=("read",),
+        params=(
+            Param(
+                "rounds",
+                "int",
+                REPAIR_ROUNDS,
+                "How often the run repairs failed checks on its pull request before it "
+                "ends and leaves the pull request open.",
+                low=0,
+                high=REPAIR_ROUNDS_CEILING,
+            ),
+        ),
+    ),
+    TaskType(
+        "github.push",
+        "GitHub",
+        "Add the repair to the pull request",
+        "The platform writes the collected repair as one commit on top of the pull "
+        "request the run opened. No other branch is moved and nothing is merged.",
+        "platform",
+        publishes=True,
+        adds=True,
+        needs=("bundle", "pull_request", "failed_check"),
+    ),
+    TaskType(
         "github.merge",
         "GitHub",
         "Merge the pull request",
@@ -1166,6 +1236,14 @@ _TASKS: Final = (
                 "How it is merged: squash puts the change on the branch as one commit, "
                 "merge adds a merge commit, rebase puts the pull request's commits on top.",
                 choices=MERGE_METHODS,
+            ),
+            Param(
+                "word",
+                "bool",
+                False,
+                "Wait for the administrator's word once the checks are green, unless the "
+                "project is set to merge by itself. Off: it merges as soon as the checks "
+                "pass, as the decision to publish said.",
             ),
         ),
     ),

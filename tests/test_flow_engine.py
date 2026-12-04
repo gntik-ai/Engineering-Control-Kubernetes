@@ -98,6 +98,20 @@ def test_the_platforms_own_flows_are_documents_that_pass_every_rule() -> None:
         "bundle",
         "approve",
         "publish",
+        # What follows the pull request: GitHub's checks, what is red repaired on the
+        # same pull request, and the merge on the administrator's word.
+        "checks",
+        "rerun",
+        "failed_check",
+        "restore",
+        "reinstall",
+        "repair",
+        "reread",
+        "reverify",
+        "rescan",
+        "rebundle",
+        "push",
+        "merge",
     ]
     # The same flow written in another order of keys is the same flow.
     shuffled = {key: deliver.as_dict()[key] for key in reversed(list(deliver.as_dict()))}
@@ -350,7 +364,8 @@ def test_a_changed_flow_is_a_draft_until_it_is_published(world: Any) -> None:  #
     broken = _raw("deliver-issue")
     _task(broken, "bundle")["next"] = {"ok": "publish"}
     kept = flows.save_draft("deliver-issue", broken)
-    assert kept["errors"] == 2
+    # The pull request and, after it, the merge: neither was decided.
+    assert kept["errors"] == 3
     with pytest.raises(ProjectInvalid, match="cannot be published: publish .* needs decision"):
         flows.publish("deliver-issue")
 

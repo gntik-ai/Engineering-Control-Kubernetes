@@ -316,7 +316,7 @@ def _publishing(document: Document, nodes: dict[str, Node], found: list[Problem]
                     f"{node.id} could publish a change that was not collected after it was "
                     "last written.",
                 )
-            if undecided:
+            if undecided and not task.adds:
                 say(
                     "publish_decided",
                     node.id,
@@ -324,6 +324,10 @@ def _publishing(document: Document, nodes: dict[str, Node], found: list[Problem]
                     "change as it is. Put Wait for the administrator before it, after the "
                     "review, the tests, the scan and the collection.",
                 )
+        if task.adds and not (unreviewed or untested or unscanned or uncollected):
+            # What is added to the pull request, passed as any change is, is covered by
+            # the decision that opened it.
+            undecided = False
         if task.publishes and not task.merges:
             # A pull request that was just opened has not been checked by anything yet.
             unchecked = True
@@ -564,7 +568,17 @@ def _problems(document: Document) -> list[Problem]:
                     node_id,
                 )
             )
-        if task.where == "platform":
+        if node.task == "workspace.clone" and node.params.get("at") == "pull_request":
+            if "pull_request" not in made:
+                found.append(
+                    _problem(
+                        "needs",
+                        f"{node_id} clones at the run's pull request, which no task before "
+                        "it opens",
+                        node_id,
+                    )
+                )
+        if task.where == "platform" and not task.returns:
             for target in node.next.values():
                 if target and TASKS[nodes[target].task].where != "platform":
                     found.append(

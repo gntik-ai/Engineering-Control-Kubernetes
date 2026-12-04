@@ -172,6 +172,13 @@ export interface CommandCatalog {
   manifests?: ManifestCommands[];
   task_commands?: {name: string; flow: string | null; task: string; draft: boolean; commands: string[]}[];
 }
+/** What the platform may do with a project's changes without asking the administrator. */
+export interface WithoutAsking {
+  project: string;
+  publish_unasked: boolean;
+  merge_unasked: boolean;
+  changed_at: string | null;
+}
 export interface ProjectCommands {
   profile?: CommandProfile;
   install: string[];

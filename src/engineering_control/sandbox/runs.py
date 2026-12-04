@@ -1589,6 +1589,53 @@ class Runs:
                 )
             )
 
+    def go_on(
+        self,
+        run_id: UUID,
+        updates: dict[str, Any],
+        *,
+        name: str,
+        provider: str | None,
+        given: dict[str, Any] | None,
+        outcome: str,
+        detail: str | None,
+    ) -> None:
+        """The run goes on in a sandbox after a task the platform carried out: what that
+        task left and the step that follows, written together, so that a run is never
+        found with the one and without the other."""
+        with self.sessions.begin() as session:
+            run = session.scalar(
+                select(SandboxRun).where(SandboxRun.id == run_id).with_for_update()
+            )
+            if run is None or run.state in FINISHED or run.state == "waiting":
+                return
+            open_step = session.scalar(
+                select(func.count())
+                .select_from(SandboxStep)
+                .where(SandboxStep.run_id == run_id, SandboxStep.state.in_(("pending", "running")))
+            )
+            if open_step:
+                return  # written already, by a pass that was cut short after it
+            if updates:
+                run.data = {**(run.data or {}), **updates}
+            run.state = "running"
+            run.outcome = outcome[:40]
+            run.detail = (detail or "")[:600] or None
+            last = session.scalar(
+                select(func.max(SandboxStep.position)).where(SandboxStep.run_id == run_id)
+            )
+            session.add(
+                SandboxStep(
+                    run_id=run_id,
+                    position=(last or 0) + 1,
+                    name=name,
+                    state="pending",
+                    provider=provider,
+                    input=given,
+                    attempt=0,
+                )
+            )
+
     def merge_data(self, run_id: UUID, updates: dict[str, Any]) -> None:
         with self.sessions.begin() as session:
             run = session.get(SandboxRun, run_id)
@@ -1625,11 +1672,21 @@ class Runs:
                 raise ProjectNotFound(str(run_id))
             if run.state != "waiting":
                 raise ProjectConflict("The run is not waiting for a decision")
-            run.data = {**(run.data or {}), "decision": decision}
+            # Which question was answered goes with the answer: a word to publish is no
+            # word to merge.
+            asked = str(run.outcome or "")
+            run.data = {**(run.data or {}), "decision": decision, "decided_at": asked}
             run.state = "running"
-            run.detail = (
-                "Publishing the change." if decision == "publish" else "Discarding the change."
-            )
+            if asked == "checks_passed":
+                run.detail = (
+                    "Merging the pull request."
+                    if decision == "publish"
+                    else "Leaving the pull request open."
+                )
+            else:
+                run.detail = (
+                    "Publishing the change." if decision == "publish" else "Discarding the change."
+                )
             session.flush()
             return _run_row(run)
 

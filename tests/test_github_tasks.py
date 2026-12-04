@@ -37,6 +37,9 @@ SHA = "e" * 40
 def _merging(**settings: Any) -> dict[str, Any]:
     """Deliver issue that goes on, after the pull request, to GitHub's checks and the merge."""
     raw = copy.deepcopy(BUILTIN["deliver-issue"].as_dict())
+    # The flow as far as its pull request: what follows it here is this file's own.
+    ids = [task["id"] for task in raw["tasks"]]
+    raw["tasks"] = raw["tasks"][: ids.index("publish") + 1]
     tasks = {task["id"]: task for task in raw["tasks"]}
     tasks["publish"]["next"] = {"ok": "checks"}
     raw["tasks"] += [
@@ -122,8 +125,18 @@ def test_two_tasks_of_the_platforms_own_wait_for_the_checks_and_merge() -> None:
     assert [param.name for param in checks.params] == ["minutes", "allow_none"]
     assert merge.params[0].choices == ("squash", "merge", "rebase")
     assert not any(task.merges for key, task in TASKS.items() if key != "github.merge")
-    # The platform's own flows merge nothing: that is a flow's to add.
-    assert not any(TASKS[node.task].merges for flow in BUILTIN.values() for node in flow.nodes)
+    # The platform's own flows merge on the administrator's word, and only the ones that
+    # fix or deliver merge at all.
+    merging = {
+        key: [node for node in flow.nodes if TASKS[node.task].merges]
+        for key, flow in BUILTIN.items()
+    }
+    assert {key for key, nodes in merging.items() if nodes} == {
+        "deliver-issue",
+        "fix-bug",
+        "fix-bug-weighed",
+    }
+    assert all(node.params.get("word") is True for nodes in merging.values() for node in nodes)
 
 
 def test_a_pull_request_is_merged_only_by_way_of_checks_that_passed() -> None:
@@ -175,8 +188,12 @@ def test_a_pull_request_is_merged_only_by_way_of_checks_that_passed() -> None:
     assert (
         "merged once GitHub's checks pass" in Approval.wait(document, document.node("approve"))[1]
     )  # type: ignore[arg-type]
+    # The platform's own flow merges on a word of its own: publishing is not merging,
+    # unless the project lets it merge by itself.
     plain = BUILTIN["deliver-issue"]
-    assert Approval.wait(plain, plain.node("approve")) == Approval.WAIT  # type: ignore[arg-type]
+    approve = plain.node("approve")
+    assert Approval.wait(plain, approve) == Approval.WAIT  # type: ignore[arg-type]
+    assert Approval.wait(plain, approve, {"merges": True}) == Approval.WAIT_MERGES  # type: ignore[arg-type]
 
 
 # --- what GitHub says ----------------------------------------------------------------------

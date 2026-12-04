@@ -41,6 +41,7 @@ from engineering_control.engine.summaries import Summaries
 from engineering_control.engine.tasks import (
     PLATFORM,
     SANDBOX,
+    UNASKED,
     Again,
     Approval,
     Context,
@@ -48,6 +49,8 @@ from engineering_control.engine.tasks import (
     Failed,
     Services,
     merges_after,
+    publishes_unasked,
+    without_asking_of,
 )
 from engineering_control.github_app import GitHubApp
 from engineering_control.models.service import ONE, Question, Reply
@@ -84,12 +87,13 @@ class Engine:
         summaries: Summaries | None = None,
         staging: Staging | None = None,
         ranker: Any = None,
+        without_asking: Any = None,
     ) -> None:
         # The agents the administrator defined, for the tasks that name one.
         self.agents = agents
         self.runs = runs
         self.services = Services(
-            runs, github, backlog, Checkouts(github), summaries, staging, ranker
+            runs, github, backlog, Checkouts(github), summaries, staging, ranker, without_asking
         )
         # Where a version of a flow other than the platform's own is read from.
         self.documents = documents
@@ -340,6 +344,10 @@ class Engine:
                 # task after it, also when it is asked again later.
                 gathered["at"] = target
             node = document.node(target)
+            if ctx.task.returns and node is not None and node.task in {**STEPS, **MODEL}:
+                # The run goes on in a sandbox: the platform's part is over until the
+                # flow comes back to one of its tasks.
+                return await self._back(item, document, node, gathered, last)
         if last is None:
             return End("succeeded", "done", None, data=gathered)
         if gathered:
@@ -352,6 +360,34 @@ class Engine:
                 again=last.again,
             )
         return last
+
+    async def _back(
+        self,
+        item: StepWork,
+        document: Document,
+        node: Node,
+        gathered: dict[str, Any],
+        last: End | None,
+    ) -> End:
+        """Go on in a sandbox after a task of the platform's own: the step that follows,
+        its rounds counted afresh."""
+        said = last.detail if last is not None else None
+        spent = await asyncio.to_thread(self._spent, item, document)
+        if spent is not None:
+            return End("failed", "over_budget", f"{said or ''} {spent}".strip(), data=gathered)
+        given: dict[str, Any] = {"round": 1, "seen": []}
+        if TASKS[node.task].account and node.params.get("paid") in PAID_BY_KEY:
+            given["paid"] = str(node.params["paid"])
+        ran = {**(item.run_data.get("ran") or {}), **(gathered.get("ran") or {})}
+        provider = routing.provider_for(node, ran, again=False, agents=await self._agents(document))
+        return End(
+            "running",
+            last.outcome if last is not None else "going_on",
+            said,
+            # Nothing of the platform's is left to do until the flow comes back to it.
+            data={**gathered, "at": None},
+            follow=Follow(node.id, provider, given),
+        )
 
     async def ended(self, item: StepWork) -> None:
         await self.services.checkouts.ended(item)
@@ -435,8 +471,20 @@ class Engine:
         if to.kind == "platform":
             data["at"] = following.id
             # Whether deciding to publish is deciding to merge as well: said with the
-            # decision, wherever it is asked for.
-            data["merges"] = merges_after(document, following)
+            # decision, wherever it is asked for. A merge that waits for the
+            # administrator's word is no part of this decision.
+            known = {**item.run_data, **data}
+            by_itself = bool((await without_asking_of(self.services, known)).get("merge_unasked"))
+            data["merges"] = merges_after(document, following, by_itself=by_itself)
+            if (
+                TASKS[following.task].approval
+                and not ctx.dry
+                and await publishes_unasked(self.services, document, known)
+            ):
+                # The project is set to publish what the reader passed: no one is asked.
+                data["decision"] = "publish"
+                data["decided_at"] = UNASKED
+                return Result(verdict, output=done.output, data=data)
             if TASKS[following.task].approval and not ctx.dry:
                 return Result(
                     verdict,

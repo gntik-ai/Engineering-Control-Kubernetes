@@ -25,13 +25,15 @@ from engineering_control.agent_models import flags
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.project_records import ProjectNotFound, application_host
 from engineering_control.dashboard.staging import Staging
-from engineering_control.engine import reproduction, weighing
+from engineering_control.engine import checks_reading, reproduction, weighing
 from engineering_control.engine.catalogue import (
     AUDITING,
     CHECKS_MINUTES,
     CHECKS_MINUTES_CEILING,
     HISTORY_COMMITS,
     ITEM_KINDS,
+    REPAIR_ROUNDS,
+    REPAIR_ROUNDS_CEILING,
     TASKS,
     VERIFYING,
     TaskType,
@@ -64,6 +66,9 @@ class Services:
     # The ranking service, where the installation has one: it reads texts, no model
     # is asked.
     ranker: Any = None
+    # What each project lets the platform do without asking: open the pull request when
+    # the reader passes a change, merge when GitHub's checks are green.
+    without_asking: Any = None
 
 
 @dataclass
@@ -430,6 +435,19 @@ class Clone:
         await _item_as_it_reads_now(ctx)
         word = _BRANCH_WORDS.get(ctx.document.key, ctx.document.key)
         branch = data.get("branch") or f"engineering-control/{word}-{ctx.item.run_id.hex[:8]}"
+        if self._at_pull_request(ctx):
+            # The run goes on from the pull request it opened: the commit it is at is
+            # fetched by its name and the run's branch starts there again.
+            opened = _pull_request(data)
+            if opened is None:
+                raise ValueError("The run opened no pull request to go on from.")
+            return await ctx.services.checkouts.plan(
+                ctx.item,
+                branch=branch,
+                toolchain=deliver.Toolchain(),
+                commit=opened[1],
+                base_branch=self._from(ctx),
+            )
         return await ctx.services.checkouts.plan(
             ctx.item,
             branch=branch,
@@ -440,6 +458,10 @@ class Clone:
             # A run that reads what a commit changed: the commit before it is fetched too.
             parent=bool(data.get("with_parent")),
         )
+
+    @staticmethod
+    def _at_pull_request(ctx: Context) -> bool:
+        return str(ctx.params.get("at") or "") == "pull_request"
 
     @staticmethod
     def _history(ctx: Context) -> int:
@@ -463,6 +485,18 @@ class Clone:
                 (verdict.detail if verdict else None) or "The checkout gave no commit.",
             )
         base = self._from(ctx)
+        if self._at_pull_request(ctx):
+            opened = _pull_request(ctx.data)
+            number = opened[0] if opened else 0
+            return Done(
+                "ok",
+                "cloned",
+                f"Cloned {ctx.data['repository']} at pull request #{number} "
+                f"({base_sha[:12]}): the run goes on from there.",
+                output={"base_sha": base_sha, "branch": ctx.data.get("branch"), "history": None},
+                # What is collected next is what changed since the pull request as it is.
+                data={"base_sha": base_sha},
+            )
         said = f"Cloned {ctx.data['repository']} at {base} ({base_sha[:12]})."
         if ctx.data.get("with_parent"):
             # The run reads what the commit changed: the commit before it is where the
@@ -1297,7 +1331,11 @@ class Approval:
     ) -> tuple[str, str]:
         """What the run waits with at this decision: whether deciding to publish is
         deciding to merge as well, and whether the change came here in doubt."""
-        outcome, said = cls.WAIT_MERGES if merges_after(document, node) else cls.WAIT
+        # Whether the decision is one to merge as well was worked out where the run came
+        # here, with what its project lets the platform do by itself.
+        known = data or {}
+        merges = known["merges"] if "merges" in known else merges_after(document, node)
+        outcome, said = cls.WAIT_MERGES if merges else cls.WAIT
         weighed = (data or {}).get("fix_weighing") or {}
         if weighed.get("in_doubt"):
             why = "; ".join(str(reason) for reason in weighed.get("why") or [])[:400]
@@ -1325,6 +1363,54 @@ class Approval:
         return Performed(outcome="publish")
 
 
+# How a decision is marked that no one was asked for: the project is set so.
+UNASKED: Final = "unasked"
+
+
+def _changed_files(bundle: dict[str, Any]) -> list[ChangedFile] | None:
+    """The files of a collected change, or None where it cannot be read."""
+    try:
+        return [
+            ChangedFile(
+                path=str(file["path"]),
+                mode=str(file["mode"]),
+                content=None
+                if file.get("content") is None
+                else base64.b64decode(file["content"], validate=True),
+            )
+            for file in bundle["files"]
+        ]
+    except (KeyError, TypeError, ValueError, binascii.Error):
+        return None
+
+
+async def without_asking_of(services: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """What the run's project lets the platform do without asking."""
+    project = str(data.get("project") or "")
+    if services.without_asking is None or not project:
+        return {}
+    try:
+        return dict(await asyncio.to_thread(services.without_asking.of, project))
+    except Exception:  # noqa: BLE001 - a setting that cannot be read is one that is off
+        return {}
+
+
+# The flows whose change is published without asking where the project is set so: the
+# ones that fix a bug or deliver an issue, and no other.
+UNASKED_FLOWS: Final = ("fix-bug", "fix-bug-weighed", "deliver-issue")
+
+
+async def publishes_unasked(services: Services, document: Document, data: dict[str, Any]) -> bool:
+    """Whether the change of this run is published when the reader has passed it, without
+    the administrator being asked: the project is set so, the flow is one that fixes or
+    delivers, the change is not in doubt and the run is no measurement."""
+    if document.key not in UNASKED_FLOWS or data.get("measure"):
+        return False
+    if (data.get("fix_weighing") or {}).get("in_doubt"):
+        return False
+    return bool((await without_asking_of(services, data)).get("publish_unasked"))
+
+
 class PullRequest:
     async def perform(self, ctx: Context) -> Performed:
         data = ctx.data
@@ -1333,18 +1419,8 @@ class PullRequest:
         bundle = bundles[-1] if bundles else None
         if services.github is None or bundle is None:
             return Performed(end=End("failed", "publish_failed", "There is no change to publish."))
-        try:
-            files = [
-                ChangedFile(
-                    path=str(file["path"]),
-                    mode=str(file["mode"]),
-                    content=None
-                    if file.get("content") is None
-                    else base64.b64decode(file["content"], validate=True),
-                )
-                for file in bundle["files"]
-            ]
-        except (KeyError, TypeError, ValueError, binascii.Error):
+        files = _changed_files(bundle)
+        if files is None:
             return Performed(
                 end=End("failed", "publish_failed", "The collected change could not be read.")
             )
@@ -1358,8 +1434,12 @@ class PullRequest:
                 else "What was asked for:\n\n" + str(issue.get("body") or issue["title"])[:20_000],
                 str((data.get("change") or {}).get("summary") or ""),
                 "Made by Engineering Control: implemented by an agent on one subscription, "
-                "reviewed by an agent on another, tests run in a sandbox. Published after "
-                "the administrator's approval.",
+                "reviewed by an agent on another, tests run in a sandbox. "
+                + (
+                    "Published when the reader passed it, as this project is set to."
+                    if data.get("decided_at") == UNASKED
+                    else "Published after the administrator's approval."
+                ),
             ]
         )
         try:
@@ -1422,6 +1502,9 @@ class Checks:
     # before it is said that there are none.
     POLL_SECONDS: Final = 30
     APPEAR_SECONDS: Final = 120
+    # After the failed jobs were started again GitHub still shows how they ended before,
+    # for a moment: what it says is not read until then.
+    RERUN_SECONDS: Final = 60
 
     async def perform(self, ctx: Context) -> Performed:
         data = ctx.data
@@ -1432,6 +1515,16 @@ class Checks:
                 end=End("failed", "no_pull_request", "The run opened no pull request to check.")
             )
         number, sha = found
+        if data.get("decision") == "discard" and data.get("decided_at") == Merge.WAIT[0]:
+            # Asked whether to merge what the checks passed: the administrator leaves it.
+            return Performed(
+                end=End(
+                    "succeeded",
+                    "left_open",
+                    f"GitHub's checks passed pull request #{number}. It is left open, as "
+                    "the administrator said; nothing is merged.",
+                )
+            )
         if data.get("decision") == "discard":
             # Asked after the checks could not be read: the administrator stops here.
             return Performed(
@@ -1447,6 +1540,16 @@ class Checks:
             return self._ended(ctx, number, kept)
         if kept.get("asked") and now - float(kept["asked"]) < self.POLL_SECONDS:
             return Performed(end=End("running", "checking", kept.get("said"), again=True))
+        if kept.get("reran_at") and now - float(kept["reran_at"]) < self.RERUN_SECONDS:
+            return Performed(
+                end=End(
+                    "running",
+                    "checking",
+                    f"The failed checks of pull request #{number} were started again; "
+                    "waiting for them.",
+                    again=True,
+                )
+            )
         try:
             checks = await github.checks(str(data["repository"]), sha)
         except GitHubAppError as error:
@@ -1491,6 +1594,10 @@ class Checks:
                     "said": f"{len(checks.failed)} of {checks.total} checks of GitHub's failed "
                     f"on pull request #{number}: {names}.",
                     "failed": list(checks.failed),
+                    "jobs": [
+                        {"name": job.name, "check": job.check, "job": job.job, "run": job.run}
+                        for job in checks.jobs
+                    ],
                 },
             )
         if checks.state == "passed":
@@ -1556,8 +1663,262 @@ class Checks:
         )
 
 
+class Rerun:
+    """Start the failed jobs of GitHub Actions again, once for a commit: a check that
+    passes the second time was not a failure of the change."""
+
+    async def perform(self, ctx: Context) -> Performed:
+        data = ctx.data
+        found = _pull_request(data)
+        github = ctx.services.github
+        if found is None or github is None:
+            return Performed(
+                end=End("failed", "no_pull_request", "The run opened no pull request to check.")
+            )
+        number, sha = found
+        checks = data.get("checks") or {}
+        reran = [str(entry) for entry in data.get("reran") or []]
+        runs = sorted(
+            {int(job.get("run") or 0) for job in checks.get("jobs") or [] if isinstance(job, dict)}
+            - {0}
+        )
+        why = None
+        if checks.get("result") != "failed" or checks.get("sha") != sha:
+            why = "No check of GitHub's failed on the pull request as it is."
+        elif sha in reran:
+            why = "The failed checks were run again once already, and failed again."
+        elif not runs:
+            why = "None of the failed checks is a job of GitHub Actions that can be run again."
+        if why is None:
+            try:
+                await github.rerun_failed(str(data["repository"]), runs)
+            except GitHubAppError as error:
+                why = f"The failed checks could not be run again: {error}."
+        if why is not None:
+            return Performed(outcome="no", end=End("failed", "checks_failed", why))
+        now = time.time()
+        return Performed(
+            outcome="again",
+            end=End(
+                "succeeded",
+                "rerun",
+                f"The failed checks of pull request #{number} were started again.",
+                data={
+                    "reran": [*reran, sha],
+                    "checks": {"sha": sha, "since": now, "reran_at": now},
+                },
+            ),
+        )
+
+
+class FailedCheck:
+    """Read what failed: the failing jobs' logs, cut to the failure, the files they name,
+    and whether the same jobs fail on the branch the pull request is for. What is read is
+    left as a note for the agent that repairs."""
+
+    JOBS: Final = 3
+    LOG_CHARACTERS: Final = 6000
+
+    async def perform(self, ctx: Context) -> Performed:
+        data = ctx.data
+        found = _pull_request(data)
+        github = ctx.services.github
+        if found is None or github is None:
+            return Performed(
+                end=End("failed", "no_pull_request", "The run opened no pull request to check.")
+            )
+        number, sha = found
+        repository = str(data["repository"])
+        checks = data.get("checks") or {}
+        said = str(checks.get("said") or f"GitHub's checks failed on pull request #{number}.")
+        stays = f" Pull request #{number} stays open; nothing is merged."
+        if checks.get("result") != "failed" or checks.get("sha") != sha:
+            return Performed(
+                end=End("failed", "checks_failed", "No failed check was found to read." + stays)
+            )
+        repairs = [entry for entry in data.get("repairs") or [] if isinstance(entry, dict)]
+        try:
+            rounds = max(
+                0, min(int(ctx.params.get("rounds", REPAIR_ROUNDS)), REPAIR_ROUNDS_CEILING)
+            )
+        except (TypeError, ValueError):
+            rounds = REPAIR_ROUNDS
+        if len(repairs) >= rounds:
+            tried = (
+                f" They were repaired {len(repairs)} time{'s' if len(repairs) != 1 else ''}, "
+                "which is as often as the flow allows."
+                if repairs
+                else ""
+            )
+            return Performed(end=End("failed", "checks_failed", said + tried + stays))
+        jobs = [job for job in checks.get("jobs") or [] if isinstance(job, dict)]
+        if not jobs:
+            # Checks that did not finish, or that another service reports: no log to read.
+            return Performed(
+                end=End(
+                    "failed",
+                    "checks_failed",
+                    said + " There is no failed job whose log could be read." + stays,
+                )
+            )
+        base = str(data.get("base_branch") or "")
+        also: set[str] = set()
+        base_unread = ""
+        try:
+            on_base = await github.checks(repository, await github.head_of(repository, base))
+            also = set(on_base.failed)
+        except GitHubAppError as error:
+            base_unread = f"Whether they fail on {base} as well could not be read: {error}."
+        own = [job for job in jobs if str(job.get("name")) not in also]
+        # The change's own failures first; the ones that fail without it in a round, and
+        # so a commit, of their own.
+        chosen = (own or jobs)[: self.JOBS]
+        not_the_changes = not own
+        names = [str(job.get("name")) for job in chosen]
+        read: list[dict[str, Any]] = []
+        for job in chosen:
+            entry: dict[str, Any] = {"name": str(job.get("name")), "log": "", "why": ""}
+            if int(job.get("job") or 0) > 0:
+                try:
+                    log = await github.job_log(repository, int(job["job"]))
+                    entry["log"] = checks_reading.cut(log, self.LOG_CHARACTERS)
+                except GitHubAppError as error:
+                    entry["why"] = str(error)
+            else:
+                entry["why"] = "it is not a job of GitHub Actions"
+            try:
+                entry["annotations"] = await github.check_annotations(
+                    repository, int(job.get("check") or 0)
+                )
+            except GitHubAppError as error:
+                entry["annotations"] = []
+                entry["why"] = entry["why"] or str(error)
+            read.append(entry)
+        named = checks_reading.files(read)
+        left = [str(job.get("name")) for job in jobs if str(job.get("name")) not in names]
+        note = checks_reading.told(
+            number,
+            read,
+            named,
+            not_the_changes=not_the_changes,
+            base=base,
+            left=left,
+            base_unread=base_unread,
+        )
+        whose = f", which fail on {base} as well" if not_the_changes else ""
+        return Performed(
+            outcome="read",
+            end=End(
+                "succeeded",
+                "check_read",
+                f"Read what failed on pull request #{number}: {', '.join(names)}{whose}. "
+                f"Repair {len(repairs) + 1} of at most {rounds}.",
+                data={
+                    "failed_check": {
+                        "sha": sha,
+                        "jobs": read,
+                        "files": named,
+                        "not_the_changes": not_the_changes,
+                        "on_base": sorted(also)[:20],
+                        "left": left,
+                    },
+                    "repairs": [
+                        *repairs,
+                        {"sha": sha, "jobs": names, "not_the_changes": not_the_changes},
+                    ],
+                    "notes": _noted(ctx, note),
+                },
+            ),
+        )
+
+
+class Push:
+    """Add a repair to the pull request the run opened, as one commit on top of it."""
+
+    async def perform(self, ctx: Context) -> Performed:
+        data = ctx.data
+        found = _pull_request(data)
+        github = ctx.services.github
+        bundles = await ctx.outputs("change.collect")
+        bundle = bundles[-1] if bundles else None
+        if found is None or github is None or bundle is None:
+            return Performed(
+                end=End("failed", "no_pull_request", "There is no repair to add to a pull request.")
+            )
+        number, sha = found
+        stays = f" Pull request #{number} stays open; nothing is merged."
+        if data.get("base_sha") != sha:
+            # The repair has to be made on the pull request as it stands: one made on
+            # anything else is not put on top of it.
+            return Performed(
+                end=End(
+                    "failed",
+                    "push_failed",
+                    "The repair was not made on the pull request as it stands." + stays,
+                )
+            )
+        files = _changed_files(bundle)
+        if not files:
+            return Performed(
+                end=End("failed", "push_failed", "The collected repair could not be read." + stays)
+            )
+        repairs = [entry for entry in data.get("repairs") or [] if isinstance(entry, dict)]
+        last = repairs[-1] if repairs else {}
+        jobs = [str(name) for name in last.get("jobs") or []]
+        message = checks_reading.commit_message(
+            number,
+            jobs,
+            not_the_changes=bool(last.get("not_the_changes")),
+            base=str(data.get("base_branch") or ""),
+        )
+        try:
+            made = await github.push(
+                str(data["repository"]),
+                branch=str(data["branch"]),
+                parent=sha,
+                message=message,
+                files=files,
+            )
+        except GitHubAppError as error:
+            return Performed(
+                end=End(
+                    "failed",
+                    "push_failed",
+                    f"The repair could not be added to pull request #{number}: {error}." + stays,
+                )
+            )
+        opened = {**(data.get("pull_request") or {}), "sha": made}
+        item_id = await asyncio.to_thread(ctx.services.runs.item_of, ctx.item.run_id)
+        if ctx.services.backlog is not None and item_id is not None:
+            await asyncio.to_thread(
+                functools.partial(
+                    ctx.services.backlog.note_facts, item_id, {"pull_request": opened}
+                )
+            )
+        return Performed(
+            outcome="ok",
+            end=End(
+                "succeeded",
+                "pushed",
+                f"The repair of {', '.join(jobs) or 'the checks'} is on pull request "
+                f"#{number} ({made[:12]}).",
+                data={
+                    "pull_request": opened,
+                    # The checks of the new commit are waited for afresh.
+                    "checks": {"sha": made},
+                    "repairs": [*repairs[:-1], {**last, "commit": made}] if repairs else [],
+                },
+            ),
+        )
+
+
 class Merge:
-    """Merge the pull request the run opened, as it stood when GitHub's checks passed it."""
+    """Merge the pull request the run opened, as it stood when GitHub's checks passed it.
+    Where the flow says so, it waits for the administrator's word first, unless the
+    project is set to merge by itself."""
+
+    # What the run waits with once the checks are green and the word is the administrator's.
+    WAIT: Final = ("checks_passed", "")
 
     async def perform(self, ctx: Context) -> Performed:
         data = ctx.data
@@ -1578,6 +1939,27 @@ class Merge:
                     f"GitHub's checks have not passed pull request #{number}: it is not merged.",
                 )
             )
+        by_itself = (await without_asking_of(ctx.services, data)).get("merge_unasked")
+        # What nothing checked is never merged without a word, whatever the project says.
+        unchecked = not int(checks.get("total") or 0)
+        if ctx.params.get("word") and (unchecked or not by_itself):
+            said = data.get("decided_at") == self.WAIT[0] and data.get("merge_asked") == sha
+            if not (said and data.get("decision") == "publish"):
+                found_out = str(
+                    checks.get("said") or f"GitHub's checks passed pull request #{number}."
+                )
+                return Performed(
+                    end=End(
+                        "waiting",
+                        self.WAIT[0],
+                        wait=(
+                            self.WAIT[0],
+                            f"{found_out} Merge it into {data.get('base_branch')}, or leave "
+                            "it open.",
+                        ),
+                        data={"merge_asked": sha},
+                    )
+                )
         method = str(ctx.params.get("method") or "squash")
         try:
             made = await github.merge(str(data["repository"]), number, sha=sha, method=method)
@@ -1608,9 +1990,10 @@ class Merge:
         )
 
 
-def merges_after(document: Document, node: Node) -> bool:
-    """Whether the flow, going on from this task by the platform's own tasks, comes to
-    one that merges."""
+def merges_after(document: Document, node: Node, *, by_itself: bool = False) -> bool:
+    """Whether the flow, going on from this task, comes to one that merges. A merge that
+    waits for the administrator's word first counts only where ``by_itself`` says the
+    project lets it merge without."""
     seen: set[str] = set()
     todo = [target for target in node.next.values() if target]
     while todo:
@@ -1618,7 +2001,7 @@ def merges_after(document: Document, node: Node) -> bool:
         if current is None or current.id in seen or current.task not in TASKS:
             continue
         seen.add(current.id)
-        if TASKS[current.task].merges:
+        if TASKS[current.task].merges and (by_itself or not current.params.get("word")):
             return True
         todo += [target for target in current.next.values() if target]
     return False
@@ -2255,6 +2638,9 @@ PLATFORM: Final[dict[str, PlatformTask]] = {
     "people.approval": Approval(),
     "github.pull_request": PullRequest(),
     "github.checks": Checks(),
+    "github.rerun": Rerun(),
+    "github.failed_check": FailedCheck(),
+    "github.push": Push(),
     "github.merge": Merge(),
     "findings.propose": ProposeFindings(),
     "proposals.propose": ProposeEnhancements(),

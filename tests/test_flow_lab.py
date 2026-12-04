@@ -77,8 +77,10 @@ def test_a_flow_is_gone_through_on_paper_the_way_a_run_would_go() -> None:
         "bundle:ok",
         "approve:publish",
         "publish:ok",
+        "checks:passed",
+        "merge:ok",
     ]
-    assert usual["ends"] == {"how": "done", "text": "The change is published as a pull request."}
+    assert usual["ends"] == {"how": "done", "text": "The pull request is merged."}
     by_task = {step["task"]: step for step in usual["steps"]}
     # Who would work: one subscription implements, the other judges.
     assert (by_task["implement"]["provider"], by_task["review"]["provider"]) == (
@@ -467,7 +469,12 @@ def test_the_console_edits_tries_and_publishes_a_flow(world: Any) -> None:  # no
 
         flow = client.get("/api/dashboard/flows/deliver-issue").json()
         assert flow["draft"] is None and flow["in_force"]["version"] == 0
-        assert [p["name"] for p in flow["in_force"]["prompts"]] == ["implementer", "reviewer"]
+        # The third is the repair's: what an agent is told when GitHub's checks failed.
+        assert [p["name"] for p in flow["in_force"]["prompts"]] == [
+            "implementer",
+            "reviewer",
+            "own_change",
+        ]
         assert client.get("/api/dashboard/flows/nothing").status_code == 404
         document = flow["in_force"]["document"]
 

@@ -84,7 +84,11 @@ def test_three_tasks_stand_where_one_stood_and_no_agent_is_in_any() -> None:
         assert not (task.account or task.writes or task.publishes or task.approval)
         assert "No agent takes part" in task.summary
     assert not clone.gate and not install.gate
-    assert clone.produces == ("checkout",) and [p.kind for p in clone.params] == ["line", "int"]
+    assert clone.produces == ("checkout",) and [p.kind for p in clone.params] == [
+        "line",
+        "int",
+        "choice",
+    ]
     assert install.needs == ("checkout",) and [p.kind for p in install.params] == ["commands"]
     assert tests.outcomes == ("passed", "failed", "regression")
     assert tests.produces == ("baseline",)

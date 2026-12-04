@@ -96,7 +96,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0115 keeps what a call holds when it is sent, and the switch that empties the line.
     # 0116 keeps how a closed bug was fixed.
     # 0117 keeps the models that weigh a fix, and what else names a fixed bug's issue.
-    assert (head, parent) == ("0117", "0116")
+    # 0118 keeps what a project lets the platform publish and merge without asking.
+    assert (head, parent) == ("0118", "0117")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -227,7 +228,10 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     weighing = {"fix_provider", "fix_model", "fix_third_provider", "fix_third_model"}
     assert weighing <= {c["name"] for c in inspect(engine).get_columns("review_settings")}
     assert "more" in {c["name"] for c in inspect(engine).get_columns("bug_fixes")}
+    assert "unasked" in {c["name"] for c in inspect(engine).get_columns("projects")}
     command.downgrade(config, parent)
+    assert "unasked" not in {c["name"] for c in inspect(engine).get_columns("projects")}
+    command.downgrade(config, "0116")
     assert not weighing & {c["name"] for c in inspect(engine).get_columns("review_settings")}
     assert "more" not in {c["name"] for c in inspect(engine).get_columns("bug_fixes")}
     command.downgrade(config, "0115")

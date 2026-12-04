@@ -149,6 +149,23 @@ CHECK_FAILED: Final = (
 MERGE_METHODS: Final = ("squash", "merge", "rebase")
 
 
+# Where GitHub Actions shows a job: the workflow run it belongs to, and the job.
+ACTIONS_JOB: Final = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
+# How much of a job's log is read: the failure is near its end.
+LOG_BYTES: Final = 2_000_000
+
+
+@dataclass(frozen=True)
+class FailedJob:
+    """A check that ended badly: its name, GitHub's number for the check and, where
+    GitHub Actions ran it, the job and the workflow run it belongs to (0: not known)."""
+
+    name: str
+    check: int = 0
+    job: int = 0
+    run: int = 0
+
+
 @dataclass(frozen=True)
 class Checks:
     """What GitHub's checks say of one commit: its workflows' jobs and the statuses
@@ -160,6 +177,8 @@ class Checks:
     done: int
     failed: tuple[str, ...] = ()
     pending: tuple[str, ...] = ()
+    # The checks that ended badly, each with what GitHub knows it by.
+    jobs: tuple[FailedJob, ...] = ()
 
 
 def load_private_key(path: Path) -> rsa.RSAPrivateKey:
@@ -210,6 +229,8 @@ class GitHubApp:
         self.app_id = app_id
         self.installation_id = installation_id
         self.private_key_file = private_key_file
+        # Kept for the one reading that goes elsewhere than GitHub's API: a job's log.
+        self.transport = transport
         self.client = httpx.AsyncClient(
             base_url=API,
             transport=transport,
@@ -791,6 +812,77 @@ class GitHubApp:
                 return found
             page += 1
 
+    async def _commit(
+        self, full_name: str, token: str, parent: str, message: str, files: list[ChangedFile]
+    ) -> dict[str, Any]:
+        """Make one commit of the files on top of ``parent``, through GitHub's API from
+        the files' contents. No branch is moved by it."""
+        repository = f"/repos/{full_name}"
+        missing = f"{full_name} no longer has what the change was made on"
+        base = await self._request(
+            "GET", f"{repository}/git/commits/{parent}", token=token, not_found=missing
+        )
+        entries: list[dict[str, Any]] = []
+        for file in files:
+            if file.mode not in FILE_MODES:
+                raise GitHubAppError(f"{file.path} is not a file a change can hold")
+            sha: str | None = None
+            if file.content is not None:
+                blob = await self._request(
+                    "POST",
+                    f"{repository}/git/blobs",
+                    token=token,
+                    not_found=missing,
+                    json={
+                        "content": base64.b64encode(file.content).decode("ascii"),
+                        "encoding": "base64",
+                    },
+                )
+                sha = blob["sha"]
+            entries.append({"path": file.path, "mode": file.mode, "type": "blob", "sha": sha})
+        tree = await self._request(
+            "POST",
+            f"{repository}/git/trees",
+            token=token,
+            not_found=missing,
+            json={"base_tree": base["tree"]["sha"], "tree": entries},
+        )
+        made = await self._request(
+            "POST",
+            f"{repository}/git/commits",
+            token=token,
+            not_found=missing,
+            json={"message": message, "tree": tree["sha"], "parents": [parent]},
+        )
+        if not isinstance(made, dict) or not COMMIT.fullmatch(str(made.get("sha") or "")):
+            raise GitHubAppError("GitHub did not say which commit it made")
+        return made
+
+    async def push(
+        self, full_name: str, *, branch: str, parent: str, message: str, files: list[ChangedFile]
+    ) -> str:
+        """Add one commit to a branch the platform made, on top of ``parent``, and move
+        the branch to it. GitHub refuses when the branch is no longer at ``parent``:
+        nothing anyone else pushed is overwritten. Returns the commit."""
+        if not files or not COMMIT.fullmatch(parent) or not BRANCH.fullmatch(branch):
+            raise GitHubAppError("There is no change to push")
+        token = await self.repository_token(full_name, {"contents": "write"})
+        try:
+            commit = await self._commit(full_name, token, parent, message, files)
+            await self._request(
+                "PATCH",
+                f"/repos/{full_name}/git/refs/heads/{branch}",
+                token=token,
+                not_found=f"{full_name} no longer has the branch {branch}",
+                explain=True,
+                json={"sha": commit["sha"], "force": False},
+            )
+        except (KeyError, TypeError) as error:
+            raise GitHubAppError("GitHub answered with something unexpected") from error
+        finally:
+            await self.revoke(token)
+        return str(commit["sha"])
+
     async def publish(
         self,
         full_name: str,
@@ -817,41 +909,7 @@ class GitHubApp:
         repository = f"/repos/{full_name}"
         missing = f"{full_name} no longer has what the change was made on"
         try:
-            base = await self._request(
-                "GET", f"{repository}/git/commits/{base_sha}", token=token, not_found=missing
-            )
-            entries: list[dict[str, Any]] = []
-            for file in files:
-                if file.mode not in FILE_MODES:
-                    raise GitHubAppError(f"{file.path} is not a file a change can hold")
-                sha: str | None = None
-                if file.content is not None:
-                    blob = await self._request(
-                        "POST",
-                        f"{repository}/git/blobs",
-                        token=token,
-                        not_found=missing,
-                        json={
-                            "content": base64.b64encode(file.content).decode("ascii"),
-                            "encoding": "base64",
-                        },
-                    )
-                    sha = blob["sha"]
-                entries.append({"path": file.path, "mode": file.mode, "type": "blob", "sha": sha})
-            tree = await self._request(
-                "POST",
-                f"{repository}/git/trees",
-                token=token,
-                not_found=missing,
-                json={"base_tree": base["tree"]["sha"], "tree": entries},
-            )
-            commit = await self._request(
-                "POST",
-                f"{repository}/git/commits",
-                token=token,
-                not_found=missing,
-                json={"message": message, "tree": tree["sha"], "parents": [base_sha]},
-            )
+            commit = await self._commit(full_name, token, base_sha, message, files)
             await self._request(
                 "POST",
                 f"{repository}/git/refs",
@@ -897,6 +955,7 @@ class GitHubApp:
             await self.revoke(token)
         failed: list[str] = []
         pending: list[str] = []
+        jobs: list[FailedJob] = []
         total = 0
         listed = runs.get("check_runs") if isinstance(runs, dict) else None
         for run in listed if isinstance(listed, list) else []:
@@ -908,6 +967,16 @@ class GitHubApp:
                 pending.append(name)
             elif run.get("conclusion") in CHECK_FAILED:
                 failed.append(name)
+                where = ACTIONS_JOB.search(str(run.get("details_url") or ""))
+                number = run.get("id")
+                jobs.append(
+                    FailedJob(
+                        name,
+                        check=number if isinstance(number, int) else 0,
+                        job=int(where.group(2)) if where else 0,
+                        run=int(where.group(1)) if where else 0,
+                    )
+                )
         reported = status.get("statuses") if isinstance(status, dict) else None
         for entry in reported if isinstance(reported, list) else []:
             if not isinstance(entry, dict):
@@ -930,7 +999,109 @@ class GitHubApp:
             done=total - len(pending),
             failed=tuple(failed[:20]),
             pending=tuple(pending[:20]),
+            jobs=tuple(jobs[:20]),
         )
+
+    async def head_of(self, full_name: str, branch: str) -> str:
+        """The commit a branch is at, read with a token that may read contents."""
+        token = await self.repository_token(full_name, {"contents": "read"})
+        try:
+            return await self.branch_head(full_name, branch, token=token)
+        finally:
+            await self.revoke(token)
+
+    async def rerun_failed(self, full_name: str, runs: list[int]) -> int:
+        """Ask GitHub Actions to run the failed jobs of these workflow runs again, with
+        a token that may write Actions of that repository and nothing else. Returns how
+        many workflow runs were asked."""
+        wanted = sorted({run for run in runs if isinstance(run, int) and run > 0})[:5]
+        if not wanted:
+            return 0
+        token = await self.repository_token(full_name, {"actions": "write"})
+        try:
+            for run in wanted:
+                await self._request(
+                    "POST",
+                    f"/repos/{full_name}/actions/runs/{run}/rerun-failed-jobs",
+                    token=token,
+                    not_found=f"{full_name} has no workflow run {run}",
+                    empty=True,
+                    explain=True,
+                )
+        finally:
+            await self.revoke(token)
+        return len(wanted)
+
+    async def job_log(self, full_name: str, job: int) -> str:
+        """The end of the log of a job of GitHub Actions, as text. GitHub answers with
+        an address that is signed for this one reading; no credential goes to it."""
+        if job < 1:
+            raise GitHubAppError("That is not a job of GitHub Actions")
+        token = await self.repository_token(full_name, {"actions": "read"})
+        try:
+            try:
+                answered = await self.client.request(
+                    "GET",
+                    f"/repos/{full_name}/actions/jobs/{job}/logs",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+            except httpx.HTTPError as error:
+                raise GitHubAppError("GitHub did not answer") from error
+        finally:
+            await self.revoke(token)
+        if answered.status_code in {401, 403}:
+            raise GitHubAppError("GitHub refused the app's credentials")
+        if answered.status_code in {404, 410}:
+            raise GitHubAppError(f"GitHub no longer has the log of job {job}")
+        if answered.status_code in {301, 302, 303, 307, 308}:
+            where = str(answered.headers.get("location") or "")
+            if not where.startswith("https://"):
+                raise GitHubAppError("GitHub did not say where the log is")
+            try:
+                async with httpx.AsyncClient(
+                    transport=self.transport,
+                    trust_env=False,
+                    follow_redirects=True,
+                    timeout=REQUEST_SECONDS,
+                ) as plain:
+                    answered = await plain.get(where)
+            except httpx.HTTPError as error:
+                raise GitHubAppError("The log could not be fetched") from error
+        if answered.status_code >= 400:
+            raise GitHubAppError(f"The log of job {job} answered {answered.status_code}")
+        return answered.content[-LOG_BYTES:].decode("utf-8", errors="replace")
+
+    async def check_annotations(self, full_name: str, check: int) -> list[dict[str, Any]]:
+        """What a check said about lines of files: the path, the line, how grave, and the
+        message. Read with a token that may read checks."""
+        if check < 1:
+            return []
+        token = await self.repository_token(full_name, {"checks": "read"})
+        try:
+            listed = await self._request(
+                "GET",
+                f"/repos/{full_name}/check-runs/{check}/annotations",
+                token=token,
+                not_found=f"{full_name} has no check {check}",
+                params={"per_page": 50},
+            )
+        finally:
+            await self.revoke(token)
+        found: list[dict[str, Any]] = []
+        for entry in listed if isinstance(listed, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            found.append(
+                {
+                    "path": str(entry.get("path") or "")[:300],
+                    "line": entry.get("start_line")
+                    if isinstance(entry.get("start_line"), int)
+                    else 0,
+                    "level": str(entry.get("annotation_level") or "")[:20],
+                    "message": " ".join(str(entry.get("message") or "").split())[:600],
+                }
+            )
+        return found
 
     async def merge(self, full_name: str, number: int, *, sha: str, method: str) -> str:
         """Merge a pull request as it stands at ``sha``, and at no other commit: GitHub

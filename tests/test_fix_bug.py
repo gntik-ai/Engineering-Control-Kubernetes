@@ -254,10 +254,28 @@ def test_the_flow_fix_a_bug_holds_together_and_is_safe() -> None:
     assert after("fixed", "passes", ["fix"]).target == "review"
     back = after("fixed", "fails", ["fix", "fixed"])
     assert (back.target, back.again, back.round) == ("fix", True, 2)
-    # Like Deliver issue it ends at the pull request: it merges nothing.
+    # Like Deliver issue it goes on from the pull request to GitHub's checks, repairs
+    # what is red there, and merges on the administrator's word alone.
     assert after("bundle", "ok", []).kind == "platform"
-    assert [node.id for node in flow.nodes][-2:] == ["approve", "publish"]
-    assert not any(TASKS[node.task].merges for node in flow.nodes)
+    ids = [node.id for node in flow.nodes]
+    assert ids[ids.index("approve") :] == [
+        "approve",
+        "publish",
+        "checks",
+        "rerun",
+        "failed_check",
+        "restore",
+        "reinstall",
+        "repair",
+        "reread",
+        "reverify",
+        "rescan",
+        "rebundle",
+        "push",
+        "merge",
+    ]
+    merging = [node for node in flow.nodes if TASKS[node.task].merges]
+    assert [node.id for node in merging] == ["merge"] and merging[0].params["word"] is True
     # Without the review a change of this flow could not be published.
     raw = flow.as_dict()
     tasks = {task["id"]: task for task in raw["tasks"]}

@@ -212,6 +212,7 @@ from engineering_control.dashboard.schemas import (
     TriggerInput,
     TriggerUpdateInput,
     WeighingMeasureInput,
+    WithoutAskingInput,
     WorkspaceControlInput,
     WorkspaceDescription,
     WorkspaceImportStep,
@@ -6127,6 +6128,30 @@ def create_app(
             lambda body: repo(request).staging.name(name, body.application),
             event="dashboard.project_staging_named",
             subject=name,
+        )
+
+    @app.get("/api/dashboard/projects/{name}/without-asking")
+    async def project_without_asking_api(name: str, request: Request) -> Response:
+        """What the platform may do with the project's changes without asking."""
+        return await documents_read(request, lambda: repo(request).without_asking.of(name))
+
+    @app.post("/api/dashboard/projects/{name}/without-asking")
+    async def project_without_asking_set(name: str, request: Request) -> Response:
+        """Say what the platform may publish and merge without asking. It lets changes
+        reach GitHub without the administrator, so it asks for the password."""
+        return await project_change(
+            request,
+            WithoutAskingInput,
+            lambda body: asyncio.to_thread(
+                lambda: repo(request).without_asking.save(
+                    name,
+                    publish_unasked=body.publish_unasked,
+                    merge_unasked=body.merge_unasked,
+                )
+            ),
+            event="dashboard.project_without_asking_set",
+            subject=name,
+            password=True,
         )
 
     @app.post("/api/dashboard/projects/{name}/staging/read")

@@ -938,6 +938,16 @@ class ArgoConnectionInput(PlainChangeInput):
     password: str = Field(min_length=1, max_length=300)
 
 
+class WithoutAskingInput(DashboardModel):
+    """What the platform may do with a project's changes without asking. Confirmed with
+    the password: it lets changes reach GitHub without the administrator."""
+
+    csrf_token: str = Field(min_length=20, max_length=200)
+    current_password: str = Field(min_length=1, max_length=128)
+    publish_unasked: bool = False
+    merge_unasked: bool = False
+
+
 class StagingInput(PlainChangeInput):
     """The application of Argo CD that deploys a project's staging. Empty: none."""
 

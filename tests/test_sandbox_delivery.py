@@ -105,6 +105,21 @@ class FakeGitHub:
         self.statuses: list[dict[str, Any]] = []
         self.merge_refused: tuple[int, str] | None = None
         self.merged: list[dict[str, Any]] = []
+        # The branch the pull request is for: where it is, and what the checks say there.
+        self.base_head = "a" * 40
+        self.base_check_runs: list[dict[str, Any]] = []
+        # GitHub Actions: the workflow runs whose failed jobs were started again, what
+        # the checks say once they were, each job's log and what each check pointed at.
+        self.reran: list[int] = []
+        self.after_rerun: list[dict[str, Any]] | None = None
+        self.logs: dict[int, str] = {}
+        self.annotations: dict[int, list[dict[str, Any]]] = {}
+        # What was added to a branch that is there already, and what the checks say of it.
+        self.pushed: list[dict[str, Any]] = []
+        self.after_push: list[dict[str, Any]] | None = None
+        self.push_refused: tuple[int, str] | None = None
+        # The commits GitHub makes next, in order; after them, the one every test knows.
+        self.next_commits: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -134,8 +149,32 @@ class FakeGitHub:
                     "labels": [{"name": "bug"}],
                 },
             )
-        if path == f"/repos/{REPOSITORY}/git/commits/{BASE}":
-            return httpx.Response(200, json={"sha": BASE, "tree": {"sha": "t" * 40}})
+        if request.url.host == "logs.example":
+            return httpx.Response(200, text=self.logs.get(int(path.rsplit("/", 1)[1]), ""))
+        if path.startswith(f"/repos/{REPOSITORY}/git/commits/") and request.method == "GET":
+            return httpx.Response(
+                200, json={"sha": path.rsplit("/", 1)[1], "tree": {"sha": "t" * 40}}
+            )
+        if path == f"/repos/{REPOSITORY}/git/ref/heads/main":
+            return httpx.Response(200, json={"object": {"sha": self.base_head}})
+        if "/git/refs/heads/" in path and request.method == "PATCH":
+            if self.push_refused is not None:
+                code, said = self.push_refused
+                return httpx.Response(code, json={"message": said})
+            self.pushed.append({"branch": path.split("/git/refs/heads/", 1)[1], **body})
+            if self.after_push is not None:
+                self.check_runs = self.after_push
+            return httpx.Response(200, json={})
+        if path.endswith("/rerun-failed-jobs"):
+            self.reran.append(int(path.split("/")[-2]))
+            if self.after_rerun is not None:
+                self.check_runs = self.after_rerun
+            return httpx.Response(201, json={})
+        if "/actions/jobs/" in path and path.endswith("/logs"):
+            job = path.split("/")[-2]
+            return httpx.Response(302, headers={"location": f"https://logs.example/job/{job}"})
+        if path.endswith("/annotations"):
+            return httpx.Response(200, json=self.annotations.get(int(path.split("/")[-2]), []))
         if path.endswith("/git/blobs"):
             self.created.setdefault("blobs", []).append(base64.b64decode(body["content"]))
             return httpx.Response(201, json={"sha": "c" * 40})
@@ -144,14 +183,14 @@ class FakeGitHub:
             return httpx.Response(201, json={"sha": "d" * 40})
         if path.endswith("/git/commits"):
             self.created["commit"] = body
-            return httpx.Response(201, json={"sha": "e" * 40})
+            sha = self.next_commits.pop(0) if self.next_commits else "e" * 40
+            return httpx.Response(201, json={"sha": sha})
         if path.endswith("/git/refs"):
             self.created["ref"] = body
             return httpx.Response(201, json={})
         if path.endswith("/check-runs"):
-            return httpx.Response(
-                200, json={"total_count": len(self.check_runs), "check_runs": self.check_runs}
-            )
+            runs = self.base_check_runs if f"/{self.base_head}/" in path else self.check_runs
+            return httpx.Response(200, json={"total_count": len(runs), "check_runs": runs})
         if path.endswith("/status"):
             return httpx.Response(200, json={"state": "pending", "statuses": self.statuses})
         if path.endswith("/pulls/77/merge"):
@@ -280,6 +319,24 @@ def world(tmp_path: Path) -> Any:
 
     yield World()
     engine.dispose()
+
+
+async def green_and_decided(world: Any, run_id: str, *, merge: bool = True) -> dict[str, Any]:
+    """What follows the pull request in the platform's own flows: GitHub's checks pass,
+    the run asks before it merges, and the administrator says to merge or to leave it."""
+    world.hub.check_runs = [{"name": "build", "status": "completed", "conclusion": "success"}]
+    # GitHub is asked now, not in half a minute.
+    kept = {
+        k: v for k, v in (world.run(run_id)["data"].get("checks") or {}).items() if k != "asked"
+    }
+    world.runs.merge_data(UUID(run_id), {"checks": kept})
+    await world.launcher.tick()
+    waiting = world.run(run_id)
+    assert (waiting["state"], waiting["outcome"]) == ("waiting", "checks_passed"), waiting
+    world.runs.decide(UUID(run_id), "publish" if merge else "discard")
+    await world.launcher.tick()
+    ended: dict[str, Any] = world.run(run_id)
+    return ended
 
 
 def _prepared() -> str:
@@ -478,14 +535,17 @@ async def test_an_issue_is_delivered_and_published_only_after_the_decision(world
         world.runs.decide(UUID(run["id"]), "publish")
     await world.launcher.tick()
     done = world.run(run["id"])
-    assert (done["state"], done["outcome"]) == ("succeeded", "published")
+    # Published, and the run goes on by itself to what GitHub's checks say of it.
+    assert (done["state"], done["outcome"]) == ("running", "checking")
+    assert done["detail"] == "Waiting for GitHub's checks on pull request #77 to appear."
     assert done["data"]["pull_request"] == {
         "number": 77,
         "url": f"https://github.com/{REPOSITORY}/pull/77",
         "sha": "e" * 40,
     }
-    # This flow does not go on to merge, and the decision said so.
+    # Publishing was not deciding to merge, and the decision said so.
     assert done["data"]["merges"] is False and world.hub.merged == []
+    assert done["data"]["decided_at"] == "ready"
     created = world.hub.created
     assert created["blobs"] == [b"new\n"]
     assert created["tree"]["base_tree"] == "t" * 40
@@ -497,12 +557,35 @@ async def test_an_issue_is_delivered_and_published_only_after_the_decision(world
     assert created["ref"] == {"ref": f"refs/heads/{done['data']['branch']}", "sha": "e" * 40}
     assert created["pull"]["base"] == "main" and created["pull"]["head"] == done["data"]["branch"]
     assert "Resolves #11" in created["pull"]["body"]
-    assert world.hub.tokens[-1]["permissions"] == {"contents": "write", "pull_requests": "write"}
-    assert world.hub.revoked == ["token-2", "token-3"]
+    # The token that published may write contents and pull requests; the one after it
+    # only reads what GitHub's checks say. Each ended with what it was for.
+    assert [token["permissions"] for token in world.hub.tokens[-2:]] == [
+        {"contents": "write", "pull_requests": "write"},
+        {"checks": "read", "statuses": "read"},
+    ]
+    assert world.hub.revoked == ["token-2", "token-3", "token-4"]
     assert not [call for call in world.hub.calls if "merge" in call[1]]
     with world.sessions() as session:
         assert session.get(BacklogItem, world.item_id).state == "accepted"
-    world.runs.start_delivery(world.item_id, toolchain=world.toolchain)  # and again, if wanted
+
+    # Green: the run asks before it merges, and merges on the administrator's word.
+    world.hub.check_runs = [{"name": "build", "status": "completed", "conclusion": "success"}]
+    kept = {k: v for k, v in done["data"]["checks"].items() if k != "asked"}
+    world.runs.merge_data(UUID(run["id"]), {"checks": kept})
+    await world.launcher.tick()
+    asked = world.run(run["id"])
+    assert (asked["state"], asked["outcome"]) == ("waiting", "checks_passed")
+    assert asked["detail"] == (
+        "All 1 checks of GitHub's passed on pull request #77. Merge it into main, or leave it open."
+    )
+    assert world.hub.merged == [] and await world.launcher.tick() == 0
+    world.runs.decide(UUID(run["id"]), "publish")
+    assert world.run(run["id"])["detail"] == "Merging the pull request."
+    await world.launcher.tick()
+    merged = world.run(run["id"])
+    assert (merged["state"], merged["outcome"]) == ("succeeded", "merged")
+    assert world.hub.merged == [{"sha": "e" * 40, "merge_method": "squash"}]
+    assert merged["data"]["pull_request"]["merged"] == "f" * 40
     await world.github.aclose()
 
 

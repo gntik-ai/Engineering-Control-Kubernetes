@@ -17,13 +17,91 @@ _PROVIDERS: Final = ["chatgpt", "claude"]
 # How many groups of files a run that summarises in batches picks at a time.
 SUMMARY_GROUPS: Final = 20
 
+# What the agent is told that repairs what GitHub's checks failed on the run's pull
+# request. An instruction of the flow, like the others.
+REPAIR: Final = (
+    "This run opened a pull request, and GitHub's checks failed on it. The repository is "
+    "checked out at the pull request as it is. What failed is in this run's notes: the "
+    "checks, their logs cut to the failure, and the files they name.\n"
+    "- Find why each of those checks fails and repair the cause, so that it passes. Run "
+    "here what the check runs, where that can be done.\n"
+    "- Do not skip, disable or delete a test or a check, do not loosen what one asks "
+    "for, and do not change the files of the continuous integration.\n"
+    "- Where the notes say the same checks fail without this change, the failure is not "
+    "this change's: repair it all the same, and leave the change itself as it is.\n"
+    "- Change what the repair needs and nothing else. Say in your summary what failed "
+    "and what you changed."
+)
+
+
+def _published() -> list[dict[str, Any]]:
+    """What follows the decision in the flows that fix or deliver: the pull request,
+    GitHub's checks on it, what is red repaired on the same pull request, and the merge
+    on the administrator's word.
+
+    Red: the failed jobs are run again once, since a check that passes the second time
+    was no failure of the change. Still red: what failed is read, the run goes on from
+    its pull request in a sandbox, an agent repairs it, an agent of the other
+    subscription reads the repair, the tests and the scan run as before any change is
+    published, and the repair is added to the pull request as a commit of its own."""
+    return [
+        {"id": "publish", "task": "github.pull_request", "next": {"ok": "checks"}},
+        {
+            # A repository GitHub runs no checks on has nothing to wait for: the merge
+            # is asked for all the same, and says that nothing checked it.
+            "id": "checks",
+            "task": "github.checks",
+            "with": {"minutes": 60, "allow_none": True},
+            "next": {"passed": "merge", "failed": "rerun"},
+        },
+        {
+            "id": "rerun",
+            "task": "github.rerun",
+            "next": {"again": "checks", "no": "failed_check"},
+        },
+        {"id": "failed_check", "task": "github.failed_check", "next": {"read": "restore"}},
+        {
+            "id": "restore",
+            "task": "workspace.clone",
+            "with": {"at": "pull_request"},
+            "next": {"ok": "reinstall"},
+        },
+        {"id": "reinstall", "task": "workspace.install", "next": {"ok": "repair"}},
+        {
+            "id": "repair",
+            "task": "agent.change",
+            "with": {"instruction": REPAIR, "providers": _PROVIDERS},
+            "next": {"done": "reread"},
+        },
+        {
+            "id": "reread",
+            "task": "agent.review",
+            "with": {"other_than": "repair"},
+            "next": {"pass": "reverify", "changes": "repair"},
+        },
+        {
+            "id": "reverify",
+            "task": "check.tests",
+            "next": {"passed": "rescan", "failed": "rescan", "regression": "repair"},
+        },
+        {"id": "rescan", "task": "check.secrets", "next": {"ok": "rebundle"}},
+        {"id": "rebundle", "task": "change.collect", "next": {"ok": "push"}},
+        {"id": "push", "task": "github.push", "next": {"ok": "checks"}},
+        # Green: merged on the administrator's word, or by itself where the project is
+        # set so.
+        {"id": "merge", "task": "github.merge", "with": {"word": True}},
+    ]
+
+
 _DELIVER: Final[dict[str, Any]] = {
     "format": FORMAT,
     "key": "deliver-issue",
     "name": "Deliver issue",
     "summary": "Implement what an item asks for, have it reviewed by the other "
     "subscription, run the tests, and publish the change as a pull request once the "
-    "administrator agrees.",
+    "administrator agrees, or once the reader passed it where the project is set so. "
+    "GitHub's checks on the pull request are followed, what is red is repaired on the "
+    "same pull request, and what is green is merged on the administrator's word.",
     "start": "prepare",
     "tasks": [
         {
@@ -61,7 +139,7 @@ _DELIVER: Final[dict[str, Any]] = {
         {"id": "scan", "task": "check.secrets", "next": {"ok": "bundle"}},
         {"id": "bundle", "task": "change.collect", "next": {"ok": "approve"}},
         {"id": "approve", "task": "people.approval", "next": {"publish": "publish"}},
-        {"id": "publish", "task": "github.pull_request"},
+        *_published(),
     ],
     "budgets": {"rounds": 3},
 }
@@ -104,8 +182,11 @@ _FIX: Final[dict[str, Any]] = {
     "summary": "Show the bug on the project's staging where it has one, write a test "
     "that fails because of the bug, fix the bug so that the test passes, have the change "
     "reviewed by the other subscription, run the tests, and publish it as a pull request "
-    "that resolves the bug's issue, once the administrator agrees. A bug that cannot be "
-    "told on staging, or that no test can show, ends the run, and says so.",
+    "that resolves the bug's issue, once the administrator agrees, or once the reader "
+    "passed it where the project is set so. GitHub's checks on the pull request are "
+    "followed, what is red is repaired on the same pull request, and what is green is "
+    "merged on the administrator's word. A bug that cannot be told on staging, or that "
+    "no test can show, ends the run, and says so.",
     "start": "prepare",
     "tasks": [
         {"id": "prepare", "task": "workspace.clone", "next": {"ok": "install"}},
@@ -177,9 +258,7 @@ _FIX: Final[dict[str, Any]] = {
         {"id": "scan", "task": "check.secrets", "next": {"ok": "bundle"}},
         {"id": "bundle", "task": "change.collect", "next": {"ok": "approve"}},
         {"id": "approve", "task": "people.approval", "next": {"publish": "publish"}},
-        # Like Deliver issue, it ends at the pull request: merging is the
-        # administrator's, and a later version of the flow can add it.
-        {"id": "publish", "task": "github.pull_request"},
+        *_published(),
     ],
     "budgets": {"rounds": 3},
 }
@@ -299,7 +378,7 @@ _FIX_WEIGHED: Final[dict[str, Any]] = {
             "next": {"pass": "approve", "changes": "fix", "doubt": "approve"},
         },
         {"id": "approve", "task": "people.approval", "next": {"publish": "publish"}},
-        {"id": "publish", "task": "github.pull_request"},
+        *_published(),
     ],
     # One more than "Fix a bug": a plan that goes back is a round too.
     "budgets": {"rounds": 4},

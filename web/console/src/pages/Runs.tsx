@@ -110,6 +110,15 @@ function decisionWords(run: Run) {
       discardTitle: 'Stop the run here?',
       discardAbout: 'The run ends. The pull request stays open on GitHub and nothing is merged.',
     };
+  if (run.outcome === 'checks_passed')
+    return {
+      publish: 'Merge the pull request',
+      publishTitle: 'Merge this pull request?',
+      publishAbout: `The pull request is merged into ${branch} of ${repository} as it stood when GitHub’s checks were read. If GitHub refuses, the pull request stays open and the run says why.`,
+      discard: 'Leave it open',
+      discardTitle: 'Leave the pull request open?',
+      discardAbout: 'The run ends well. The pull request stays open on GitHub and nothing is merged: merging it there is yours.',
+    };
   const discard = {
     discard: 'Discard the change',
     discardTitle: 'Discard this change?',
@@ -346,7 +355,7 @@ function DecideDialog({
   return (
     <AlertDialog open={decision !== null} onOpenChange={onOpenChange}>
       <AlertDialogContent>
-        <AlertDialogHeader tone={publish ? undefined : 'destructive'}>
+        <AlertDialogHeader tone={publish || run.outcome === 'checks_passed' ? undefined : 'destructive'}>
           <AlertDialogTitle>{publish ? words.publishTitle : words.discardTitle}</AlertDialogTitle>
           <AlertDialogDescription>{publish ? words.publishAbout : words.discardAbout}</AlertDialogDescription>
         </AlertDialogHeader>
@@ -749,7 +758,7 @@ function RunDetail({ id }: { id: string }) {
           {run?.state === 'waiting' ? (
             <>
               <Button variant="secondary" size="sm" icon={Trash2} onClick={() => setDecision('discard')}>
-                {run.outcome === 'checks_unreadable' ? 'Stop here' : 'Discard'}
+                {run.outcome === 'checks_unreadable' ? 'Stop here' : run.outcome === 'checks_passed' ? 'Leave it open' : 'Discard'}
               </Button>
               <Button size="sm" icon={GitBranch} onClick={() => setDecision('publish')}>
                 {decisionWords(run).publish}

@@ -42,11 +42,15 @@ function shown(entry: InboxEntry): Shown {
             ? 'Could not publish'
             : entry.outcome === 'checks_unreadable'
               ? 'Checks cannot be read'
-              : 'Your decision',
+              : entry.outcome === 'checks_passed'
+                ? 'Merge or leave open'
+                : 'Your decision',
         title:
           entry.outcome === 'checks_unreadable'
             ? `GitHub’s checks cannot be read: ${entry.run ?? ''}`
-            : `A change is ready: ${entry.run ?? ''}`,
+            : entry.outcome === 'checks_passed'
+              ? `A pull request can be merged: ${entry.run ?? ''}`
+              : `A change is ready: ${entry.run ?? ''}`,
         detail: entry.detail ?? 'Publish it as a pull request, or discard it.',
         action: 'Open the run',
         href: `${BASE}/run?id=${entry.run_id}`,

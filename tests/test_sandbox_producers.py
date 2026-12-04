@@ -104,7 +104,7 @@ async def test_an_item_of_the_platforms_own_is_delivered_without_an_issue(site: 
     site.runs.decide(UUID(run["id"]), "publish")
     await site.launcher.tick()
     ended = site.run(run["id"])
-    assert (ended["state"], ended["outcome"]) == ("succeeded", "published")
+    assert (ended["state"], ended["outcome"]) == ("running", "checking")
     pull = site.hub.created["pull"]
     assert pull["title"] == "Export the report as CSV"
     assert "Resolves #" not in pull["body"] and "What was asked for" in pull["body"]

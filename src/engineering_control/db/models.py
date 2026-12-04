@@ -471,6 +471,9 @@ class ProjectRecord(UUIDPrimaryKey, Timestamps, Base):
     # The project's own commands, as lines: ``install`` and ``tests`` (migration 0041).
     # Not set: the commands of the platform's own file for the project.
     toolchain: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # What the platform may do with a change of the project without asking (migration
+    # 0118): ``publish_unasked`` and ``merge_unasked``. Not set: it asks for both.
+    unasked: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     __table_args__ = (CheckConstraint("origin IN ('registry', 'console')", name="origin"),)
 
 

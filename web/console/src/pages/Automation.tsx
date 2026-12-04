@@ -39,6 +39,7 @@ import { FlowPage } from './Flow';
 import { FlowsPage } from './Flows';
 import { RemoveSectionDialog, SectionDialog, SectionRunDialog, SupervisorBrief } from './Project';
 import { TriggersCard } from './Triggers';
+import { WithoutAskingCard } from './WithoutAsking';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'The change could not be saved.');
 
@@ -275,6 +276,11 @@ function Assignments({ project }: { project: string }) {
           section={{key:b.action, name:b.name, flow_key:b.flow, flow_version:b.version,
             flow:choices.find(f=>f.key === b.flow) ?? {key:b.flow,name:b.name,summary:''}}} />)}
       </div>
+      {detail.data && (
+        <div className="mt-4">
+          <WithoutAskingCard project={project} />
+        </div>
+      )}
       {detail.data && (
         <div className="mt-4">
           <TriggersCard project={project} sections={sections} />

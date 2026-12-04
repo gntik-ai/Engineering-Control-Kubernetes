@@ -130,112 +130,147 @@ def simulate(
     if node is not None and TASKS[node.task].where == "control":
         # A flow that starts by choosing a way: the engine starts runs at a task.
         return ends("invalid", f"The flow starts at {node.id}, which only chooses a way.")
-    while node is not None:
-        if len(steps) >= MAX_STEPS:
-            return ends("long", f"The simulation stopped after {MAX_STEPS} tasks.")
-        task = TASKS[node.task]
-        if task.where == "platform":
-            break
-        offered = routing.provider_for(node, ran, again=again)
-        provider = offered.split(",")[0] if offered else None
-        if provider:
-            ran = routing.ran_on(ran, node, provider)
-        outcome, assumed = outcome_of(node)
-        times = int(node.params.get("rounds") or task.defaults().get("rounds") or 1)
-        step(
-            node,
-            outcome,
-            assumed,
-            provider=provider,
-            prompt=_prompt(document, node),
-            times=times if "rounds" in task.defaults() else 1,
-        )
-        if node.task == "agent.plan_areas":
-            known["areas"] = [{}] * max(0, entries) if outcome == "areas" else []
-        to = routing.follow(
-            document,
-            node,
-            outcome,
-            seen=seen,
-            each=each,
-            round_number=round_number,
-            known=known,
-            rounds=rounds,
-            told=told,
-            loops=loops,
-        )
-        known["went"] = to.went(known.get("went"), node.id, outcome)
-        for passed, way in to.passed:
-            chooser = document.node(passed)
-            if chooser is not None:
-                asks = chooser.task == "control.when"
-                step(
-                    chooser,
-                    way,
-                    False,
-                    note=conditions.words(chooser.params.get("condition")) if asks else None,
-                )
-        if to.kind == "loop":
-            return ends("failed", "The flow went round without reaching a task.")
-        if to.kind == "end":
-            return ends("ended", f"The flow ends after {node.id}, with nothing left to do.")
-        if to.kind == "last_round":
-            return ends(
-                "failed",
-                f"{to.target} would be gone back to once more, and round {to.round} of "
-                f"{rounds} was the last one: the run fails here.",
-            )
-        if to.kind == "loop_limit":
-            return ends(
-                "failed",
-                f"{to.target} would be asked for the next step once more than its loop "
-                "allows: the run fails here.",
-            )
-        seen, each, round_number, again = list(to.seen), dict(to.each), to.round, to.again
-        loops = dict(to.loops)
-        node = document.node(str(to.target))
-
-    # The platform's own tasks, after the sandboxes'.
     last = "The flow ends."
-    for _hop in range(routing.MAX_HOPS):
-        if node is None:
-            break
-        task = TASKS[node.task]
-        if task.where != "platform":
-            return ends("failed", f"{node.id} cannot follow a task of the platform's own.")
-        outcome, assumed = outcome_of(node)
-        note = None
-        if task.approval:
-            note = "The run waits here until the administrator decides."
-            if outcome == "discard":
-                step(node, outcome, assumed, note=note)
-                return ends("discarded", "The administrator discards the change.")
-            last = "The administrator lets the change through."
-        elif task.merges:
-            last = "The pull request is merged."
-        elif task.publishes:
-            last = "The change is published as a pull request."
-        elif node.task == "github.checks":
-            note = "The run waits here until GitHub's checks have finished."
-            if outcome == "failed" and not node.next.get("failed"):
-                step(node, outcome, assumed, note=note)
+    repaired = 0
+    while True:
+        while node is not None:
+            if len(steps) >= MAX_STEPS:
+                return ends("long", f"The simulation stopped after {MAX_STEPS} tasks.")
+            task = TASKS[node.task]
+            if task.where == "platform":
+                break
+            offered = routing.provider_for(node, ran, again=again)
+            provider = offered.split(",")[0] if offered else None
+            if provider:
+                ran = routing.ran_on(ran, node, provider)
+            outcome, assumed = outcome_of(node)
+            times = int(node.params.get("rounds") or task.defaults().get("rounds") or 1)
+            step(
+                node,
+                outcome,
+                assumed,
+                provider=provider,
+                prompt=_prompt(document, node),
+                times=times if "rounds" in task.defaults() else 1,
+            )
+            if node.task == "agent.plan_areas":
+                known["areas"] = [{}] * max(0, entries) if outcome == "areas" else []
+            to = routing.follow(
+                document,
+                node,
+                outcome,
+                seen=seen,
+                each=each,
+                round_number=round_number,
+                known=known,
+                rounds=rounds,
+                told=told,
+                loops=loops,
+            )
+            known["went"] = to.went(known.get("went"), node.id, outcome)
+            for passed, way in to.passed:
+                chooser = document.node(passed)
+                if chooser is not None:
+                    asks = chooser.task == "control.when"
+                    step(
+                        chooser,
+                        way,
+                        False,
+                        note=conditions.words(chooser.params.get("condition")) if asks else None,
+                    )
+            if to.kind == "loop":
+                return ends("failed", "The flow went round without reaching a task.")
+            if to.kind == "end":
+                return ends("ended", f"The flow ends after {node.id}, with nothing left to do.")
+            if to.kind == "last_round":
                 return ends(
                     "failed",
-                    "GitHub's checks fail on the pull request. It stays open and nothing "
-                    "is merged.",
+                    f"{to.target} would be gone back to once more, and round {to.round} of "
+                    f"{rounds} was the last one: the run fails here.",
                 )
-            last = (
-                "GitHub's checks pass on the pull request."
-                if outcome == "passed"
-                else "GitHub's checks fail on the pull request."
-            )
-        elif node.task == "findings.propose":
-            last = "Confirmed findings are proposed to the backlog."
-        elif node.task == "proposals.propose":
-            last = "Approved proposals are proposed to the backlog."
-        step(node, outcome, assumed, note=note)
-        target = node.next.get(outcome)
-        node = document.node(target) if target else None
+            if to.kind == "loop_limit":
+                return ends(
+                    "failed",
+                    f"{to.target} would be asked for the next step once more than its loop "
+                    "allows: the run fails here.",
+                )
+            seen, each, round_number, again = list(to.seen), dict(to.each), to.round, to.again
+            loops = dict(to.loops)
+            node = document.node(str(to.target))
+
+        # The platform's own tasks, after the sandboxes'.
+        back = False
+        came: Node | None = None
+        for _hop in range(routing.MAX_HOPS):
+            if node is None:
+                break
+            task = TASKS[node.task]
+            if task.where != "platform":
+                if came is None or not TASKS[came.task].returns:
+                    return ends("failed", f"{node.id} cannot follow a task of the platform's own.")
+                # The run goes on in a sandbox from here, its rounds counted afresh.
+                back = True
+                break
+            came = node
+            outcome, assumed = outcome_of(node)
+            note = None
+            if task.approval:
+                note = "The run waits here until the administrator decides."
+                if outcome == "discard":
+                    step(node, outcome, assumed, note=note)
+                    return ends("discarded", "The administrator discards the change.")
+                last = "The administrator lets the change through."
+            elif task.merges:
+                last = "The pull request is merged."
+            elif task.adds:
+                last = "The repair is added to the pull request."
+            elif task.publishes:
+                last = "The change is published as a pull request."
+            elif node.task == "github.checks":
+                note = "The run waits here until GitHub's checks have finished."
+                if outcome == "failed" and not node.next.get("failed"):
+                    step(node, outcome, assumed, note=note)
+                    return ends(
+                        "failed",
+                        "GitHub's checks fail on the pull request. It stays open and nothing "
+                        "is merged.",
+                    )
+                last = (
+                    "GitHub's checks pass on the pull request."
+                    if outcome == "passed"
+                    else "GitHub's checks fail on the pull request."
+                )
+            elif node.task == "github.rerun":
+                last = (
+                    "The failed checks are run again."
+                    if outcome == "again"
+                    else "The failed checks were run again once already."
+                )
+            elif node.task == "github.failed_check":
+                allowed = int(node.params.get("rounds", task.defaults().get("rounds") or 0))
+                if repaired >= allowed:
+                    step(node, outcome, assumed, note="The repairs the flow allows are used up.")
+                    return ends(
+                        "failed",
+                        f"GitHub's checks are still red after {repaired} "
+                        f"repair{'s' if repaired != 1 else ''}: the run stops, and the pull "
+                        "request stays open.",
+                    )
+                repaired += 1
+                note = "The failing jobs' logs are read and left for the agent that repairs."
+                last = "What failed on the pull request is read."
+            elif node.task == "findings.propose":
+                last = "Confirmed findings are proposed to the backlog."
+            elif node.task == "proposals.propose":
+                last = "Approved proposals are proposed to the backlog."
+            step(node, outcome, assumed, note=note)
+            target = node.next.get(outcome)
+            node = document.node(target) if target else None
+        if not back or node is None:
+            break
+        if len(steps) >= MAX_STEPS:
+            return ends("long", f"The simulation stopped after {MAX_STEPS} tasks.")
+        seen, each, loops, round_number, again = [], {}, {}, 1, False
     return ends("done", last)
 
 
