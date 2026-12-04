@@ -762,6 +762,9 @@ class ProjectEnvironment(UUIDPrimaryKey, Timestamps, Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # What is installed, as ``argo.installed`` reads it.
     installed: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # Whether the platform may ask Argo CD to synchronize it (migration 0119), when a
+    # run waits for a merge to be deployed. Otherwise the platform only waits.
+    syncs: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     __table_args__ = (UniqueConstraint("project_id", "name", name="uq_project_environments_name"),)
 
 

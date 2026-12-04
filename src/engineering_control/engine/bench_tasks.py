@@ -220,15 +220,21 @@ class Suspects:
             )
             kept = {path: str(entry.get("summary") or "") for path, entry in said.items()}
         unread = ""
+        sessions = getattr(ctx.services.runs, "sessions", None)
+        # The order the project's last measurement on its past fixes found best; the
+        # ranking service is asked only where that order needs it.
+        measured = (
+            await asyncio.to_thread(_measured, sessions, project) if sessions and project else ""
+        )
+        reader = ctx.services.ranker if measured in (suspects.MEANING, suspects.PAIRS) else None
         try:
-            orders = await suspects.ranked(ctx.services.ranker, text, files, summaries=kept)
+            orders = await suspects.ranked(reader, text, files, summaries=kept)
         except Exception as error:  # noqa: BLE001 - the map's own order stands without it
             orders = await suspects.ranked(None, text, files)
             unread = f" The ranking service could not be asked ({str(error)[:120]})."
-        method, order = suspects.best(orders)
+        method, order = suspects.in_force(orders, measured)
         listed = suspects.said(order, files, method)
         alike: list[dict[str, Any]] = []
-        sessions = getattr(ctx.services.runs, "sessions", None)
         item = await asyncio.to_thread(ctx.services.runs.item_of, ctx.item.run_id)
         if sessions is not None and item is not None:
             alike = await asyncio.to_thread(_alike, sessions, item)
@@ -337,6 +343,27 @@ class SuspectsMeasured:
             "console, which says the result under Bugs.",
             output={"cases": gathered, "files": found.get("files") or {}, "indexed": indexed},
         )
+
+
+def _measured(sessions: Any, project: str) -> str:
+    """The way of ranking the project's last finished measurement found best."""
+    from sqlalchemy import select
+
+    from engineering_control.db.models import ProjectRecord, SuspectMeasurement
+
+    with sessions() as db:
+        summary = db.scalar(
+            select(SuspectMeasurement.summary)
+            .join(ProjectRecord, ProjectRecord.id == SuspectMeasurement.project_id)
+            .where(ProjectRecord.name == project, SuspectMeasurement.state == "done")
+            .order_by(SuspectMeasurement.measured_at.desc())
+            .limit(1)
+        )
+    # Counted anew from what was measured: a measurement kept before the best way was
+    # the measured one names another.
+    return suspects.measured_best((summary or {}).get("methods") or {}) or str(
+        (summary or {}).get("best") or ""
+    )
 
 
 def _alike(sessions: Any, item: Any) -> list[dict[str, Any]]:

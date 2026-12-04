@@ -110,6 +110,16 @@ function decisionWords(run: Run) {
       discardTitle: 'Stop the run here?',
       discardAbout: 'The run ends. The pull request stays open on GitHub and nothing is merged.',
     };
+  if (run.outcome === 'issue_untold')
+    return {
+      publish: 'Write it to the issue again',
+      publishTitle: 'Write to the issue what staging showed?',
+      publishAbout:
+        'What staging showed of the fix is written to the bug’s issue as a comment, once. A bug that is gone is closed where it is still open; one that still shows is opened again. Nothing else is published.',
+      discard: 'Leave the issue as it is',
+      discardTitle: 'Leave the issue as it is?',
+      discardAbout: 'The run ends. What staging showed stays with the run and with the bug here; the issue on GitHub is not told.',
+    };
   if (run.outcome === 'checks_passed')
     return {
       publish: 'Merge the pull request',

@@ -190,13 +190,14 @@ class SuspectMeasures:
                     "places": mine,
                 }
             )
-        best = next(
-            (m for m in (suspects.PAIRS, suspects.MEANING, suspects.WORDS) if m in places), ""
-        )
+        methods = {method: counted(found) for method, found in places.items()}
+        # The way that stood best on these fixes: what a run of this project gives its
+        # agent from now on.
+        best = suspects.measured_best(methods)
         # The bugs whose fix stood worst first: what there is to learn from.
         listed.sort(key=lambda case: -(case["places"].get(best) or 10_000))
         summary = {
-            "methods": {method: counted(found) for method, found in places.items()},
+            "methods": methods,
             "best": best,
             "bugs": len(listed),
             "fix_gone": gone,
@@ -256,7 +257,15 @@ class SuspectMeasures:
                     "state": measured.state,
                     "detail": measured.detail,
                     "measured_at": measured.measured_at.isoformat(),
-                    "summary": measured.summary,
+                    # The best way is said from the numbers, also of a measurement
+                    # kept before it was the measured one.
+                    "summary": {
+                        **measured.summary,
+                        "best": suspects.measured_best(measured.summary.get("methods") or {})
+                        or measured.summary.get("best"),
+                    }
+                    if measured.summary
+                    else measured.summary,
                     "cases": (measured.cases or [])[:40],
                 }
                 if measured is not None

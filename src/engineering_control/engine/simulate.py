@@ -220,6 +220,34 @@ def simulate(
                     step(node, outcome, assumed, note=note)
                     return ends("discarded", "The administrator discards the change.")
                 last = "The administrator lets the change through."
+            elif node.task == "deploy.argocd":
+                note = "The run waits here until what was merged runs on the project's staging."
+                last = (
+                    "What was merged runs on staging."
+                    if outcome == "deployed"
+                    else "The pull request is merged. The project names no staging."
+                )
+            elif node.task == "staging.result":
+                showed = next(
+                    (
+                        str(entry["outcome"])
+                        for entry in reversed(steps)
+                        if entry["type"] == "staging.recheck"
+                    ),
+                    "gone",
+                )
+                if showed == "shows":
+                    step(node, outcome, assumed, note="The bug's issue is opened again.")
+                    return ends(
+                        "failed",
+                        "Staging still shows the bug with the fix on it: its issue is opened "
+                        "again and the queue is held.",
+                    )
+                last = (
+                    "Staging no longer shows the bug: its issue says so and stays closed."
+                    if showed == "gone"
+                    else "Staging did not say whether the bug is gone: its issue says so."
+                )
             elif task.merges:
                 last = "The pull request is merged."
             elif task.adds:

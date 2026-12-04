@@ -7,7 +7,8 @@ version their tags say, and the addresses the application answers on.
 
 The platform reads Argo CD with one account for the installation. Its password is
 sealed in the database with the platform's key, as an API key is, and opened only where
-Argo CD is asked. Nothing here starts a synchronization: reading is all it does.
+Argo CD is asked. It reads. A synchronization is asked for only where the project says
+the platform may, and only by the task that waits for a merge to be deployed.
 
 The addresses a sandbox may reach and the test identity one signs in with stay where
 they were, with the project's application; what Argo CD says of the addresses is offered
@@ -80,6 +81,8 @@ def _environment(row: ProjectEnvironment | None) -> dict[str, Any] | None:
         "detail": row.detail,
         "read_at": _when(row.read_at),
         "installed": row.installed,
+        # Whether the platform may ask Argo CD to synchronize it.
+        "syncs": bool(row.syncs),
     }
 
 
@@ -230,10 +233,57 @@ class Staging:
                 pass
         return self.shown(project)
 
-    async def read(self, project: str) -> dict[str, Any]:
+    def environment(self, project: str) -> dict[str, Any] | None:
+        """The project's staging in short, for a task: the application of Argo CD and
+        whether the platform may ask for it to be synchronized. None where the project
+        names no staging."""
+        with self.sessions() as db:
+            record = active_project(db, project)
+            row = db.scalar(
+                select(ProjectEnvironment).where(
+                    ProjectEnvironment.project_id == record.id,
+                    ProjectEnvironment.name == STAGING,
+                )
+            )
+            if row is None:
+                return None
+            return {"application": row.application, "syncs": bool(row.syncs)}
+
+    def allow_sync(self, project: str, allowed: bool) -> dict[str, Any]:
+        """Say whether the platform may ask Argo CD to synchronize the project's staging
+        when a run waits for a merge to be deployed."""
+        with self.sessions.begin() as db:
+            record = active_project(db, project, lock=True)
+            row = require_environment(db, record)
+            row.syncs = bool(allowed)
+        return self.shown(project)
+
+    async def sync(self, project: str) -> str:
+        """Ask Argo CD to synchronize the project's staging to what its repository says.
+        Only where the project says the platform may. Returns the application's name."""
+        found = self.environment(project)
+        if found is None:
+            raise StagingUnknown("The project names no staging.")
+        if not found["syncs"]:
+            raise StagingUnknown(
+                "The project does not let the platform ask Argo CD to synchronize its staging."
+            )
+        try:
+            await self._client().sync(found["application"])
+        except ArgoError as error:
+            self._checked(str(error))
+            raise StagingUnknown(str(error)) from error
+        return str(found["application"])
+
+    async def read(self, project: str, *, target: bool = False) -> dict[str, Any]:
         """Read from Argo CD what is installed on the project's staging, and keep it.
         Raises ``StagingUnknown`` with the reason when it cannot be read; the reason is
-        kept with the environment too."""
+        kept with the environment too.
+
+        With ``target``, Argo CD first compares the cluster with what the repository
+        says now, and what the application would install were it synchronized is read
+        too (``target``: the tags its own images would carry, and the commit they
+        name)."""
         with self.sessions() as db:
             record = active_project(db, project)
             row = db.scalar(
@@ -252,7 +302,12 @@ class Staging:
         found: dict[str, Any] | None = None
         try:
             client = self._client()
-            found = argo.installed(await client.application(application), repository)
+            found = argo.installed(
+                await client.application(application, refresh=target), repository
+            )
+            if target:
+                tags = argo.own_tags(await client.target(application), repository)
+                found["target"] = {"tags": tags, "commit": argo.commit_of(tags)}
         except ArgoError as error:
             problem = str(error)
             self._checked(problem)

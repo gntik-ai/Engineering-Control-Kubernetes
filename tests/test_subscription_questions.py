@@ -339,3 +339,19 @@ def test_a_slow_question_does_not_hold_the_other_runs_up(monkeypatch: Any) -> No
         assert settled == ["refused"]
 
     asyncio.run(go())
+
+
+def test_a_runs_own_step_may_ask_a_subscription_too() -> None:
+    """A step of a run that asks a model is asked by the launcher's own model client. A
+    project may name a subscription's model for it: its question is a sandbox run the
+    same launcher starts."""
+    from engineering_control.sandbox.launcher import Launcher
+
+    runs = Sandboxes("{}")
+    models = Models(None, None)  # type: ignore[arg-type]
+    launcher = Launcher(runs, None, None, models=models)  # type: ignore[arg-type]
+    assert launcher.models is models and models.question_runs is runs
+    # One that was given where its questions go keeps it.
+    other = Sandboxes("{}")
+    Launcher(other, None, None, models=models)  # type: ignore[arg-type]
+    assert models.question_runs is runs

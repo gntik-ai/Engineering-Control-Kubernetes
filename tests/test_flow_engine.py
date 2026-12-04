@@ -112,6 +112,7 @@ def test_the_platforms_own_flows_are_documents_that_pass_every_rule() -> None:
         "rebundle",
         "push",
         "merge",
+        "deployed",
     ]
     # The same flow written in another order of keys is the same flow.
     shuffled = {key: deliver.as_dict()[key] for key in reversed(list(deliver.as_dict()))}

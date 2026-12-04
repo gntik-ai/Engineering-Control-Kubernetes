@@ -110,6 +110,8 @@ STATES: Final = {
     "cannot_reproduce": "Cannot reproduce",
     "needs_report": "Waits for its reporter",
     "fixed": "Fixed",
+    # Merged, deployed, and the script that showed it on staging no longer does.
+    "verified": "Fixed and verified",
     "duplicate": "Duplicate",
     "wont_fix": "Not going to be fixed",
     "closed": "Closed",
@@ -205,6 +207,20 @@ def area_of(item: BacklogItem, record: BugRecord | None) -> str | None:
     return None
 
 
+def staging_check(item: BacklogItem) -> str:
+    """What staging showed of the bug's last fix once it was deployed: ``gone``,
+    ``shows``, ``unsure``, or nothing where it was not asked. It is about the pull
+    request the item now names: a later one has not been asked about yet."""
+    check = (item.facts or {}).get("staging_check")
+    if not isinstance(check, dict):
+        return ""
+    pull = (item.facts or {}).get("pull_request")
+    number = pull.get("number") if isinstance(pull, dict) else None
+    if check.get("pull") != number:
+        return ""
+    return str(check.get("outcome") or "")
+
+
 def triage_of(
     item: BacklogItem, record: BugRecord | None, fix: dict[str, Any] | None = None
 ) -> str:
@@ -214,8 +230,14 @@ def triage_of(
         if record is not None and record.duplicate_of is not None:
             return "duplicate"
         reason = (item.facts or {}).get("github_state_reason")
-        return {"completed": "fixed", "not_planned": "wont_fix"}.get(str(reason), "closed")
+        stands = {"completed": "fixed", "not_planned": "wont_fix"}.get(str(reason), "closed")
+        if stands == "fixed" and staging_check(item) == "gone":
+            return "verified"
+        return stands
     if fix is not None and fix["in_progress"]:
+        return "in_progress"
+    if staging_check(item) == "shows":
+        # Merged and deployed, and staging still shows it: it is not fixed.
         return "in_progress"
     if fix is not None and fix.get("cannot_reproduce"):
         return "cannot_reproduce"
@@ -275,10 +297,29 @@ def fix_of(item: BacklogItem, run: SandboxRun | None) -> dict[str, Any]:
         _stands(item) == "closed" and (item.facts or {}).get("github_state_reason") == "completed"
     )
     detail = " ".join(str(run.detail or "").split())[:600] if run is not None else ""
+    checked = staging_check(item)
+    check = (item.facts or {}).get("staging_check") if checked else None
+    on = f" ({check['version']})" if isinstance(check, dict) and check.get("version") else ""
+    why = " ".join(str((check or {}).get("why") or "").split())[:300]
     if under_way and run is not None and run.state == "waiting":
         says = "A fix waits for you" + (f": {detail}" if detail else ".")
     elif under_way:
         says = "A fix is being worked on."
+    elif pull is not None and checked == "shows" and _stands(item) != "closed":
+        says = (
+            f"Pull request #{pull['number']} is merged and deployed, and the bug still "
+            f"shows on staging{on}" + (f": {why}" if why else ".")
+        )
+    elif pull is not None and (pull["merged"] or fixed) and checked == "gone":
+        says = (
+            f"Fixed by pull request #{pull['number']} and verified: it no longer shows "
+            f"on staging{on}."
+        )
+    elif pull is not None and (pull["merged"] or fixed) and checked == "unsure":
+        says = (
+            f"Fixed by pull request #{pull['number']}. Staging{on} could not tell whether "
+            "it is gone" + (f": {why}" if why else ".")
+        )
     elif pull is not None and (pull["merged"] or fixed):
         says = f"Fixed by pull request #{pull['number']}."
     elif open_pull and pull is not None:

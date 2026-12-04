@@ -34,16 +34,30 @@ REPAIR: Final = (
 )
 
 
-def _published() -> list[dict[str, Any]]:
+def _published(*, bug: bool) -> list[dict[str, Any]]:
     """What follows the decision in the flows that fix or deliver: the pull request,
-    GitHub's checks on it, what is red repaired on the same pull request, and the merge
-    on the administrator's word.
+    GitHub's checks on it, what is red repaired on the same pull request, the merge on
+    the administrator's word, and the merge followed until it runs on the project's
+    staging. For a bug, the script that showed it on staging is then run against it
+    again, and the bug's issue is told what that showed.
 
     Red: the failed jobs are run again once, since a check that passes the second time
     was no failure of the change. Still red: what failed is read, the run goes on from
     its pull request in a sandbox, an agent repairs it, an agent of the other
     subscription reads the repair, the tests and the scan run as before any change is
     published, and the repair is added to the pull request as a commit of its own."""
+    after: list[dict[str, Any]] = [
+        {
+            # Once the fix runs there: the script that showed the bug before, twice
+            # more. A bug no script showed on staging ends here, fixed.
+            "id": "recheck",
+            "task": "staging.recheck",
+            "next": {"gone": "told", "shows": "told", "unsure": "told"},
+        },
+        # Gone: the issue says so and the bug is fixed and verified. Still there: the
+        # issue is opened again and the queue is held.
+        {"id": "told", "task": "staging.result"},
+    ]
     return [
         {"id": "publish", "task": "github.pull_request", "next": {"ok": "checks"}},
         {
@@ -89,7 +103,20 @@ def _published() -> list[dict[str, Any]]:
         {"id": "push", "task": "github.push", "next": {"ok": "checks"}},
         # Green: merged on the administrator's word, or by itself where the project is
         # set so.
-        {"id": "merge", "task": "github.merge", "with": {"word": True}},
+        {
+            "id": "merge",
+            "task": "github.merge",
+            "with": {"word": True},
+            "next": {"ok": "deployed"},
+        },
+        {
+            # Followed until it runs on staging. A project with no staging ends here, at
+            # the merge, as before there was this task.
+            "id": "deployed",
+            "task": "deploy.argocd",
+            "next": {"deployed": "recheck"} if bug else {},
+        },
+        *(after if bug else []),
     ]
 
 
@@ -101,7 +128,8 @@ _DELIVER: Final[dict[str, Any]] = {
     "subscription, run the tests, and publish the change as a pull request once the "
     "administrator agrees, or once the reader passed it where the project is set so. "
     "GitHub's checks on the pull request are followed, what is red is repaired on the "
-    "same pull request, and what is green is merged on the administrator's word.",
+    "same pull request, and what is green is merged on the administrator's word. The "
+    "merge is then followed until it runs on the project's staging, where it has one.",
     "start": "prepare",
     "tasks": [
         {
@@ -139,7 +167,7 @@ _DELIVER: Final[dict[str, Any]] = {
         {"id": "scan", "task": "check.secrets", "next": {"ok": "bundle"}},
         {"id": "bundle", "task": "change.collect", "next": {"ok": "approve"}},
         {"id": "approve", "task": "people.approval", "next": {"publish": "publish"}},
-        *_published(),
+        *_published(bug=False),
     ],
     "budgets": {"rounds": 3},
 }
@@ -185,7 +213,9 @@ _FIX: Final[dict[str, Any]] = {
     "that resolves the bug's issue, once the administrator agrees, or once the reader "
     "passed it where the project is set so. GitHub's checks on the pull request are "
     "followed, what is red is repaired on the same pull request, and what is green is "
-    "merged on the administrator's word. A bug that cannot be told on staging, or that "
+    "merged on the administrator's word. The merge is followed until it runs on "
+    "staging; there the script that showed the bug is run again, and the bug's issue is "
+    "told whether it is gone. A bug that cannot be told on staging, or that "
     "no test can show, ends the run, and says so.",
     "start": "prepare",
     "tasks": [
@@ -258,7 +288,7 @@ _FIX: Final[dict[str, Any]] = {
         {"id": "scan", "task": "check.secrets", "next": {"ok": "bundle"}},
         {"id": "bundle", "task": "change.collect", "next": {"ok": "approve"}},
         {"id": "approve", "task": "people.approval", "next": {"publish": "publish"}},
-        *_published(),
+        *_published(bug=True),
     ],
     "budgets": {"rounds": 3},
 }
@@ -378,7 +408,7 @@ _FIX_WEIGHED: Final[dict[str, Any]] = {
             "next": {"pass": "approve", "changes": "fix", "doubt": "approve"},
         },
         {"id": "approve", "task": "people.approval", "next": {"publish": "publish"}},
-        *_published(),
+        *_published(bug=True),
     ],
     # One more than "Fix a bug": a plan that goes back is a round too.
     "budgets": {"rounds": 4},

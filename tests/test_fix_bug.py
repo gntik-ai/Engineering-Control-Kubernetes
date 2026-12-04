@@ -273,6 +273,9 @@ def test_the_flow_fix_a_bug_holds_together_and_is_safe() -> None:
         "rebundle",
         "push",
         "merge",
+        "deployed",
+        "recheck",
+        "told",
     ]
     merging = [node for node in flow.nodes if TASKS[node.task].merges]
     assert [node.id for node in merging] == ["merge"] and merging[0].params["word"] is True

@@ -39,6 +39,9 @@ VERIFY_ROUNDS_CEILING: Final = 3
 # How long GitHub's checks on a pull request are waited for: usually, and at most.
 CHECKS_MINUTES: Final = 30
 CHECKS_MINUTES_CEILING: Final = 180
+# How long a merge may take to run on staging before the run says that it does not.
+DEPLOY_MINUTES: Final = 60
+DEPLOY_MINUTES_CEILING: Final = 240
 # How often a run repairs what GitHub's checks failed on its pull request: usually, and
 # at most.
 REPAIR_ROUNDS: Final = 3
@@ -557,6 +560,21 @@ _TASKS: Final = (
         prompt="staging_reproducer",
     ),
     TaskType(
+        "staging.recheck",
+        "Staging",
+        "Check the fix on staging",
+        "Once the fix runs on staging, the script that showed the bug there before the "
+        "fix is run against it twice more, as it was kept. No agent takes part and no "
+        "model is asked. Both runs say the bug does not show: gone. Both say it shows: "
+        "it still shows. Anything else: it cannot be told. A bug no script showed on "
+        "staging before the fix goes on by “none”.",
+        "sandbox",
+        staging=True,
+        needs=("deployment",),
+        produces=("staging_check",),
+        outcomes=("gone", "shows", "unsure", "none"),
+    ),
+    TaskType(
         "fix.plan",
         "Fixing a bug",
         "Plan the fix",
@@ -647,7 +665,8 @@ _TASKS: Final = (
         "fix.third",
         "Fixing a bug",
         "Read the fix a third time",
-        "A fix that is in doubt is read by a third model over its provider's API, of "
+        "A fix that is in doubt is read by a third model, over its provider's API or by "
+        "a subscription's client in a sandbox of its own, of "
         "another family than the one that made the change, in the same fixed shape as "
         "the reader's: four questions, each with a passage that is checked to be in the "
         "change. It passes the fix, sends it back with what to change, or leaves it in "
@@ -1246,6 +1265,49 @@ _TASKS: Final = (
                 "pass, as the decision to publish said.",
             ),
         ),
+    ),
+    TaskType(
+        "deploy.argocd",
+        "Staging",
+        "Deployed on staging",
+        "Wait until what the run merged runs on the project's staging: the application "
+        "of Argo CD is synchronized, healthy, and its own images are built from the "
+        "merge or from a commit after it. Where the project says the platform may, Argo "
+        "CD is asked to synchronize once what it would install holds the merge; "
+        "otherwise the platform waits and says for what. No sandbox runs meanwhile and "
+        "no agent takes part. When the time is up the run ends and says where it stood: "
+        "not built yet, built and not synchronized, or synchronized and not healthy. An "
+        "application that stays unhealthy is said at once. Nothing is rolled back. A "
+        "project with no staging goes on by “none”.",
+        "platform",
+        returns=True,
+        needs=("merge",),
+        produces=("deployment",),
+        outcomes=("deployed", "none"),
+        params=(
+            Param(
+                "minutes",
+                "int",
+                DEPLOY_MINUTES,
+                "How long the merge may take to run on staging, from the merge.",
+                low=5,
+                high=DEPLOY_MINUTES_CEILING,
+            ),
+        ),
+    ),
+    TaskType(
+        "staging.result",
+        "Staging",
+        "Say what staging showed of the fix",
+        "After “Check the fix on staging”. The bug no longer shows: its issue is told so "
+        "in a comment that names the pull request and the version on staging, is closed "
+        "where the merge did not close it, and the bug stands as fixed and verified. It "
+        "still shows: the issue is opened again with what the script said, the queue the "
+        "run is of is held, and the run ends as failed. It could not be told: nothing is "
+        "written and the bug stays fixed, not verified.",
+        "platform",
+        publishes=True,
+        needs=("deployment", "staging_check"),
     ),
     TaskType(
         "control.part",

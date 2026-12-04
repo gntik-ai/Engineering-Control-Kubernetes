@@ -6,14 +6,20 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import numpy
 import pytest
 
-from engineering_control.db.models import BacklogItem, BugFix, RecordVector
+from engineering_control.db.models import (
+    BacklogItem,
+    BugFix,
+    RecordVector,
+    SuspectMeasurement,
+)
 from engineering_control.engine import suspects
 from engineering_control.engine.builtin import BUILTIN
 from engineering_control.engine.catalogue import TASKS
@@ -130,6 +136,24 @@ async def test_three_readings_are_put_together_by_rank_and_the_same_gives_the_sa
     assert again == orders
     method, order = suspects.best(orders)
     assert method == suspects.PAIRS
+    # What a run gives is the order the project's measurement found best, and the
+    # map's own where nothing was measured or the measured way cannot be made now.
+    assert suspects.in_force(orders, suspects.PAIRS) == (suspects.PAIRS, order)
+    assert suspects.in_force(orders, "") == (suspects.WORDS, orders[suspects.WORDS])
+    alone = {suspects.WORDS: orders[suspects.WORDS]}
+    assert suspects.in_force(alone, suspects.PAIRS) == (suspects.WORDS, alone[suspects.WORDS])
+    # Best is where the fix's first file stood highest on average; of equals, the way
+    # that asks least.
+    measured = {
+        suspects.WORDS: {"mrr": 0.2343},
+        suspects.MEANING: {"mrr": 0.2},
+        suspects.PAIRS: {"mrr": 0.1741},
+    }
+    assert suspects.measured_best(measured) == suspects.WORDS
+    assert suspects.measured_best({**measured, suspects.PAIRS: {"mrr": 0.3}}) == suspects.PAIRS
+    even = {suspects.MEANING: {"mrr": 0.5}, suspects.PAIRS: {"mrr": 0.5}}
+    assert suspects.measured_best(even) == suspects.MEANING
+    assert suspects.measured_best({}) == ""
     said = suspects.said(order, files, method, limit=2)
     assert [(entry["place"], entry["path"]) for entry in said] == [
         (1, "src/auth/session.ts"),
@@ -240,6 +264,18 @@ async def test_the_task_leaves_the_ten_most_likely_files_and_like_fixes_as_a_not
                 title="Expire the cookie with its session",
                 files=[{"path": "src/auth/cookie.ts", "status": "modified"}],
                 read_at=item.created_at,
+            )
+        )
+        # The project measured its past fixes, and the second reader stood best there:
+        # that is the order its runs give. (One that measured nothing is given the
+        # map's own order.)
+        db.add(
+            SuspectMeasurement(
+                project_id=item.project_id,
+                run_id=uuid4(),
+                state="done",
+                summary={"best": suspects.PAIRS},
+                measured_at=datetime.now(UTC),
             )
         )
     flows = FlowRecords(world.sessions)
@@ -454,7 +490,9 @@ async def test_a_run_gathers_what_the_map_says_of_past_bugs_and_the_console_coun
     assert (summary["bugs"], summary["fix_gone"], summary["given"]) == (2, 1, 10)
     # A bug does not lie in the test its fix added: that one is left out, and counted.
     assert summary["tests_only"] == 1
-    assert summary["best"] == suspects.PAIRS and summary["code_files"] == 4
+    # With meaning and with the second reader stand alike here: of equals, the one
+    # that asks least is what the project's runs give from now on.
+    assert summary["best"] == suspects.MEANING and summary["code_files"] == 4
     by_map, by_all = summary["methods"][suspects.WORDS], summary["methods"][suspects.PAIRS]
     # The map alone puts the cookie's file third for its bug; with meaning it stands
     # second. Both find both among the ten.

@@ -599,6 +599,34 @@ class BacklogItems:
                 item.state = state
             session.commit()
 
+    def issue_left(self, item_id: UUID, state: str) -> None:
+        """The item's issue as the platform itself just left it on GitHub: closed as
+        completed, or open again. The item follows at once, as it would at the next
+        reading of GitHub, which then finds nothing to change."""
+        with self.sessions.begin() as session:
+            item = session.get(BacklogItem, item_id)
+            if item is None or state not in ("open", "closed") or item.issue_state == state:
+                return
+            now = datetime.now(UTC)
+            facts = dict(item.facts or {})
+            if state == "closed":
+                item.github_closed_at = now
+                facts["github_state_reason"] = "completed"
+                if item.state in OPEN_STATES:
+                    item.state, item.done_at = "done", now
+            else:
+                # Opened again: it is to be decided on again, and says that it came back.
+                item.github_closed_at = None
+                item.state = "proposed"
+                try:
+                    before = int(facts.get("reopened") or 0)
+                except (TypeError, ValueError):
+                    before = 0
+                facts.update(
+                    github_state_reason="reopened", reopened=before + 1, reopened_at=now.isoformat()
+                )
+            item.issue_state, item.issue_updated_at, item.facts = state, now, facts
+
     def get(self, item_id: UUID) -> dict[str, Any]:
         with self.sessions() as session:
             item, record = self._item(session, item_id)

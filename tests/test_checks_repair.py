@@ -144,7 +144,11 @@ def test_three_tasks_of_the_platforms_own_follow_a_red_check() -> None:
     assert "No model is asked" in read.summary
     assert (push.publishes, push.adds) == (True, True)
     assert push.needs == ("bundle", "pull_request", "failed_check")
-    assert [task.key for task in TASKS.values() if task.returns] == ["github.failed_check"]
+    # Since then a merge followed to staging is left for a sandbox as well, by a bug's flow.
+    assert [task.key for task in TASKS.values() if task.returns] == [
+        "github.failed_check",
+        "deploy.argocd",
+    ]
     assert [task.key for task in TASKS.values() if task.adds] == ["github.push"]
     clone = TASKS["workspace.clone"]
     assert clone.params[-1].name == "at" and clone.params[-1].choices == ("branch", "pull_request")
@@ -216,8 +220,9 @@ def test_on_paper_a_run_repairs_as_often_as_its_flow_allows() -> None:
         "push:ok",
         "checks:passed",
         "merge:ok",
+        "deployed:deployed",
     ]
-    assert once["ends"] == {"how": "done", "text": "The pull request is merged."}
+    assert once["ends"] == {"how": "done", "text": "What was merged runs on staging."}
     assert once["totals"]["agents"] == {"chatgpt": 2, "claude": 2}
     by_task = {step["task"]: step for step in once["steps"]}
     # The repair is read by the other subscription, as the change was.

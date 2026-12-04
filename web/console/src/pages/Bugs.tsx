@@ -39,6 +39,7 @@ type Triage =
   | 'cannot_reproduce'
   | 'needs_report'
   | 'fixed'
+  | 'verified'
   | 'duplicate'
   | 'wont_fix'
   | 'closed';
@@ -133,7 +134,16 @@ interface Listing {
   page: number;
   pages: number;
 }
-type Shown = 'open' | 'new' | 'confirmed' | 'in_progress' | 'cannot_reproduce' | 'needs_report' | 'closed' | '';
+type Shown =
+  | 'open'
+  | 'new'
+  | 'confirmed'
+  | 'in_progress'
+  | 'cannot_reproduce'
+  | 'needs_report'
+  | 'verified'
+  | 'closed'
+  | '';
 type Sort = 'newest' | 'oldest' | 'updated' | 'severity';
 type Reason = 'fixed' | 'wont_fix' | 'duplicate';
 
@@ -144,6 +154,7 @@ const STATE_TONE: Record<Triage, 'success' | 'info' | 'neutral' | 'warning'> = {
   cannot_reproduce: 'warning',
   needs_report: 'warning',
   fixed: 'success',
+  verified: 'success',
   duplicate: 'neutral',
   wont_fix: 'neutral',
   closed: 'neutral',
@@ -1060,6 +1071,9 @@ export function BugsPage({ project }: { project: string }) {
                           Shown,
                           string,
                         ][])
+                      : []),
+                    ...((states.verified ?? 0)
+                      ? ([['verified', `Fixed and verified (${whole(states.verified ?? 0)})`]] as [Shown, string][])
                       : []),
                     ['closed', `Closed (${whole(data.counts.closed)})`],
                     ['', 'All'],

@@ -1,8 +1,13 @@
 """Reading an application from Argo CD: what deploys an environment and what runs there.
 
 The platform signs in to Argo CD with an account the administrator named, whose
-password is sealed in the database, and asks for one application by its name. That is
-all this client does: it reads. It starts no synchronization and changes nothing.
+password is sealed in the database, and asks for one application by its name. It reads:
+what is installed, and what the application would install were it synchronized now.
+
+One thing it can ask for beyond reading: that the application be synchronized to what
+its repository says (``sync``). Nothing here decides when; a project says whether the
+platform may, and only the task that follows a deployment asks. It prunes nothing,
+forces nothing and rolls nothing back.
 
 ``installed`` turns what Argo CD answers into what the platform keeps: the revision the
 application is synchronized to, the images that run, which of them are the project's own
@@ -11,6 +16,7 @@ and what version their tags say, and the addresses the application answers on.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from typing import Any, Final
@@ -91,17 +97,29 @@ class ArgoCD:
             return kept[0]
         return await self.sign_in()
 
-    async def application(self, name: str) -> dict[str, Any]:
-        """One application as Argo CD describes it."""
+    async def _ask(
+        self,
+        method: str,
+        name: str,
+        tail: str = "",
+        *,
+        params: dict[str, str] | None = None,
+        body: dict[str, Any] | None = None,
+    ) -> Any:
+        """One question about one application, signed in; once more where the session
+        had ended."""
         if not NAME.fullmatch(name):
             raise ArgoError("An application of Argo CD is named in small letters, digits and -")
         for attempt in (1, 2):
             token = await self._token()
             try:
                 async with self._client() as client:
-                    response = await client.get(
-                        f"/api/v1/applications/{name}",
+                    response = await client.request(
+                        method,
+                        f"/api/v1/applications/{name}{tail}",
                         headers={"Authorization": f"Bearer {token}"},
+                        params=params,
+                        json=body,
                     )
             except httpx.HTTPError as error:
                 raise ArgoError(
@@ -112,20 +130,80 @@ class ArgoCD:
                 _SESSIONS.pop((self.server, self.username), None)
                 continue
             if response.status_code in (403, 404):
-                # Argo CD answers both ways for an application the account cannot see.
+                # Argo CD answers both ways for an application the account cannot see,
+                # and for what the account may not do with one it sees.
                 raise ArgoError(
-                    f"Argo CD has no application {name} that the account {self.username} can read."
+                    f"Argo CD has no application {name} that the account {self.username} can "
+                    + ("read." if method == "GET" else "synchronize.")
                 )
             if response.status_code != 200:
                 raise ArgoError(f"Argo CD answered with {response.status_code} for {name}.")
             try:
-                found = response.json()
+                return response.json()
             except ValueError as error:
                 raise ArgoError("Argo CD's answer could not be read.") from error
-            if not isinstance(found, dict) or "spec" not in found:
-                raise ArgoError("Argo CD's answer names no application.")
-            return found
         raise ArgoError("Argo CD ended the session twice.")
+
+    async def application(self, name: str, *, refresh: bool = False) -> dict[str, Any]:
+        """One application as Argo CD describes it. With ``refresh``, Argo CD first
+        compares the cluster with what the repository says now, which it otherwise does
+        every few minutes; nothing is synchronized by that."""
+        found = await self._ask("GET", name, params={"refresh": "normal"} if refresh else None)
+        if not isinstance(found, dict) or "spec" not in found:
+            raise ArgoError("Argo CD's answer names no application.")
+        return found
+
+    async def target(self, name: str) -> list[str]:
+        """The images the application would run were it synchronized now: what its
+        repository says, rendered by Argo CD."""
+        found = await self._ask("GET", name, "/manifests")
+        manifests = found.get("manifests") if isinstance(found, dict) else None
+        return images_of(manifests if isinstance(manifests, list) else [])
+
+    async def sync(self, name: str) -> None:
+        """Ask Argo CD to synchronize the application to what its repository says.
+        Nothing is pruned or forced; how it synchronizes stays as the application says."""
+        await self._ask("POST", name, "/sync", body={"prune": False, "dryRun": False})
+
+
+def images_of(manifests: list[Any]) -> list[str]:
+    """Every image the containers of rendered manifests name."""
+    found: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                if key in ("containers", "initContainers") and isinstance(inner, list):
+                    for container in inner:
+                        if isinstance(container, dict) and isinstance(container.get("image"), str):
+                            found.add(container["image"])
+                walk(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner)
+
+    for manifest in manifests:
+        if isinstance(manifest, str):
+            try:
+                manifest = json.loads(manifest)
+            except ValueError:
+                continue
+        walk(manifest)
+    return sorted(found)
+
+
+def own_tags(images: list[str], repository: str | None) -> list[str]:
+    """The tags the project's own images carry among these: the images of the owner of
+    its repository."""
+    owner = (repository or "").split("/", 1)[0].lower()
+    own = [image for image in images if owner and f"/{owner}/" in f"/{image.lower()}"]
+    return sorted({image.rsplit(":", 1)[1] for image in own if ":" in image.rsplit("/", 1)[-1]})
+
+
+def commit_of(tags: list[str]) -> str | None:
+    """The commit one tag names, where the images carry one tag and it names one."""
+    found = _COMMIT.fullmatch(tags[0]) if len(tags) == 1 else None
+    return found.group(1) if found else None
 
 
 def _repository(url: Any) -> str:
@@ -133,6 +211,13 @@ def _repository(url: Any) -> str:
     text = str(url or "").strip()
     found = re.search(r"github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$", text)
     return found.group(1) if found else text
+
+
+def _part(part: dict[str, Any]) -> str:
+    """One part of an application and what Argo CD says of its health."""
+    health = part.get("health") or {}
+    said = health.get("message") or health.get("status") or ""
+    return " ".join(f"{part.get('kind')}/{part.get('name')}: {said}".split())[:300]
 
 
 def installed(application: dict[str, Any], repository: str | None = None) -> dict[str, Any]:
@@ -149,9 +234,15 @@ def installed(application: dict[str, Any], repository: str | None = None) -> dic
     images = sorted({str(image) for image in summary.get("images") or [] if image})
     owner = (repository or "").split("/", 1)[0].lower()
     own = [image for image in images if owner and f"/{owner}/" in f"/{image.lower()}"]
-    tags = sorted({image.rsplit(":", 1)[1] for image in own if ":" in image.rsplit("/", 1)[-1]})
+    tags = own_tags(images, repository)
     version = tags[0] if len(tags) == 1 else None
-    commit = _COMMIT.fullmatch(version) if version else None
+    # What is not healthy, by what Argo CD says of each part: for a deployment that
+    # does not come up, which part and why.
+    unhealthy = [
+        _part(part)
+        for part in status.get("resources") or []
+        if isinstance(part, dict) and (part.get("health") or {}).get("status") == "Degraded"
+    ][:5]
     urls = sorted({str(url) for url in summary.get("externalURLs") or [] if url})
     hosts = sorted({host for url in urls if (host := (urlsplit(url).hostname or "").lower())})
     automated = (spec.get("syncPolicy") or {}).get("automated")
@@ -172,6 +263,11 @@ def installed(application: dict[str, Any], repository: str | None = None) -> dic
         "sync": str(sync.get("status") or "Unknown"),
         "health": str((status.get("health") or {}).get("status") or "Unknown"),
         "synced_at": operation.get("finishedAt"),
+        # A synchronization under way, or how the last one ended: Running, Succeeded,
+        # Failed or Error, with what Argo CD said of it.
+        "operation": str(operation.get("phase") or ""),
+        "operation_said": " ".join(str(operation.get("message") or "").split())[:300],
+        "unhealthy": unhealthy,
         # Whether Argo CD synchronizes by itself, or waits to be told.
         "automated": isinstance(automated, dict) and automated.get("enabled") is not False,
         "images": images,
@@ -180,7 +276,7 @@ def installed(application: dict[str, Any], repository: str | None = None) -> dic
         # is one. Neither where they carry different tags.
         "version": version,
         "tags": tags,
-        "commit": commit.group(1) if commit else None,
+        "commit": commit_of(tags),
         "urls": urls,
         "hosts": hosts,
     }

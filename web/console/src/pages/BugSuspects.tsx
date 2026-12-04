@@ -143,7 +143,9 @@ export function BugSuspects({ project }: { project: string }) {
             <p className="text-[12px] text-muted-foreground">
               The code is read as it stands now, with the fixes in it, so a name a fix added can be found by the words
               of its own bug; and a report that names the file is easy for every way. It compares the ways of ranking
-              with one another, not how hard the bugs were.
+              with one another, not how hard the bugs were. A run gives its agent the files in the order that stood
+              best here (where the first file of a fix stood highest on average); a project that has measured nothing
+              is given the map’s own order.
               {summary.with_summaries ? '' : ' The project has no summaries of its code: the files are read by their path and what they define.'}
             </p>
             {measurement.cases.length ? (

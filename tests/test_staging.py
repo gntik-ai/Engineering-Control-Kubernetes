@@ -325,3 +325,30 @@ def test_a_task_keeps_what_is_installed_and_says_where_a_bug_was_seen(tmp_path: 
         assert validate.problems(parse(flow)) == []
     finally:
         client.close()
+
+
+def test_letting_the_platform_synchronize_staging_asks_for_the_password(tmp_path: Path) -> None:
+    from tests.test_dashboard_web import PASSWORD as ADMIN
+
+    client, _repo, fake = ready(tmp_path)
+    try:
+        # A project with no staging has nothing to synchronize.
+        none = post(client, P, "staging/syncs", allowed=True, current_password=ADMIN)
+        assert none.status_code in (404, 409, 422), none.text
+        assert connect(client).status_code == 200
+        named = post(client, P, "staging", application="shop-staging")
+        assert named.status_code == 200 and named.json()["environment"]["syncs"] is False
+        # It lets the platform change what runs there: not without the password.
+        assert post(client, P, "staging/syncs", allowed=True).status_code == 422
+        wrong = post(client, P, "staging/syncs", allowed=True, current_password=ADMIN[::-1])
+        assert wrong.status_code == 403
+        assert shown(client)["environment"]["syncs"] is False
+        said = post(client, P, "staging/syncs", allowed=True, current_password=ADMIN)
+        assert said.status_code == 200 and said.json()["environment"]["syncs"] is True
+        assert shown(client)["environment"]["syncs"] is True
+        back = post(client, P, "staging/syncs", allowed=False, current_password=ADMIN)
+        assert back.json()["environment"]["syncs"] is False
+        # Setting it synchronizes nothing.
+        assert not [call for call in fake.calls if call.endswith("/sync")]
+    finally:
+        client.close()

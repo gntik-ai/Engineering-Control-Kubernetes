@@ -11,6 +11,7 @@ import {
   FieldLabel,
   Input,
   PasswordInput,
+  Switch,
 } from '@gntik-ai/ui';
 import { useEffect, useState } from 'react';
 import { apiUrl, postJson, useResource } from '../api';
@@ -52,6 +53,8 @@ interface Shown {
     detail: string | null;
     read_at: string | null;
     installed: Installed | null;
+    /** Whether the platform may ask Argo CD to synchronize it. */
+    syncs: boolean;
   } | null;
   application: { url: string | null; hosts: string[]; identity: boolean };
   /** Hosts Argo CD says the application answers on that a sandbox may not reach yet. */
@@ -182,6 +185,17 @@ export function StagingCard({ project, onChanged }: { project: string; onChanged
   };
   const save = useSubmit(() => postJson(base, { application: name.trim() }), reload);
   const read = useSubmit(() => postJson(base + '/read'), reload);
+  const allowed = data?.environment?.syncs ?? false;
+  const [syncs, setSyncs] = useState(false);
+  const [password, setPassword] = useState('');
+  useEffect(() => setSyncs(allowed), [allowed]);
+  const allow = useSubmit(
+    () => postJson(base + '/syncs', { allowed: syncs, current_password: password }),
+    () => {
+      setPassword('');
+      reload();
+    },
+  );
   // The address a browser opens: the one that is set, or the host with the shortest name.
   const main =
     data?.application.url ??
@@ -302,6 +316,45 @@ export function StagingCard({ project, onChanged }: { project: string; onChanged
             No test identity is stored for the application: a step that has to sign in to staging cannot. Store one in
             the card Application.
           </p>
+        ) : null}
+        {environment ? (
+          <div className="grid gap-3 border-t border-border pt-4">
+            <p className="text-sm font-medium">When a run has merged a change</p>
+            <p className="text-[13px] text-muted-foreground">
+              A run that fixes a bug or delivers an issue follows its merge until it runs here: the image built from
+              it, its tag written to what deploys staging, the application synchronized and healthy. For a bug, the
+              script that showed it on staging is then run against it again. The platform builds nothing and writes no
+              tag: that is the project’s own pipeline.
+            </p>
+            {allow.problem ? <Alert tone="destructive" title={allow.problem} /> : null}
+            <Switch
+              label="The platform may ask Argo CD to synchronize it"
+              checked={syncs}
+              onCheckedChange={setSyncs}
+            />
+            <p className="-mt-2 text-[12px] text-muted-foreground">
+              Off: the run waits until somebody synchronizes it, and says so. On: once what the application would
+              install holds the merge, the platform asks Argo CD to synchronize it, once. It prunes nothing, forces
+              nothing and rolls nothing back; an application that does not come up healthy is said, and left to you.
+            </p>
+            {syncs !== allowed ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <Field className="w-full max-w-sm">
+                  <FieldLabel>Your password, to confirm</FieldLabel>
+                  <PasswordInput
+                    name="current_password"
+                    autoComplete="current-password"
+                    maxLength={128}
+                    value={password}
+                    onValueChange={setPassword}
+                  />
+                </Field>
+                <Button loading={allow.pending} disabled={!password} onClick={() => void allow.submit()}>
+                  Save
+                </Button>
+              </div>
+            ) : null}
+          </div>
         ) : null}
         {forgetting ? (
           <Confirm

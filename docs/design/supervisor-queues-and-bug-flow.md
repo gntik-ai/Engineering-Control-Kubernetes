@@ -273,6 +273,34 @@ What was found before building. Falcone has no summaries of its code (none was e
 
 **Not in force, and what is the administrator's.** "Fix a bug" runs as before. To try the rest: name the two models under Reviews, Settings; "Try the reading on past fixes" (each bug is two agent's steps on a subscription and up to four model calls); and "Fix, weighed" on an open bug. Which parts are put in force is said from those.
 
+**The trials of 4 December 2026** (delegated by the administrator: "could you complete by yourself the points that are still open?"). Three were run on Falcone, read on live without changing anything, and corrected from what they showed.
+
+- **Measure on past fixes** (one run, no agent, no model; 2,817 files of code, no summaries of the code). 233 closed bugs were asked about; for 37 every file of the fix is gone from the code, 196 were counted. The first file of the fix stood:
+
+  | Ranked by | among the ten | among five | first | mean of one over the place |
+  | --- | --- | --- | --- | --- |
+  | the map of the code alone | 50 | 48 | 37 | 0.234 |
+  | with how close the report lies to each file | 50 | 43 | 29 | 0.200 |
+  | with the second reader too (what a run was given) | 48 | 46 | 20 | 0.174 |
+
+  For 40 bugs no way found the file at all, and 39 of those are fixes that changed tests or documents only: a bug does not lie in the test its fix added. So the ranking service's two readings do not beat the map alone on Falcone, and put the right file first less often. What the page called "the best way" was only the fullest one available.
+- **Try the reading on past fixes** (8 bugs, 16 runs: each bug's own fix, and another bug's fix as if it were this bug's). Of the 7 own fixes that could be read, the reader passed none; of the 7 others, none. The decision model was never asked, because the trial only asked it after a pass. The reader's fixed answers do tell the two apart: on its own fix "removes the cause" and "the test is the bug's" in 6 of 7 (the seventh, #1511, was fixed in the chart's repository and its pull request here holds a pin and documents only); on another bug's fix "neither" in 7 of 7. What made it ask for changes on every merged fix is their scope: each of Falcone's merged pull requests also moves the chart's pin in two workflow files and adds OpenSpec files ("more than the fix needs" 6 of 7). Two runs failed where the change was collected: the fix of #970 holds more than the 2 MB a change may hold.
+- **Fix, weighed, on #1551** (one run, to the decision only; nothing was published). Staging showed the bug; ten suspects were given, the file the fix then changed at place 5; the bug's test was written and failed; the plan was accepted at first reading; the fix made the test pass, the tests were no worse, no secret; the reader asked for changes once and passed the second round (asked twice, one passage was not in the change); the decision model was **79% sure where 80% is asked** (fixes 0.97, breaks 0.21), so the fix went to the third reader as in doubt; and there the run failed: "A subscription cannot be asked from here: no sandbox can be started."
+
+**Corrected from them, and deployed.**
+
+- A passage quoted from a diff is looked for with and without the diff's own marks (+ and -); before, 29 of 33 passages counted as "not in the change". "Neither" needs no passage, as it cannot have one.
+- The trial asks the decision model for every fix that was read, passed or not, and counts beside the reader's verdict what its two answers say ("removes the cause" and "the test is the bug's"): on a past fix that is what tells an own fix from another's, whatever the reader thinks of the scope.
+- A fix that changed tests only is left out of the measurement of suspects and counted as that.
+- **A step of a run that asks a model may name a subscription's model.** The third reader was named as one, and the launcher's own client had no way to a sandbox: it has now, the same way the console's has.
+- **A run gives its agent the suspects in the order the project's last measurement found best** (the highest mean of one over the place; of equals, the way that asks least), and the map's own order where nothing was measured. The ranking service is asked in a run only where that order needs it. On Falcone that is the map alone.
+
+**What is in force of Q3, decided from that (4 December 2026).**
+
+- **In force:** nothing of Q3 is put into "Fix a bug" yet. It runs as before, with what Q4 and Q5 added after its pull request.
+- **Why not yet.** The suspects find the fix's file among ten for one bug in three whose fix changed code (50 of 157): whether an agent fixes better with them is not measured, only where the file stands. The reader's fixed answers tell an own fix from another's, and its verdict is stricter than Falcone's practice. Of the decision model there is one number, from one run. The third reader has not answered once.
+- **What decides it:** the two trials made again with the corrections (below, when they are read), and "Fix, weighed" on an open bug to the end. The candidate flow stays in the library beside "Fix a bug", to be started with "Fix, weighed" on a bug.
+
 ### Q4. The pull request, GitHub Actions, and repairing what is red (C)
 
 - **The pull request at the checker's approval** (default 1): the administrator's approval step leaves the two flows where the project's setting says so, and stays where it does not. The scan for secrets and the comparison of the tests with before the change stay before it in every case.
@@ -309,6 +337,8 @@ Done when: a pull request with a failing test of its own, one with a flaky job a
 
 **What it needs of the GitHub App.** To run failed jobs again: *Actions: read and write*. To read a job's log: *Actions: read*. To read what a check pointed at: *Checks: read*, which reading the checks needs already. Without the first two a red check is still read from what the checks pointed at, and the note says that the log could not be read and why.
 
+**On live (4 December 2026).** Deployed once the weighed run on #1551 had ended, with the line emptied; nothing was out. Migration 0118 is in, eight pods run. The catalogue has "Run the failed checks again", "Read a failed check" and "Add the repair to the pull request"; the three flows in force are the platform's own and end restore, reinstall, repair, reread, reverify, rescan, rebundle, push, merge. Falcone's "Without asking you" reads off for both switches and was not changed. No run has met a red check yet: whether the GitHub App may run jobs again and read their logs shows at the first one, and the note of the run says so where it may not.
+
 ### Q5. Deployment through Argo CD, and the last check (D)
 
 - **Task "Deployed on staging"** (`deploy.argocd`, the platform's own): after the merge, waits until the environment's Argo CD application is synced to a revision that holds the merge and is healthy. How a project gets there differs and is a setting of the environment: the application follows the branch by itself; or it is synced on request; or a tag of an image is written to a deployment file first, as this platform's own deployment does. The platform asks Argo CD to sync where the project says it may, and otherwise waits and says what it waits for.
@@ -318,6 +348,32 @@ Done when: a pull request with a failing test of its own, one with a flaky job a
 - **Enhancements** end at the merge and the deployment in this phase; a check of an enhancement on staging is a later matter.
 
 Done when: one bug of the first project goes from the queue to "Fixed and verified" with no step by hand beyond those the settings keep for the administrator.
+
+**Q5 as built (4 December 2026).**
+
+- **Task "Deployed on staging"** (`deploy.argocd`, the platform's own; after the merge in the three flows that fix or deliver). It reads the project's Argo CD application every half minute, with no sandbox meanwhile, and asks GitHub whether the commit an image's tag names holds the commit the merge made (the same commit, or one after it). It ends when the application runs such a version, is synchronized and healthy, and says "shop-staging runs sha-…, which holds pull request #77." Until then the run says where the deployment stands:
+  - **not built**: what the application would install were it synchronized (read from Argo CD's rendered manifests, after asking it to compare with its repository) does not hold the merge yet;
+  - **built, not synchronized**: it would, and nothing synchronizes it;
+  - **synchronizing**, and **not healthy yet**, with the parts Argo CD names;
+  - what runs names no commit (its images carry no one tag of a commit), or Argo CD or GitHub could not be read just now.
+- **A limit of time** (setting `minutes`: 60, at most 240). When it passes the run ends as failed with where the deployment stood.
+- **Not healthy is told and not rolled back.** An application that holds the merge and is Degraded for three minutes ends the run as failed with the parts and what Argo CD says of each. Nothing is rolled back or synchronized again: that is the administrator's.
+- **Synchronizing is a setting of the project, off** (migration 0119; on the project's Staging page, "When a run has merged a change: the platform may ask Argo CD to synchronize it"; set with the password). Where it is on, and Argo CD does not synchronize by itself, the platform asks Argo CD once for a version that holds the merge: no pruning, no force. Where it is off, the run waits and says that nobody synchronizes it and where to allow it. A project's account that may not synchronize is said with Argo CD's own words.
+- **Task "Check the fix on staging"** (`staging.recheck`; a sandbox, no agent, no model). The script kept from "Show the bug on staging" is put back as it was kept and run twice against staging, as it was run before the fix. Both runs say the bug does not show: gone. Both say it shows: still there. Anything else tells nothing of the fix. A bug no script showed on staging before the fix has nothing to run: the run ends there, fixed and not verified.
+- **Task "Say what staging showed of the fix"** (`staging.result`, the platform's own). Gone: a comment on the bug's issue, written once, that names the pull request, the version on staging and what the script said; the issue is closed as completed where the merge did not close it; the bug stands as **Fixed and verified**. Still there: a comment with what the script returned, **the issue is opened again**, the bug is in progress again and counted as come back, **the queue the run is an item of is held** with the reason, and the run ends as failed. Not to be told: nothing is written, and the bug stays fixed. The item follows what was done to its issue at once, without waiting for GitHub to be read.
+- **Where GitHub does not take the comment** the run waits and says so: publish again writes it again (the script is not run again), discard leaves the issue as it is and keeps what staging showed on the bug.
+- **The bug's states** gain "Fixed and verified". It is about the pull request the bug names now: a later fix has not been asked about yet.
+- **Enhancements end once they run on staging**, or at the merge where the project names no staging, as before.
+- **The engine:** a second task of the platform's own may be followed by a sandbox ("Deployed on staging"), by the rule Q4 widened; a flow gone through on paper ends one of three ways by what the last check is said to show.
+
+**Where it differs from the plan, and why.**
+
+- **The platform writes no tag to a deployment repository.** For Falcone something does already (open decision 4, below), and a write to a second repository is not needed. Where nothing does, the run says "not built" until its time passes; writing a tag would be a task of its own.
+- **GitHub closes the issue at the merge**, as a pull request that names it does; the platform does not hold that back. What the system adds is the comment that says it was verified, and it opens the issue again where staging still shows the bug. "Fixed" is the merge, "Fixed and verified" is the merge and staging.
+- **"The queue's next item is held"** is built as: the queue is paused with the reason, to be resumed by the administrator.
+- **How a project gets its merge to staging is read, not set:** whether Argo CD synchronizes by itself is what the application says, and the one setting is whether the platform may ask.
+
+**Tried before the deploy.** Eighteen tests of the new parts, among them whole runs with stand-ins for GitHub, Argo CD and the agents: a fix followed through "not built", "not synchronized" and "not healthy yet" to deployed, checked there and verified, the issue told once and closed; a bug that still shows, with Argo CD asked once to synchronize, the issue opened again and the queue held; a script that says two things; a bug no script showed; a deployment that does not come in its time, and one that is not healthy; Argo CD that synchronizes by itself, and one that refuses; a project with no staging; an enhancement; an issue GitHub does not take a comment on, written again and left as it is; the setting with and without the password. Migration 0119 went up, down and up on PostgreSQL 16. The whole suite: 1,004 tests.
 
 ### Q6. The supervisor follows every run
 
@@ -546,8 +602,8 @@ Q1 can be built while the access for Q2 is being arranged. Q3 does not depend on
 
 1. **A red check that is not the change's:** repaired in the same pull request (assumed) or in one of its own. *Built as assumed in Q4 (4 December 2026): the same pull request, in a commit of its own that says so.*
 2. **A bug that is "New":** may the supervisor queue it, with showing it on staging as what confirms it? Falcone's 7 open bugs are all New, and a queue of bugs takes confirmed ones today. Assumed: yes, from Q2 on; its severity stays the administrator's.
-3. **The platform's own access to Argo CD** for `falcone-staging`: a token that reads that application and may sync it. Needed for Q2 (reading) and Q5 (syncing).
-4. **How a merge in `gntik-ai/falcone` reaches the chart:** who builds the image and who writes its tag to `falcone-charts`. If nothing does today, Q5 has to, and that is a write to a second repository.
+3. **The platform's own access to Argo CD** for `falcone-staging`: a token that reads that application and may sync it. Needed for Q2 (reading) and Q5 (syncing). *Reading is by the administrator's sign-in to Argo CD, kept sealed since Q2. Synchronizing is built in Q5 as a setting of the project, off, set with the password: it stays the administrator's to turn on for Falcone.*
+4. **How a merge in `gntik-ai/falcone` reaches the chart:** who builds the image and who writes its tag to `falcone-charts`. If nothing does today, Q5 has to, and that is a write to a second repository. *Settled from the charts' repository (4 December 2026), read and not changed: `release-images` publishes an image tagged `sha-<commit>` for every commit of `gntik-ai/falcone`; argocd-image-updater writes each new tag to `charts/in-falcone/values/staging-argocd.yaml` in `falcone-charts` ("build: automatic update of falcone-staging"); the application `falcone-staging` follows `main` and is not synchronized by itself. So the platform writes nothing to a second repository; only the synchronization remains, which is the setting of decision 3.*
 
 **For the line, answered on 30 November 2026.**
 

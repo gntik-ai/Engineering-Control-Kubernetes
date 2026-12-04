@@ -1127,6 +1127,65 @@ class GitHubApp:
             raise GitHubAppError("GitHub did not say that the pull request is merged")
         return str(made or "")
 
+    async def holds(self, full_name: str, commit: str, within: str) -> bool:
+        """Whether ``within`` holds ``commit``: it is that commit, or comes after it on
+        the same line of history. Both may be named by their first seven characters or
+        more, as an image's tag names one."""
+        short = re.compile(r"^[0-9a-f]{7,40}$")
+        if not short.fullmatch(commit) or not short.fullmatch(within):
+            raise GitHubAppError("That is not a commit")
+        if within.startswith(commit) or commit.startswith(within):
+            return True
+        token = await self.repository_token(full_name, {"contents": "read"})
+        try:
+            compared = await self._request(
+                "GET",
+                f"/repos/{full_name}/compare/{commit}...{within}",
+                token=token,
+                not_found=f"{full_name} does not have both commits {commit[:8]} and {within[:8]}",
+                params={"per_page": 1},
+            )
+        finally:
+            await self.revoke(token)
+        if not isinstance(compared, dict):
+            raise GitHubAppError("GitHub did not compare the two commits")
+        return compared.get("status") in ("ahead", "identical")
+
+    async def tell_issue(
+        self,
+        full_name: str,
+        number: int,
+        body: str,
+        marker: str,
+        *,
+        state: str | None = None,
+    ) -> dict[str, Any]:
+        """Leave a comment on an issue, once (by its marker), and see to it that the
+        issue then stands as ``state`` says: ``closed`` (as completed), ``open`` (opened
+        again), or as it is. Returns whether the comment was written now and how the
+        issue stood before."""
+        if state not in (None, "open", "closed"):
+            raise GitHubAppError("An issue is open or closed")
+        token = await self.repository_token(full_name, {"issues": "write"})
+        try:
+            found = await self._request(
+                "GET",
+                f"/repos/{full_name}/issues/{number}",
+                token=token,
+                not_found=f"{full_name} has no issue #{number}",
+            )
+            before = str(found.get("state") or "") if isinstance(found, dict) else ""
+            written = await self.comment_workspace_issue(
+                full_name, number, body, marker, token=token
+            )
+            if state == "closed" and before != "closed":
+                await self.close_workspace_issue(full_name, number, token=token, reason="completed")
+            elif state == "open" and before == "closed":
+                await self.reopen_workspace_issue(full_name, number, token=token)
+        finally:
+            await self.revoke(token)
+        return {"written": written, "before": before}
+
     async def issue_fix(self, full_name: str, number: int) -> dict[str, Any] | None:
         """How a closed issue was fixed, as GitHub's record of the issue says: the commit
         that closed it, or else the merged pull request of the same repository that

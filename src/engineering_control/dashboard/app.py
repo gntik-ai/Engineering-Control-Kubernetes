@@ -198,6 +198,7 @@ from engineering_control.dashboard.schemas import (
     SkillInput,
     SplitInput,
     StagingInput,
+    StagingSyncsInput,
     StoryInput,
     SummariesInput,
     SupervisorCasesInput,
@@ -2432,6 +2433,7 @@ def create_app(
             "cannot_reproduce",
             "needs_report",
             "fixed",
+            "verified",
             "duplicate",
             "wont_fix",
         ] = "open",
@@ -6150,6 +6152,22 @@ def create_app(
                 )
             ),
             event="dashboard.project_without_asking_set",
+            subject=name,
+            password=True,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/staging/syncs")
+    async def project_staging_syncs(name: str, request: Request) -> Response:
+        """Say whether the platform may ask Argo CD to synchronize the project's staging
+        when a run waits for a merge to be deployed. It lets the platform change what
+        runs there, so it asks for the password."""
+        return await project_change(
+            request,
+            StagingSyncsInput,
+            lambda body: asyncio.to_thread(
+                lambda: repo(request).staging.allow_sync(name, body.allowed)
+            ),
+            event="dashboard.project_staging_syncs_set",
             subject=name,
             password=True,
         )

@@ -948,6 +948,15 @@ class WithoutAskingInput(DashboardModel):
     merge_unasked: bool = False
 
 
+class StagingSyncsInput(DashboardModel):
+    """Whether the platform may ask Argo CD to synchronize a project's staging.
+    Confirmed with the password: it lets the platform change what runs there."""
+
+    csrf_token: str = Field(min_length=20, max_length=200)
+    current_password: str = Field(min_length=1, max_length=128)
+    allowed: bool = False
+
+
 class StagingInput(PlainChangeInput):
     """The application of Argo CD that deploys a project's staging. Empty: none."""
 

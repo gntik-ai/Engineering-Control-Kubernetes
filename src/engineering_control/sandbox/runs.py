@@ -45,6 +45,7 @@ from engineering_control.db.models import (
     SupervisorAction,
     SupervisorDefinition,
     SupervisorMessage,
+    WorkQueue,
     WorkQueueEntry,
 )
 from engineering_control.engine import parts
@@ -1746,6 +1747,22 @@ class Runs:
         with self.sessions() as session:
             run = session.get(SandboxRun, run_id)
             return run.item_id if run is not None else None
+
+    def hold_queue(self, run_id: UUID, reason: str) -> str | None:
+        """Pause the queue the run is an item of, where it runs: its next item is not
+        started until the administrator resumes it. Returns the queue's name."""
+        with self.sessions.begin() as session:
+            queue = session.scalar(
+                select(WorkQueue)
+                .join(WorkQueueEntry, WorkQueueEntry.queue_id == WorkQueue.id)
+                .where(WorkQueueEntry.run_id == run_id, WorkQueue.state == "running")
+                .with_for_update(of=WorkQueue)
+            )
+            if queue is None:
+                return None
+            queue.state = "paused"
+            queue.pause_reason = " ".join(reason.split())[:300]
+            return queue.name
 
     def note_step(self, step_id: UUID, noted: dict[str, Any]) -> None:
         """Add to what a step was given: which prompt, in which wording."""

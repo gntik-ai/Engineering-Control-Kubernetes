@@ -147,6 +147,24 @@ def best(orders: dict[str, list[str]]) -> tuple[str, list[str]]:
     return WORDS, []
 
 
+def measured_best(methods: dict[str, dict[str, Any]]) -> str:
+    """The way a measurement found best: the one whose first file of the fix stood
+    highest on average (the mean of one over its place). Of equals, the one that asks
+    least: the map alone before meaning, meaning before the second reader."""
+    ways = [method for method in (WORDS, MEANING, PAIRS) if method in methods]
+    if not ways:
+        return ""
+    return max(ways, key=lambda way: (float(methods[way].get("mrr") or 0.0), -ways.index(way)))
+
+
+def in_force(orders: dict[str, list[str]], measured: str) -> tuple[str, list[str]]:
+    """What a run gives its agent: the files in the order the project's last
+    measurement found best. A project that has measured nothing is given the map's own
+    order, which asks no service."""
+    method = measured if measured in orders else WORDS
+    return method, orders.get(method, [])
+
+
 def said(
     order: list[str], found: list[dict[str, Any]], method: str, limit: int = GIVEN
 ) -> list[dict[str, Any]]:

@@ -178,6 +178,10 @@ class Launcher:
         # Who asks a model over a provider's API, and the questions that are out: a step
         # that asks one is not a sandbox, so it is followed here and not in the cluster.
         self.models = models
+        if isinstance(models, Models) and models.question_runs is None:
+            # A step may name a subscription's model: its question is a run of its own,
+            # which this launcher starts in a sandbox while the step waits for it.
+            models.question_runs = runs
         # Questions asked in a batch: handed in, followed and fetched from their records.
         self.batches: Batches | None = Batches(models) if models is not None else None
         self._swept = 0.0

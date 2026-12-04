@@ -19,17 +19,21 @@ import dataclasses
 import functools
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Final, Protocol
 
+from engineering_control import argo
 from engineering_control.agent_models import flags
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.project_records import ProjectNotFound, application_host
-from engineering_control.dashboard.staging import Staging
+from engineering_control.dashboard.staging import Staging, StagingUnknown
 from engineering_control.engine import checks_reading, reproduction, weighing
 from engineering_control.engine.catalogue import (
     AUDITING,
     CHECKS_MINUTES,
     CHECKS_MINUTES_CEILING,
+    DEPLOY_MINUTES,
+    DEPLOY_MINUTES_CEILING,
     HISTORY_COMMITS,
     ITEM_KINDS,
     REPAIR_ROUNDS,
@@ -2007,6 +2011,385 @@ def merges_after(document: Document, node: Node, *, by_itself: bool = False) -> 
     return False
 
 
+# --- after the merge: deployed on staging, and what staging then shows -------------------
+
+
+def _merge_commit(data: dict[str, Any]) -> tuple[int, str] | None:
+    """The pull request the run merged, as its number and the commit the merge made."""
+    pull = data.get("pull_request") or {}
+    number, made = pull.get("number"), pull.get("merged")
+    if isinstance(number, int) and isinstance(made, str) and len(made) >= 7:
+        return number, made
+    return None
+
+
+class Deployed:
+    """Wait until what the run merged runs on the project's staging. Argo CD is read
+    from time to time; no sandbox runs meanwhile. Where the project says the platform
+    may, Argo CD is asked to synchronize once what it would install holds the merge;
+    otherwise the platform waits, and says for what."""
+
+    POLL_SECONDS: Final = 30
+    # A rollout passes through "Degraded" where a pod starts late: it is said only once
+    # the application has been so for this long.
+    DEGRADED_SECONDS: Final = 180
+
+    async def perform(self, ctx: Context) -> Performed:
+        data = ctx.data
+        found = _merge_commit(data)
+        if found is None:
+            return Performed(
+                end=End(
+                    "failed",
+                    "not_merged",
+                    "The run merged no pull request, or GitHub did not say which commit the "
+                    "merge made: its deployment cannot be followed.",
+                )
+            )
+        number, made = found
+        merged = f"Pull request #{number} is merged into {data.get('base_branch')}."
+        staging, github = ctx.services.staging, ctx.services.github
+        project = str(data.get("project") or "")
+        environment = None
+        if staging is not None and project:
+            try:
+                environment = await asyncio.to_thread(staging.environment, project)
+            except Exception:  # noqa: BLE001 - a project that is gone has no staging
+                environment = None
+        if environment is None or staging is None or github is None:
+            # No staging is named: the run ends where it ended before there was this task.
+            return Performed(
+                outcome="none",
+                end=End(
+                    "succeeded",
+                    "merged",
+                    f"{merged} The project names no staging, so where it is deployed is "
+                    "not followed.",
+                ),
+            )
+        name = str(environment["application"])
+        kept = dict(data.get("deployment") or {})
+        if kept.get("commit") != made:
+            kept = {"commit": made}
+        if kept.get("result") == "deployed":
+            # Asked again after it was deployed (the launcher started anew): as it was.
+            return Performed(
+                outcome="deployed", end=End("succeeded", "deployed", str(kept.get("said") or ""))
+            )
+        now = time.time()
+        since = float(kept.get("since") or now)
+        kept["since"] = since
+        if kept.get("asked") and now - float(kept["asked"]) < self.POLL_SECONDS:
+            return Performed(end=End("running", "deploying", kept.get("said"), again=True))
+        kept["asked"] = now
+        minutes = max(
+            5, min(int(ctx.params.get("minutes") or DEPLOY_MINUTES), DEPLOY_MINUTES_CEILING)
+        )
+        late = now - since >= minutes * 60
+
+        def waiting(said: str, stands: str) -> Performed:
+            if late:
+                return Performed(
+                    end=End(
+                        "failed",
+                        "not_deployed",
+                        f"{merged} After {minutes} minutes it does not run on staging: "
+                        f"{said} Nothing is rolled back; the bug's issue stands as the "
+                        "merge left it.",
+                        data={"deployment": {**kept, "said": said, "stands": stands}},
+                    )
+                )
+            return Performed(
+                end=End(
+                    "running",
+                    "deploying",
+                    said,
+                    again=True,
+                    data={"deployment": {**kept, "said": said, "stands": stands}},
+                )
+            )
+
+        try:
+            read = await staging.read(project, target=True)
+        except StagingUnknown as error:
+            return waiting(f"Argo CD could not be read just now: {error}", "unread")
+        runs = argo.said(read)
+        try:
+            live = bool(read.get("commit")) and await github.holds(
+                str(data["repository"]), made, str(read["commit"])
+            )
+            target = read.get("target") or {}
+            would = bool(target.get("commit")) and await github.holds(
+                str(data["repository"]), made, str(target["commit"])
+            )
+        except GitHubAppError as error:
+            return waiting(
+                f"Staging runs {runs}. Whether that holds the merge could not be asked of "
+                f"GitHub just now: {error}",
+                "unread",
+            )
+        health, sync = str(read.get("health") or ""), str(read.get("sync") or "")
+        busy = read.get("operation") == "Running"
+        if live:
+            if health != "Degraded":
+                kept.pop("degraded", None)
+            if health == "Healthy" and sync == "Synced" and not busy:
+                said = (
+                    f"{name} runs {read.get('version')}, which holds pull request "
+                    f"#{number}. It is synchronized and healthy."
+                )
+                done = {
+                    **kept,
+                    "result": "deployed",
+                    "said": said,
+                    "stands": "deployed",
+                    "version": read.get("version"),
+                    "revision": read.get("revision"),
+                    "at": now,
+                }
+                staged = {
+                    key: read.get(key)
+                    for key in (
+                        "application",
+                        "revision",
+                        "sync",
+                        "health",
+                        "version",
+                        "tags",
+                        "commit",
+                        "own",
+                    )
+                }
+                return Performed(
+                    outcome="deployed",
+                    end=End(
+                        "succeeded",
+                        "deployed",
+                        said,
+                        data={"deployment": done, "staging": {**staged, "said": argo.said(read)}},
+                    ),
+                )
+            if health == "Degraded":
+                first = float(kept.setdefault("degraded", now))
+                parts = "; ".join(read.get("unhealthy") or []) or "Argo CD names no part"
+                if now - first >= self.DEGRADED_SECONDS:
+                    return Performed(
+                        end=End(
+                            "failed",
+                            "unhealthy",
+                            f"{merged} {name} runs {read.get('version')}, which holds it, "
+                            f"and is not healthy: {parts}. Nothing is rolled back: that is "
+                            "yours.",
+                            data={
+                                "deployment": {
+                                    **kept,
+                                    "result": "unhealthy",
+                                    "stands": "unhealthy",
+                                    "said": parts,
+                                    "version": read.get("version"),
+                                }
+                            },
+                        )
+                    )
+                return waiting(
+                    f"{name} runs {read.get('version')}, which holds the merge, and is "
+                    f"not healthy yet: {parts}.",
+                    "not_healthy",
+                )
+            return waiting(
+                f"{name} runs {read.get('version')}, which holds the merge; it is "
+                f"{sync or 'not synchronized'} and {health or 'of unknown health'}.",
+                "not_healthy",
+            )
+        if not read.get("commit"):
+            tags = ", ".join(read.get("tags") or []) or "none"
+            if len(read.get("tags") or []) > 1:
+                return waiting(
+                    f"{name} is changing over: its own images carry the tags {tags}.",
+                    "not_healthy",
+                )
+            return waiting(
+                f"What runs on {name} does not say which commit it was built from (its own "
+                f"images carry the tag {tags}), so it cannot be told whether it holds the "
+                "merge.",
+                "untold",
+            )
+        if not would:
+            wanted = ", ".join(target.get("tags") or []) or "no tag of its own"
+            return waiting(
+                f"Staging runs {runs}. What {name} would install ({wanted}) does not hold "
+                "the merge yet: its image is not built, or its tag is not written to what "
+                "deploys staging.",
+                "not_built",
+            )
+        ready = f"What {name} would install ({target.get('tags', [''])[0]}) holds the merge"
+        if busy:
+            return waiting(f"{ready}, and Argo CD is synchronizing it.", "syncing")
+        if read.get("automated"):
+            return waiting(f"{ready}; Argo CD synchronizes it by itself.", "not_synced")
+        if not environment["syncs"]:
+            return waiting(
+                f"{ready}, and nothing synchronizes it: Argo CD does it when it is told, "
+                "and the project does not let the platform ask. Synchronize it, or let "
+                "the platform, on the project's page under Staging.",
+                "not_synced",
+            )
+        tag = str(target.get("tags", [""])[0])
+        if kept.get("synced") == tag or ctx.dry:
+            return waiting(f"{ready}; Argo CD was asked to synchronize it.", "syncing")
+        try:
+            await staging.sync(project)
+        except StagingUnknown as error:
+            return waiting(
+                f"{ready}, and Argo CD could not be asked to synchronize it: {error}",
+                "not_synced",
+            )
+        kept["synced"] = tag
+        return waiting(f"{ready}; Argo CD was asked to synchronize it.", "syncing")
+
+
+class StagingResult:
+    """Say on the bug what staging showed once the fix was deployed. Gone: a comment
+    that names the pull request and the version, and the bug stands as fixed and
+    verified. Still there: the issue is opened again with what the script said, the
+    queue the run is of is held, and the run ends as failed. Not to be told: nothing is
+    written, and the bug stays fixed, unconfirmed."""
+
+    async def perform(self, ctx: Context) -> Performed:
+        data = ctx.data
+        check = data.get("staging_check") or {}
+        outcome = str(check.get("outcome") or "")
+        pull = data.get("pull_request") or {}
+        number = pull.get("number")
+        issue = (data.get("issue") or {}).get("number")
+        version = str((data.get("deployment") or {}).get("version") or "")
+        name = str((data.get("staging") or {}).get("application") or "staging")
+        why = " ".join(str(check.get("why") or "").split())[:600]
+        github = ctx.services.github
+        if outcome not in ("gone", "shows", "unsure"):
+            return Performed(
+                end=End("failed", "not_checked", "Staging was not asked about the fix.")
+            )
+        fact = {
+            "outcome": outcome,
+            "why": why,
+            "version": version,
+            "pull": number,
+            "run": str(ctx.item.run_id),
+            "at": datetime.now(UTC).isoformat(),
+        }
+        item_id = await asyncio.to_thread(ctx.services.runs.item_of, ctx.item.run_id)
+
+        async def note() -> None:
+            if ctx.services.backlog is not None and item_id is not None:
+                await asyncio.to_thread(
+                    ctx.services.backlog.note_facts, item_id, {"staging_check": fact}
+                )
+
+        if data.get("decided_at") == "issue_untold" and data.get("decision") == "discard":
+            # Asked after the issue could not be written to: the administrator leaves it.
+            await note()
+            return Performed(
+                end=End(
+                    "succeeded" if outcome == "gone" else "failed",
+                    "verified" if outcome == "gone" else "still_shows",
+                    f"Staging was asked about the fix ({name}, {version}): {why} The issue "
+                    "was not told, as the administrator said.",
+                )
+            )
+        if outcome == "unsure":
+            await note()
+            return Performed(
+                outcome="ok",
+                end=End(
+                    "succeeded",
+                    "unconfirmed",
+                    f"Pull request #{number} is merged and runs on {name} ({version}). "
+                    f"Whether the bug still shows there could not be told: {why} The bug "
+                    "stays fixed, not verified.",
+                ),
+            )
+        marker = f"<!-- engineering-control:staging-check:{ctx.item.run_id} -->"
+        if outcome == "gone":
+            body = (
+                f"Fixed and verified on staging.\n\n"
+                f"- Fixed by pull request #{number}.\n"
+                f"- {name} runs `{version}`, which holds it.\n"
+                f"- The script that showed this bug on staging before the fix was run "
+                f"against it twice more and no longer shows it: {why}"
+            )
+            wanted = "closed"
+        else:
+            body = (
+                f"Still shows on staging after the fix.\n\n"
+                f"- Pull request #{number} is merged, and {name} runs `{version}`, which "
+                "holds it.\n"
+                f"- The script that showed this bug before the fix was run against it "
+                f"twice more and still shows it: {why}\n\n"
+                "The issue is open again. Nothing was rolled back."
+            )
+            wanted = "open"
+        if github is None or not isinstance(issue, int):
+            await note()
+            said = "is fixed and verified" if outcome == "gone" else "still shows on staging"
+            return Performed(
+                outcome="ok",
+                end=End(
+                    "succeeded" if outcome == "gone" else "failed",
+                    "verified" if outcome == "gone" else "still_shows",
+                    f"The bug {said} ({name}, {version}): {why} The run is about no issue "
+                    "on GitHub, so nothing was written there.",
+                ),
+            )
+        try:
+            await github.tell_issue(str(data["repository"]), issue, body, marker, state=wanted)
+        except GitHubAppError as error:
+            return Performed(
+                end=End(
+                    "waiting",
+                    "issue_untold",
+                    wait=(
+                        "issue_untold",
+                        f"Staging was asked about the fix of #{issue} ({why}), and that "
+                        f"could not be written to the issue: {error} Decide to publish "
+                        "again, which only writes it again; discarding leaves the issue "
+                        "as it is.",
+                    ),
+                )
+            )
+        await note()
+        if ctx.services.backlog is not None and item_id is not None:
+            # The item follows what was just done to its issue, without waiting for
+            # GitHub to be read again.
+            await asyncio.to_thread(ctx.services.backlog.issue_left, item_id, wanted)
+        if outcome == "gone":
+            return Performed(
+                outcome="ok",
+                end=End(
+                    "succeeded",
+                    "verified",
+                    f"Fixed and verified: #{issue} no longer shows on {name} ({version}), "
+                    f"which holds pull request #{number}. The issue says so and is closed.",
+                ),
+            )
+        held = await asyncio.to_thread(
+            ctx.services.runs.hold_queue,
+            ctx.item.run_id,
+            f"The fix of #{issue} was merged and deployed, and the bug still shows on "
+            f"staging ({version}). Look at its run, then resume the queue.",
+        )
+        return Performed(
+            end=End(
+                "failed",
+                "still_shows",
+                f"#{issue} still shows on {name} ({version}), which holds pull request "
+                f"#{number}: {why} The issue is open again and says so."
+                + (f" The queue “{held}” is held." if held else "")
+                + " Nothing was rolled back.",
+            )
+        )
+
+
 # --- auditing ---------------------------------------------------------------------------
 
 
@@ -2178,6 +2561,73 @@ class Reproduce:
             output={key: value for key, value in found.items() if key != "script"},
             data={"reproduction": found},
         )
+
+
+class Recheck:
+    """Whether the bug still shows on staging once the fix runs there. The script that
+    showed it before the fix is run twice more, as it was kept; no agent takes part."""
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        kept = ctx.data.get("reproduction") or {}
+        script = str(kept.get("script") or "")
+        url = str((ctx.data.get("application") or {}).get("url") or "")
+        if not script or kept.get("outcome") != "shows" or not url:
+            # No script showed the bug on staging before the fix: there is nothing to
+            # run again, and the step says so.
+            return Plan(
+                {"commands": [{"name": "nothing", "argv": ["true"], "timeout": 30}]},
+                egress="none",
+                cpu="1",
+                memory="1Gi",
+                deadline_seconds=300,
+            )
+        again = {
+            "argv": ["node", reproduction.SCRIPT],
+            "cwd": reproduction.FOLDER,
+            "env": {**deliver.TOOLS, "APPLICATION_URL": url},
+            "timeout": reproduction.RUN_SECONDS,
+            "echo": 20_000,
+            "allow_failure": True,
+        }
+        # The run's volume may be a new one by now: the script is put back where it was
+        # kept from, as it was kept.
+        place = {
+            "name": "place",
+            "argv": [
+                "bash",
+                "-euc",
+                f"mkdir -p {reproduction.FOLDER} && cat > {reproduction.SCRIPT}",
+            ],
+            "stdin": script,
+            "timeout": 30,
+        }
+        plan = Plan(
+            {"commands": [place, {**again, "name": "again 1"}, {**again, "name": "again 2"}]},
+            workspace=True,
+            deadline_seconds=2 * reproduction.RUN_SECONDS + 300,
+        )
+        return _browsing(ctx, plan)
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        by_name = {str(command.get("name")): command for command in commands}
+        if "nothing" in by_name:
+            return Done(
+                "none",
+                "not_checked",
+                "No script showed this bug on staging before the fix, so there is nothing "
+                "to run against it again. The bug stays fixed, not verified.",
+                data={"staging_check": {"outcome": "none"}},
+            )
+        runs = [by_name[name] for name in ("again 1", "again 2") if name in by_name]
+        outcome, why, how = reproduction.after(runs)
+        version = str((ctx.data.get("deployment") or {}).get("version") or "")
+        found = {"outcome": outcome, "why": why, "runs": how, "staging": version}
+        detail = {
+            "gone": f"The bug no longer shows on staging ({version}). {why}",
+            "shows": f"The bug still shows on staging ({version}). {why}",
+            "unsure": why,
+        }[outcome]
+        return Done(outcome, outcome, detail[:900], output=found, data={"staging_check": found})
 
 
 class Audit:
@@ -2628,6 +3078,7 @@ SANDBOX: Final[dict[str, SandboxTask]] = {
     "agent.audit_application": Audit(),
     "agent.verify_application": Verify(),
     "staging.reproduce": Reproduce(),
+    "staging.recheck": Recheck(),
     "fix.plan": PlanFix(),
     "fix.plan_check": CheckFixPlan(),
     "fix.review": ReviewFix(),
@@ -2642,6 +3093,8 @@ PLATFORM: Final[dict[str, PlatformTask]] = {
     "github.failed_check": FailedCheck(),
     "github.push": Push(),
     "github.merge": Merge(),
+    "deploy.argocd": Deployed(),
+    "staging.result": StagingResult(),
     "findings.propose": ProposeFindings(),
     "proposals.propose": ProposeEnhancements(),
 }

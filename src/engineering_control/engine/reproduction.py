@@ -117,3 +117,23 @@ def judged(said: str, runs: list[dict[str, Any]]) -> tuple[str, str, list[dict[s
         f"shows nothing: {told or 'it was not run.'}",
         shown,
     )
+
+
+def after(runs: list[dict[str, Any]]) -> tuple[str, str, list[dict[str, str]]]:
+    """What two runs of the kept script say once the fix is deployed: ``gone`` where
+    both say the bug does not show, ``shows`` where both say it shows, and ``unsure``
+    for anything else. With why, and how each run ended."""
+    how = [ended(run) for run in runs]
+    shown = [{"ended": kind, "line": line} for kind, line in how]
+    kinds = [kind for kind, _line in how]
+    if len(how) >= 2 and all(kind == "does_not_show" for kind in kinds):
+        return "gone", how[0][1], shown
+    if len(how) >= 2 and all(kind == "shows" for kind in kinds):
+        return "shows", " / ".join(sorted({line for _kind, line in how})), shown
+    told = "; ".join(f"run {place}: {line}" for place, (_kind, line) in enumerate(how, start=1))
+    return (
+        "unsure",
+        "The script did not say the same thing twice, so it tells nothing of the fix: "
+        f"{told or 'it was not run.'}",
+        shown,
+    )

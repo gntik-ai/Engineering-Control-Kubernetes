@@ -79,8 +79,9 @@ def test_a_flow_is_gone_through_on_paper_the_way_a_run_would_go() -> None:
         "publish:ok",
         "checks:passed",
         "merge:ok",
+        "deployed:deployed",
     ]
-    assert usual["ends"] == {"how": "done", "text": "The pull request is merged."}
+    assert usual["ends"] == {"how": "done", "text": "What was merged runs on staging."}
     by_task = {step["task"]: step for step in usual["steps"]}
     # Who would work: one subscription implements, the other judges.
     assert (by_task["implement"]["provider"], by_task["review"]["provider"]) == (
