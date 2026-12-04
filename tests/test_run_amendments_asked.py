@@ -74,6 +74,33 @@ async def test_the_supervisor_changes_a_run_within_what_its_flow_gives(site: Any
     ]
 
 
+@pytest.mark.asyncio
+async def test_the_answer_says_whether_the_project_keeps_what_a_run_is_given(site: Any) -> None:  # noqa: F811
+    run = site.runs.start_item(site.item_id, toolchain={})
+    turn, token = await site.running_turn("Give the run a browser.")
+
+    def put(called: str, before: str, **settings: Any) -> tuple[str, bool]:
+        return site.call(
+            turn,
+            token,
+            "amend_run",
+            run=run["id"],
+            change="put_before",
+            step=before,
+            task="workspace.provide",
+            called=called,
+            settings=settings,
+            reason="Its browser tests need Chromium.",
+        )
+
+    # Kept for the project: the keep is made when the step has added it, and the answer
+    # says so. Before, it named the addition alone and the supervisor could not tell.
+    said, error = put("provide-chromium", "implement", add="playwright-chromium", keep=True)
+    assert not error and "the project keeps it for its next runs" in said, said
+    said, error = put("provide-once", "tests", add="playwright-chromium")
+    assert not error and "For this run only" in said, said
+
+
 # --- the console ----------------------------------------------------------------------------
 
 

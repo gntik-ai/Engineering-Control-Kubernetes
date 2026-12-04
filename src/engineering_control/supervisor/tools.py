@@ -1818,7 +1818,18 @@ class Toolbox:
                 by="supervisor",
                 why=_words(arguments.get("reason"), 600),
             )
-            return {"amendment": made["id"], "changed": made["text"]}
+            answer = {"amendment": made["id"], "changed": made["text"]}
+            if change == amend.BEFORE and value.get("task") == provide.TASK:
+                # Whether the project keeps what is added is decided when the step has
+                # added it, not here: the answer says which of the two was asked for.
+                answer["keep"] = (
+                    "When this step has added it, the project keeps it for its next runs: "
+                    "they are given it after their installation."
+                    if value["with"].get("keep")
+                    else "For this run only. With keep set to true in the step's settings "
+                    "the project would keep it for its next runs."
+                )
+            return answer
         if name == "take_back_run_amendment":
             taken = self.runs.take_back_amendment(
                 UUID(str(arguments["run"])), UUID(str(arguments["amendment"]))

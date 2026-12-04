@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_control.dashboard.planning_queue import queue_review
@@ -18,14 +18,17 @@ from engineering_control.dashboard.project_records import (
     ProjectNotFound,
     active_project,
 )
-from engineering_control.dashboard.workspace_issues import planning_kind
+from engineering_control.dashboard.workspace_issues import MARK, planning_kind
 from engineering_control.db.models import (
     BacklogItem,
     BugRecord,
     PlanningLifecycleReceipt,
+    PlanningReview,
     ProjectEpic,
     ProjectRecord,
     ProjectUserStory,
+    SandboxRun,
+    WorkQueueEntry,
     WorkspaceAction,
     WorkspaceCandidate,
     WorkspaceSource,
@@ -34,10 +37,58 @@ from engineering_control.github_app import GitHubApp, GitHubAppError
 
 LOGGER = logging.getLogger(__name__)
 CLOSE_ISSUE = "close_issue"
+TWICE = (
+    "Issue #{number} on GitHub already has another record here, and that record was "
+    "worked with. Nothing was changed: delete one of the two records."
+)
 NOT_AN_ISSUE = (
     "This record calls itself an Epic or a User Story. Those are kept here and are not "
     "written to GitHub: only Issues are."
 )
+
+
+def _another(session: Session, item: BacklogItem, repository: str, number: int) -> Any:
+    """Another record of the project that already stands for this issue of GitHub."""
+    return session.scalar(
+        select(BacklogItem).where(
+            BacklogItem.project_id == item.project_id,
+            func.lower(BacklogItem.repository) == repository.lower(),
+            BacklogItem.issue_number == number,
+            BacklogItem.id != item.id,
+        )
+    )
+
+
+def _set_aside(session: Session, twin: BacklogItem) -> bool:
+    """Set aside the record that reading the repository made of an issue the platform
+    created itself, as a deleted draft without the issue's number. Only a record nobody
+    worked with: not decided on, in no queue, with no run. False when it was."""
+    from engineering_control.dashboard.planning_lifecycle import ARCHIVED_DRAFT  # noqa: PLC0415
+
+    worked = (
+        twin.workspace_review != "pending"
+        or twin.state != "proposed"
+        or session.scalar(select(SandboxRun.id).where(SandboxRun.item_id == twin.id).limit(1))
+        or session.scalar(
+            select(WorkQueueEntry.id).where(WorkQueueEntry.item_id == twin.id).limit(1)
+        )
+    )
+    if worked:
+        return False
+    twin.issue_number, twin.issue_url, twin.source = None, None, "manual"
+    twin.workspace_review, twin.state = ARCHIVED_DRAFT, "skipped"
+    session.execute(
+        update(PlanningReview)
+        .where(
+            PlanningReview.project_id == twin.project_id,
+            PlanningReview.kind == "issues",
+            PlanningReview.record_id == twin.id,
+        )
+        .values(status="dismissed", lease=None)
+    )
+    # The number is free before the record that created the issue takes it.
+    session.flush()
+    return True
 
 
 def action_row(action: WorkspaceAction) -> dict[str, Any]:
@@ -383,6 +434,14 @@ class WorkspacePublishing:
                 item = session.get(BacklogItem, action.local_id)
                 if item is None or number is None:
                     raise ProjectConflict("The published issue could not be reconciled")
+                twin = _another(session, item, action.repository, number)
+                if twin is not None and not (
+                    action.operation == "create" and _set_aside(session, twin)
+                ):
+                    # Said once and left to the administrator: asked again it could
+                    # only fail the same way, every few minutes, for ever.
+                    action.status, action.detail = "blocked", TWICE.format(number=number)
+                    return action.detail
                 item.repository = action.repository
                 item.source = "github"
                 item.issue_number = action.number = number
@@ -434,7 +493,7 @@ class WorkspacePublishing:
         try:
             if github is None:
                 raise GitHubAppError("Configure the GitHub App to synchronize this approval")
-            marker = f"<!-- engineering-control:workspace-issue:{action.id} -->"
+            marker = MARK.format(action.id)
             if action.operation == "link" and number:
                 snapshot = await github.workspace_issue(action.repository, number)
             elif action.operation == "create" and action.status == "uncertain":

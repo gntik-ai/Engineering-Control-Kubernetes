@@ -25,6 +25,7 @@ from engineering_control.db.models import (
     ProjectIssueStory,
     ProjectRecord,
     ProjectUserStory,
+    WorkspaceAction,
     WorkspaceCandidate,
     WorkspaceImport,
     WorkspaceSource,
@@ -48,6 +49,30 @@ STORY_REF = re.compile(
     r"(?:([\w.-]+/[\w.-]+))?#)([1-9]\d*)",
     re.I,
 )
+
+
+# What the platform writes at the end of an issue it creates: the issue is found again
+# by it when GitHub's answer to the creation was lost.
+MARK = "<!-- engineering-control:workspace-issue:{} -->"
+
+
+def being_created(session: Session, project: UUID) -> set[str]:
+    """The marks of the issues this project is creating on GitHub and has not recorded
+    yet. Reading the repository leaves an issue with one of them alone: it is the issue
+    of a record that stands here already, and the publication gives that record its
+    number. Read as a new issue it became a second record of the same issue, and the
+    publication could then never be finished."""
+    return {
+        MARK.format(key)
+        for key in session.scalars(
+            select(WorkspaceAction.id).where(
+                WorkspaceAction.project_id == project,
+                WorkspaceAction.operation == "create",
+                WorkspaceAction.status.in_(("pending", "uncertain")),
+                WorkspaceAction.number.is_(None),
+            )
+        )
+    }
 
 
 def planning_kind(issue: dict[str, Any]) -> str | None:
@@ -205,6 +230,7 @@ def import_issues(db: Session, project: ProjectRecord, issues: list[dict[str, An
         )
         if number is not None and planning_kind(evidence) == "stories"
     }
+    creating: set[str] | None = None
     for issue in issues:
         n, date = issue["number"], _time(issue.get("updated_at"))
         key = f"issue:{n}"
@@ -274,6 +300,15 @@ def import_issues(db: Session, project: ProjectRecord, issues: list[dict[str, An
                     record_changed(db, project.id, kind, cand.id, cand.title)
             if item:
                 item.workspace_review = "planning"
+            continue
+        if item is None and creating is None:
+            creating = being_created(db, project.id)
+        if (
+            item is None
+            and creating
+            and any(mark in (issue.get("body") or "") for mark in creating)
+        ):
+            # The platform created this issue itself and its record waits for the number.
             continue
         entering = item is None or item.workspace_review in (None, "planning")
         previous_text = (item.title, item.description) if item else None

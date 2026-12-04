@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_control.dashboard.project_records import ProjectConflict, ProjectNotFound
 from engineering_control.db.models import (
+    ProjectConnection,
     ProjectRecord,
     ReviewFlowRun,
     SandboxRun,
@@ -201,7 +202,20 @@ class Operations:
             "held",
             "uncertain",
         )
-        eligible = (rows.c.source != "sandbox") & rows.c.operational & state.in_(attention)
+        # A review of connections that failed is asked again by its own worker, under a
+        # record of its own each time: the record a later asking replaced is history,
+        # and one failure after another is told once, by the record that stands.
+        replaced = (
+            (rows.c.source == "review")
+            & (rows.c.action == "connections")
+            & (state == "failed")
+            & ~select(ProjectConnection.id)
+            .where(ProjectConnection.review_run_id == rows.c.id)
+            .exists()
+        )
+        eligible = (
+            (rows.c.source != "sandbox") & rows.c.operational & state.in_(attention) & ~replaced
+        )
         current = select(ref).where(eligible)
         session.execute(
             update(SupervisorIncident)

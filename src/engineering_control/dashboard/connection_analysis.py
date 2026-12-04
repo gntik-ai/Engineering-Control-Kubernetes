@@ -68,6 +68,8 @@ from engineering_control.models.service import ModelError, Models, Question
 WORD = re.compile(r"[\w-]{3,}", re.UNICODE)
 # How much of what a judge suggested instead is kept with a suggestion it did not make.
 INSTEAD = 3
+# How long a batch waits when no account could take its question.
+ROOM_SECONDS = 300
 TEXT = {"type": "string"}
 FINDINGS = shape(
     {
@@ -847,12 +849,27 @@ class ConnectionAnalysis:
                 .with_for_update()
             )
             if row:
-                review_flows.finish(db, row, "failed")
-                self.finish(row, "failed", 600)
+                # The reason first: the record of the review is closed with what the
+                # connection says then, and a record that failed says why.
                 row.detail = detail[:400]
+                self.finish(row, "failed", 600)
+                review_flows.finish(db, row, "failed")
                 run = connection_lines.carried(db, row.id)
                 if run is not None:
                     run.state, run.detail = "held", detail[:2000]
+
+    def wait_for_room(self, key: UUID, token: UUID, why: str) -> None:
+        """No account could take the question now: nothing failed, the batch is asked
+        again in a while, and the connection says what it waits for."""
+        with self.sessions.begin() as db:
+            row = db.scalar(
+                select(ProjectConnection)
+                .where(ProjectConnection.id == key, ProjectConnection.lease == token)
+                .with_for_update()
+            )
+            if row:
+                self.finish(row, "queued", ROOM_SECONDS)
+                row.detail = why[:400]
 
     def defer_for_budget(self, key: UUID, token: UUID, why: str = "") -> None:
         with self.sessions.begin() as db:
@@ -953,7 +970,18 @@ class ConnectionAnalysis:
         except review_budget.ReviewBudgetHeld as held:
             await asyncio.to_thread(self.defer_for_budget, key, token, str(held))
         except (ValueError, ModelError) as error:
-            await asyncio.to_thread(self.failed, key, token, str(error))
+            if isinstance(error, ModelError) and error.later:
+                await asyncio.to_thread(self.wait_for_room, key, token, str(error))
+            else:
+                # Said in the log too: the connection's own word is cleared when the
+                # work goes on, and the cause was then nowhere to be read.
+                logging.getLogger(__name__).warning(
+                    "Connection review failed connection=%s (%s): %s",
+                    key,
+                    type(error).__name__,
+                    " ".join(str(error).split())[:300],
+                )
+                await asyncio.to_thread(self.failed, key, token, str(error))
         except Exception:  # noqa: BLE001 - keep the durable job available for retry
             logging.getLogger(__name__).exception("Connection review failed")
             await asyncio.to_thread(
