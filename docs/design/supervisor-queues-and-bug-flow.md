@@ -786,6 +786,40 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 
 **Not tried on live.** No run was started: a run spends a subscription and is the administrator's to start, and this session's permission check refused the start (Q8). So these have been seen in the tests only: a pull request merged by the platform, a check found red at the moment of merging, a merge by hand noticed by its run, and the message in the chat. The next fix or delivery on live shows the first.
 
+### Q11. A series of bug fixes through the supervisor, followed on live
+
+**Asked on 4 December 2026:** "Run a test with the supervisor, initiate a series of bug fixes, and verify that everything is okay. And open a bug for what is red on main."
+
+**The bug for what is red on `main`.** Falcone's `main` stood at `a2240f48`, the merge of #2028. The platform's own reading of the branch's checks ("Read main's checks", under Bugs) found 45 checks, four of them red: `ui-parity`, `ui-parity-shards (14)`, `ui-parity-shards (15)` and `security`. They are two defects, so two bugs were published through the platform and not four: **#2094** (the check `ui-parity` is the sum of the 32 shards and is red because shards 14 and 15 are) and **#2095** (`security` runs `pnpm audit --audit-level=high`, which finds one critical and four high advisories that the project's list of accepted advisories does not hold: cross-spawn twice, dompurify, react-router, ws). Neither was caused by #2028, which changed five files of the flow-definition contract. No severity was set: that is the administrator's.
+
+**The series.** The supervisor was asked in Falcone's conversation: "Make a queue of Falcone's open bugs whose fix can start, the most severe first, and start it. Tell me which bugs you put in, which you left out and why." It made one queue, "Open bugs by severity, 4 December", with seven bugs in an order it gave reasons for (#1007, #2095, #2094, #1676, #1056, #1646, #1649), named the two it left out and why (#1255 set aside on 2 December, #1551 done), warned which were likely to stall, and proposed the start. The start was accepted by the administrator from the chat seven seconds later. Asked to, it put the step that adds Playwright's Chromium on the first run, kept for the project.
+
+**How the runs went (as far as the series has come; this part is brought up to date as it goes on).**
+
+- **#1007** (function sandbox hands tenant code an unrestricted `require`): failed at `reproduce` after eleven minutes, the agent declining (below). The queue went on with the next bug.
+- **#2095** (the check `security` on `main`): the bug was shown by a test of its own that fails before the fix (`node --test tests/unit/dependency-audit.test.mjs`); the fix is being written.
+- #2094, #1676, #1056, #1646 and #1649 wait their turn.
+
+**What the test found in the platform, and what was done.** Each of these was seen on live during the series, then reproduced in a test, fixed and deployed.
+
+- **A review of connections failed about every eleven minutes and never said why.** Falcone's inbox held 36 incidents "Review project connections in falcone: failed" and the record of each had no reason. Three defects lay behind it. *The reason was lost:* the record of the review was closed before the reason was written to the connection, and the connection's own word is cleared when the work goes on; nothing was logged. The reason is now written first and said in the log. *The cause:* "The selected target was not offered". One suggestion of the model that names a record it had not been offered (or any other suggestion that cannot be used) failed the whole batch: nothing of the answer was kept, and the same question was asked again ten minutes later and paid for again, fourteen times in a row on the afternoon of 4 December. Such a suggestion is now left out and said in the connection's history ("1 of the 12 suggestions … could not be used and were left out: … The others were kept."), and the work goes on. *One incident for each attempt:* every failed asking has a record of its own and each left an incident in the inbox; the record a later asking replaced is history now, and one failure stands at a time. Beside it: no account with room for the question is a wait of five minutes and no failure.
+- **A publication that could never be finished.** The log showed "workspace publication retry failed; IntegrityError" every five minutes, each time after reading all thirteen pages of Falcone's issues. An issue the platform had created while GitHub's answer was lost (#2010) was read from the repository as a new issue before its record had the number: two records of one issue, and giving the first its number failed on the second for ever. Reading the repository now leaves an issue alone that carries the mark of a creation under way. Where a second record exists already: one nobody worked with (not decided on, in no queue, with no run) is set aside as a deleted draft and the first takes the number; one that was worked with is left, and the publication says so once ("Issue #N on GitHub already has another record here … delete one of the two records") and waits under what needs the administrator, instead of being asked again.
+- **The supervisor could not tell whether the project keeps what it adds to a run.** Its tool answered with the addition alone ("the platform's answer confirms only the addition to this run, not the keep"). The answer now says which was asked for: kept for the project once the step has added it, or for this run only. The keep itself worked: the second run of the series was given Chromium after its installation without anyone asking.
+
+**What the test found that is not the platform's to change.**
+
+- **The project's test commands name a directory that is gone.** Every run of Falcone starts with "1 of 10 test commands fail before anything is changed: `pnpm --dir apps/web-console test`". Falcone retired `apps/web-console` on 20 November ("Move console runtime configuration and retire the legacy app"); the console's unit tests are in `apps/web-console-next` now. The command comes from the project's manifest in `gntik-ai/engineering-control`, which this work does not change. Until it is corrected there, no run executes the console's unit tests, and the failure is taken as the state before the change.
+- **Staging is two weeks behind `main`.** `falcone-staging` runs `sha-eabbbb0`, deployed from `a7f1d7b1` and last synced on 20 November. The step that asks whether a bug shows on staging looks at that version.
+- **An agent declined a security bug.** On #1007 (the function sandbox hands tenant code an unrestricted `require`) the agent of the chatgpt subscription declined twice on its own safety grounds: it would not probe staging and would not write a test that exercises the escape, "including in a local test". The run failed at `reproduce`. The supervisor read it within a minute, did not try again (the same subscription would decline again), did not skip the item (it is workable as written), and left to the administrator whether the step is handed to the other subscription. The run can be taken up at `reproduce` for a day.
+
+**What waits for the administrator.**
+
+- The severity of #2094 and #2095.
+- Whether `reproduce` of #1007 is handed to the other subscription.
+- The project's test command for the console (`apps/web-console` is gone) in the manifest.
+- To stop a merge by hand while checks are red, Falcone's `main` has to require its checks on GitHub (Q10).
+- Two approaches the supervisor proposed to remember, from 2 and 4 December, wait in the inbox.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
