@@ -809,7 +809,7 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 
 **On live** (image `b98953d9`, deployed at 22:10 UTC on 4 December).
 
-- *Connections review.* The first asking after the deployment kept its answer: the log says "Connection review left out 1 of 8 suggestions …: The selected target was not offered (1)", the review went on (it had stood at the same batch since 16:50), and the incidents "Review project connections in falcone: failed" in the inbox fell from 50 to none.
+- *Connections review.* The first asking after the deployment kept its answer: the log says "Connection review left out 1 of 8 suggestions …: The selected target was not offered (1)", the review went on from the batch it had stood at, and the incidents "Review project connections in falcone: failed" in the inbox fell from 50 to none.
 - *Publication.* The publication of #2010 ended at its next turn: the second record, which nobody had worked with, was set aside and the first took the number. The log no longer says "workspace publication retry failed". One other publication ("GitHub did not answer") waits for the administrator, as before.
 - *A test that needs the network.* The supervisor took the run of #2095 up at `fixed`; the step answered `needs_network` ("The bug's test needs the network (registry.npmjs.org), and the platform runs a bug's test in a sandbox that has none: whether the fix makes it pass could not be checked here.") and the run went on to its review.
 - *Kept for the project.* The run of #2094 was given Chromium after its installation ("the project keeps it for its runs").
