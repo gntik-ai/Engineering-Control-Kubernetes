@@ -102,6 +102,13 @@ permission added later has to be accepted for the organisation before it counts
 request). Every token the platform asks for names only what that one action needs and is
 revoked when the action ends.
 
+A pull request the platform opened is merged by the platform, once every check of
+GitHub's on it is green; the checks are read again right before the merge. Nobody should
+merge one by hand. The platform cannot stop that: GitHub does, where the branch requires
+status checks (the repository's Settings, Branches or Rules). The card "Without asking
+you" of a project reads the branch's protection and rulesets (Contents and Metadata,
+read) and says whether a merge by hand is stopped there.
+
 The console, the launcher and the supervisor's tools mount it, and only the private key.
 With it the console lists the repositories the app is installed on and reads their open
 issues for the backlog, using a token limited to reading metadata and issues; the launcher

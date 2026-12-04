@@ -664,7 +664,10 @@ async def test_a_bug_is_fixed_by_way_of_a_test_that_fails_first(stage: Any) -> N
     waiting = stage.run(run["id"])
     assert (waiting["state"], waiting["outcome"]) == ("waiting", "ready")
     # The decision is to publish a pull request: the platform merges nothing.
-    assert waiting["detail"] == "A change is ready. Publish it as a pull request, or discard it."
+    assert waiting["detail"] == (
+        "A change is ready. Publish it as a pull request, which the platform merges by "
+        "itself once all of GitHub's checks are green, or discard it."
+    )
     assert [step["name"] for step in waiting["steps"]] == [
         "prepare",
         "install",

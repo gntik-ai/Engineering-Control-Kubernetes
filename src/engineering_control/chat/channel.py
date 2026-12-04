@@ -623,9 +623,10 @@ class ChatChannel:
                 .limit(30)
             ):
                 if run.state == "succeeded":
-                    # A delivery that ended well was published by the administrator, who
-                    # knows. An audit or a search that ended has something to say.
-                    if run.kind == DELIVER:
+                    # A delivery is merged by the platform once GitHub's checks are
+                    # green, without a word: the administrator hears of it here. One
+                    # that ended at a pull request they published themselves, they know.
+                    if run.kind == DELIVER and run.outcome == "published":
                         continue
                     text = f"**{run.title}** has ended. {run.detail or ''}"
                     if (run.outcome or "") in ("findings", "proposed"):
@@ -650,6 +651,38 @@ class ChatChannel:
                         "run",
                         f"{run.id}:{run.state}:{run.outcome or ''}"[:120],
                         text + self._link(f"run?id={run.id}"),
+                        None,
+                    )
+                )
+            # A pull request of the platform's that somebody merged on GitHub before its
+            # checks were green: told once, whatever the run does next.
+            for run in session.scalars(
+                select(SandboxRun)
+                .where(SandboxRun.kind.in_(WORK_KINDS), SandboxRun.updated_at > since)
+                .order_by(SandboxRun.updated_at)
+                .limit(60)
+            ):
+                pull = (run.data or {}).get("pull_request") or {}
+                outside = pull.get("merged_outside") or {}
+                if outside.get("checks") not in ("failed", "pending"):
+                    continue
+                names = ", ".join(str(name) for name in outside.get("red") or [])[:300]
+                how = (
+                    f"while checks of GitHub's were red: {names}"
+                    if outside["checks"] == "failed"
+                    else f"before GitHub's checks had finished: {names}"
+                )
+                who = f" by {outside['by']}" if outside.get("by") else ""
+                news.append(
+                    (
+                        "merged_outside",
+                        str(run.id),
+                        f"Pull request #{pull.get('number')} of **{run.title}** was merged on "
+                        f"GitHub{who}, not by the platform, {how}. What it holds is on "
+                        f"{(run.data or {}).get('base_branch') or 'the branch'} now. The "
+                        "platform merges a pull request itself once every check is green; "
+                        "GitHub stops a merge by hand only where the branch requires its "
+                        "checks." + self._link(f"run?id={run.id}"),
                         None,
                     )
                 )

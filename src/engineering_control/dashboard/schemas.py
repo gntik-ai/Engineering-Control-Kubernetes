@@ -967,7 +967,8 @@ class WithoutAskingInput(DashboardModel):
     csrf_token: str = Field(min_length=20, max_length=200)
     current_password: str = Field(min_length=1, max_length=128)
     publish_unasked: bool = False
-    merge_unasked: bool = False
+    # Not said: as it stands, which is on where the administrator never turned it off.
+    merge_unasked: bool | None = None
     amend_unasked: bool = False
 
 

@@ -472,7 +472,8 @@ class ProjectRecord(UUIDPrimaryKey, Timestamps, Base):
     # Not set: the commands of the platform's own file for the project.
     toolchain: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # What the platform may do with a change of the project without asking (migration
-    # 0118): ``publish_unasked`` and ``merge_unasked``. Not set: it asks for both.
+    # 0118): ``publish_unasked``, ``merge_unasked`` and ``amend_unasked``. Not set: it
+    # asks before it publishes and merges by itself what GitHub's checks passed.
     unasked: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # What the sandboxes of the project's runs are given beyond the image (migration
     # 0122): entries of the platform's list, each with ``key``, since when and the run

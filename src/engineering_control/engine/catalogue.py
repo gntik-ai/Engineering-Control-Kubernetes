@@ -1220,12 +1220,14 @@ _TASKS: Final = (
         "Wait for GitHub's checks",
         "Wait until GitHub has finished the checks it runs on the pull request the run "
         "opened (the repository's GitHub Actions, and what other services report), and "
-        "go on by how they ended. No sandbox runs meanwhile and no agent takes part.",
+        "go on by how they ended. No sandbox runs meanwhile and no agent takes part. A "
+        "pull request somebody merged on GitHub meanwhile goes by “merged”, and the "
+        "run says how its checks stood; one that was closed ends the run.",
         "platform",
         checked=("passed",),
         needs=("pull_request",),
         produces=("checks",),
-        outcomes=("passed", "failed"),
+        outcomes=("passed", "failed", "merged"),
         params=(
             Param(
                 "minutes",
@@ -1298,13 +1300,16 @@ _TASKS: Final = (
         "GitHub",
         "Merge the pull request",
         "The platform merges the pull request the run opened into the branch it was "
-        "opened against, as it stood when GitHub's checks passed it. A pull request "
-        "GitHub refuses to merge stays open and the run says why.",
+        "opened against, as it stood when GitHub's checks passed it. The checks are read "
+        "again at that moment: what is no longer green is not merged, and goes by "
+        "“changed” (back to Wait for GitHub's checks, where the flow leads there). A "
+        "pull request GitHub refuses to merge stays open and the run says why.",
         "platform",
         publishes=True,
         merges=True,
         needs=("pull_request", "checks"),
         produces=("merge",),
+        outcomes=("ok", "changed"),
         params=(
             Param(
                 "method",
@@ -1318,9 +1323,11 @@ _TASKS: Final = (
                 "word",
                 "bool",
                 False,
-                "Wait for the administrator's word once the checks are green, unless the "
-                "project is set to merge by itself. Off: it merges as soon as the checks "
-                "pass, as the decision to publish said.",
+                "Wait for the administrator's word once the checks are green where the "
+                "project is set to ask, or where something is not in order: nothing "
+                "checked it, a person asked for changes on GitHub, it is a draft or it "
+                "conflicts. Off: it merges as soon as the checks pass, as the decision "
+                "to publish said.",
             ),
         ),
     ),

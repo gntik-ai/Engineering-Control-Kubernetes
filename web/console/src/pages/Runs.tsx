@@ -139,10 +139,11 @@ function decisionWords(run: Run) {
     return {
       publish: 'Merge the pull request',
       publishTitle: 'Merge this pull request?',
-      publishAbout: `The pull request is merged into ${branch} of ${repository} as it stood when GitHub’s checks were read. If GitHub refuses, the pull request stays open and the run says why.`,
+      publishAbout: `The pull request is merged into ${branch} of ${repository} as it stood when GitHub’s checks were read. The checks are read once more first: what is red by then is not merged, and the run goes back to them. If GitHub refuses, the pull request stays open and the run says why.`,
       discard: 'Leave it open',
       discardTitle: 'Leave the pull request open?',
-      discardAbout: 'The run ends well. The pull request stays open on GitHub and nothing is merged: merging it there is yours.',
+      discardAbout:
+        'The run ends well. The pull request stays open on GitHub and nothing is merged. Nothing follows it from then on: before you merge it there yourself, look at its checks, as GitHub stops a red merge only where the branch requires them.',
     };
   const discard = {
     discard: 'Discard the change',
@@ -161,7 +162,7 @@ function decisionWords(run: Run) {
     ...discard,
     publish: 'Publish as pull request',
     publishTitle: 'Publish this change?',
-    publishAbout: `A new branch with one commit is created on ${repository} and a pull request is opened for it. Nothing is merged: that stays yours, on GitHub.`,
+    publishAbout: `A new branch with one commit is created on ${repository} and a pull request is opened for it. GitHub’s checks on it are followed and what is red is repaired; once they are green the run asks you before it merges, as this project is set to. Do not merge it by hand on GitHub.`,
   };
 }
 
@@ -1579,6 +1580,7 @@ function RunDetail({ id }: { id: string }) {
       });
   };
   const pull = run?.data.pull_request;
+  const outsideRed = ['failed', 'pending'].includes(pull?.merged_outside?.checks ?? '');
   return (
     <Page
       title={run ? run.title : 'Run'}
@@ -1645,12 +1647,31 @@ function RunDetail({ id }: { id: string }) {
             </div>
             {pull ? (
               <Alert
-                tone="success"
-                title={`Pull request #${pull.number} is ${pull.merged ? 'merged' : 'open'}`}
+                tone={outsideRed ? 'warning' : 'success'}
+                title={
+                  pull.merged_outside
+                    ? `Pull request #${pull.number} was merged on GitHub${pull.merged_outside.by ? ` by ${pull.merged_outside.by}` : ''}, not by the platform`
+                    : `Pull request #${pull.number} is ${pull.merged ? 'merged' : 'open'}`
+                }
                 description={
-                  <Link href={pull.url} target="_blank" rel="noreferrer">
-                    {pull.url}
-                  </Link>
+                  <>
+                    {pull.merged_outside ? (
+                      <span className="block">
+                        {pull.merged_outside.checks === 'failed'
+                          ? `Checks of GitHub’s were red on what was merged: ${pull.merged_outside.red.join(', ')}.`
+                          : pull.merged_outside.checks === 'pending'
+                            ? `GitHub’s checks had not finished: ${pull.merged_outside.red.join(', ')}.`
+                            : pull.merged_outside.checks === 'passed'
+                              ? 'All of GitHub’s checks had passed it.'
+                              : pull.merged_outside.checks === 'none'
+                                ? 'GitHub ran no checks on it.'
+                                : 'How its checks stood could not be read.'}
+                      </span>
+                    ) : null}
+                    <Link href={pull.url} target="_blank" rel="noreferrer">
+                      {pull.url}
+                    </Link>
+                  </>
                 }
               />
             ) : null}

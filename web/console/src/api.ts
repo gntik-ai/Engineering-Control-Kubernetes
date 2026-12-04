@@ -188,6 +188,14 @@ export interface WithoutAsking {
   amend_unasked?: boolean;
   changed_at: string | null;
 }
+/** Whether GitHub itself refuses to merge what its checks have not passed. */
+export interface MergeRule {
+  repository: string;
+  branch: string;
+  requires: boolean | null;
+  checks: string[];
+  said: string;
+}
 export interface ProjectCommands {
   profile?: CommandProfile;
   install: string[];
@@ -1184,8 +1192,15 @@ export interface Run {
       diff: string;
       diff_complete: boolean;
     };
-    /** The pull request the run opened; `merged` once the run merged it. */
-    pull_request?: { number: number; url: string; sha?: string; merged?: string | boolean };
+    /** The pull request the run opened; `merged` once it is merged. `merged_outside`:
+     *  somebody merged it on GitHub, not the platform, and how its checks stood then. */
+    pull_request?: {
+      number: number;
+      url: string;
+      sha?: string;
+      merged?: string | boolean;
+      merged_outside?: { by: string | null; checks: string; red: string[] };
+    };
     /** Whether the flow goes on to merge what it publishes, once GitHub's checks pass. */
     merges?: boolean;
     base_branch?: string;

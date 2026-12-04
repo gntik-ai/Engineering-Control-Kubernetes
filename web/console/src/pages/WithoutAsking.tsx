@@ -13,7 +13,7 @@ import {
   Switch,
 } from '@gntik-ai/ui';
 import { useEffect, useState } from 'react';
-import { apiUrl, postJson, useResource, type WithoutAsking } from '../api';
+import { apiUrl, postJson, useResource, type MergeRule, type WithoutAsking } from '../api';
 import { LoadError } from '../parts';
 import { useSubmit } from './ProjectDialogs';
 
@@ -22,6 +22,7 @@ import { useSubmit } from './ProjectDialogs';
 export function WithoutAskingCard({ project }: { project: string }) {
   const path = `projects/${encodeURIComponent(project)}/without-asking`;
   const settings = useResource<WithoutAsking>(apiUrl(path));
+  const rule = useResource<MergeRule>(apiUrl(`projects/${encodeURIComponent(project)}/merge-rule`));
   const stored = settings.data;
   const [publish, setPublish] = useState(false);
   const [merge, setMerge] = useState(false);
@@ -44,14 +45,20 @@ export function WithoutAskingCard({ project }: { project: string }) {
     Boolean(stored) &&
     (publish !== stored?.publish_unasked || merge !== stored?.merge_unasked || amend !== Boolean(stored?.amend_unasked));
   const asks = stored && !stored.publish_unasked && !stored.merge_unasked && !stored.amend_unasked;
+  // Merging what is green is what the platform does unless it is turned off: no warning.
+  const mergesOnly = stored && stored.merge_unasked && !stored.publish_unasked && !stored.amend_unasked;
   return (
     <Card>
       <CardHeader>
         <CardTitle>Without asking you</CardTitle>
         <div className="ml-auto flex items-center gap-2">
           {stored ? (
-            <Badge tone={asks ? 'neutral' : 'warning'} size="sm">
-              {asks ? 'You are asked every time' : 'Something goes without asking'}
+            <Badge tone={asks || mergesOnly ? 'neutral' : 'warning'} size="sm">
+              {asks
+                ? 'You are asked every time'
+                : mergesOnly
+                  ? 'Merges what is green, asks for the rest'
+                  : 'More goes without asking'}
             </Badge>
           ) : null}
         </div>
@@ -77,9 +84,21 @@ export function WithoutAskingCard({ project }: { project: string }) {
           </p>
           <Switch label="Merge the pull request when GitHub’s checks are green" checked={merge} onCheckedChange={setMerge} />
           <p className="-mt-2 text-[12px] text-muted-foreground">
-            Off: the run waits once the checks are green and you merge it or leave it open. On: a pull request GitHub
-            runs no checks on is still not merged without your word.
+            On, unless you turn it off: the platform merges, and only what is green at that moment. The checks are read
+            again right before the merge; what is red is repaired on the same pull request first. A pull request GitHub
+            ran no checks on, one a person asked to be changed on GitHub, a draft and one that conflicts wait for your
+            word all the same. Off: the run waits once the checks are green and you merge it from the run&rsquo;s page
+            or leave it open. Either way, do not merge a pull request of the platform by hand on GitHub.
           </p>
+          {rule.data ? (
+            <Alert
+              id="merge-rule"
+              tone={rule.data.requires === false ? 'warning' : 'info'}
+              title={rule.data.requires === false ? 'A merge by hand is not stopped by GitHub' : `On GitHub: ${rule.data.branch}`}
+            >
+              {rule.data.said}
+            </Alert>
+          ) : null}
           <Switch
             label="The supervisor may change which steps a run takes"
             checked={amend}

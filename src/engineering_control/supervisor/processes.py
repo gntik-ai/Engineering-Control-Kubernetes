@@ -171,16 +171,18 @@ FIX_BUG: Final = Process(
             ("green",),
             "Red is read and repaired, also where it is not the change's, until the "
             "checks are green or the rounds are used up.",
-            built=False,
         ),
         Step(
             "merge",
             "Merge",
-            ADMINISTRATOR,
+            PLATFORM,
             ("green",),
             ("merged",),
-            "The administrator's word, or by itself where the project's settings say so.",
-            built=False,
+            "By the platform, and only what is green at that moment: the checks are read "
+            "again right before it. On the administrator's word instead where the "
+            "project is set to ask, and where something is not in order: nothing checked "
+            "it, a person asked for changes on GitHub, a draft, a conflict. Never by hand "
+            "on GitHub; one merged there all the same is seen, and said.",
         ),
         Step(
             "deploy",
@@ -189,7 +191,6 @@ FIX_BUG: Final = Process(
             ("merged", "staging"),
             ("deployed",),
             "Through Argo CD: synced to a revision that holds the merge, and healthy.",
-            built=False,
         ),
         Step(
             "confirm",
@@ -199,7 +200,6 @@ FIX_BUG: Final = Process(
             ("verified",),
             "The script that showed it is run again. It passes: the bug is fixed and "
             "verified and its issue is closed. It fails: the bug is in progress again.",
-            built=False,
         ),
     ),
 )

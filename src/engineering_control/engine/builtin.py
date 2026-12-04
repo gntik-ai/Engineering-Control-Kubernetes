@@ -39,8 +39,8 @@ REPAIR: Final = (
 
 def _published(*, bug: bool) -> list[dict[str, Any]]:
     """What follows the decision in the flows that fix or deliver: the pull request,
-    GitHub's checks on it, what is red repaired on the same pull request, the merge on
-    the administrator's word, and the merge followed until it runs on the project's
+    GitHub's checks on it, what is red repaired on the same pull request, the merge by
+    the platform once all is green, and the merge followed until it runs on the project's
     staging. For a bug, the script that showed it on staging is then run against it
     again, and the bug's issue is told what that showed.
 
@@ -69,7 +69,7 @@ def _published(*, bug: bool) -> list[dict[str, Any]]:
             "id": "checks",
             "task": "github.checks",
             "with": {"minutes": 60, "allow_none": True},
-            "next": {"passed": "merge", "failed": "rerun"},
+            "next": {"passed": "merge", "failed": "rerun", "merged": "deployed"},
         },
         {
             "id": "rerun",
@@ -104,13 +104,14 @@ def _published(*, bug: bool) -> list[dict[str, Any]]:
         {"id": "rescan", "task": "check.secrets", "next": {"ok": "rebundle"}},
         {"id": "rebundle", "task": "change.collect", "next": {"ok": "push"}},
         {"id": "push", "task": "github.push", "next": {"ok": "checks"}},
-        # Green: merged on the administrator's word, or by itself where the project is
-        # set so.
+        # Green: merged by the platform, by itself unless the project is set to ask or
+        # something is not in order. What is no longer green at that moment goes back
+        # to the checks.
         {
             "id": "merge",
             "task": "github.merge",
             "with": {"word": True},
-            "next": {"ok": "deployed"},
+            "next": {"ok": "deployed", "changed": "checks"},
         },
         {
             # Followed until it runs on staging. A project with no staging ends here, at
@@ -131,8 +132,9 @@ _DELIVER: Final[dict[str, Any]] = {
     "subscription, run the tests, and publish the change as a pull request once the "
     "administrator agrees, or once the reader passed it where the project is set so. "
     "GitHub's checks on the pull request are followed, what is red is repaired on the "
-    "same pull request, and what is green is merged on the administrator's word. The "
-    "merge is then followed until it runs on the project's staging, where it has one.",
+    "same pull request, and what is green is merged by the platform, or on the "
+    "administrator's word where the project is set to ask. The merge is then followed "
+    "until it runs on the project's staging, where it has one.",
     "start": "prepare",
     "tasks": [
         {
@@ -216,7 +218,8 @@ _FIX: Final[dict[str, Any]] = {
     "that resolves the bug's issue, once the administrator agrees, or once the reader "
     "passed it where the project is set so. GitHub's checks on the pull request are "
     "followed, what is red is repaired on the same pull request, and what is green is "
-    "merged on the administrator's word. The merge is followed until it runs on "
+    "merged by the platform, or on the administrator's word where the project is set "
+    "to ask. The merge is followed until it runs on "
     "staging; there the script that showed the bug is run again, and the bug's issue is "
     "told whether it is gone. A bug that cannot be told on staging, or that "
     "no test can show, ends the run, and says so.",

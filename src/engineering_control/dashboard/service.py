@@ -1154,6 +1154,44 @@ class DashboardService:
             lambda: self.repository.runs.resume(run_id, by="administrator")
         )
 
+    async def merge_rule(self, project: str, github: GitHubApp | None) -> dict[str, object]:
+        """Whether GitHub itself refuses to merge into the project's branch what its
+        checks have not passed. The platform merges only what is green; this says
+        whether a person can still merge what is red by hand."""
+        repository, branch = await asyncio.to_thread(
+            self.repository.without_asking.branch_of, project
+        )
+        known: dict[str, object] = {
+            "project": project,
+            "repository": repository,
+            "branch": branch,
+            "requires": None,
+            "checks": [],
+        }
+        if github is None or not repository:
+            return {**known, "said": "GitHub is not connected: the branch's rules cannot be read."}
+        try:
+            rule = await github.branch_rule(repository, branch)
+        except GitHubAppError as error:
+            return {**known, "said": f"The rules of {branch} could not be read: {error}."}
+        if rule.requires is None:
+            said = f"GitHub does not say whether {branch} requires checks to pass."
+        elif rule.requires:
+            said = (
+                f"GitHub refuses to merge into {branch} while one of these checks has not "
+                f"passed: {', '.join(rule.checks)}. That holds for a merge by hand as well, "
+                "except for whoever the rule lets pass it by."
+            )
+        else:
+            said = (
+                f"GitHub lets anyone who may write to {repository} merge a pull request "
+                f"into {branch} while its checks are red or still running. The platform "
+                "never does; a merge by hand is not stopped. To stop it, require status "
+                f"checks for {branch} in the repository's settings on GitHub (Settings, "
+                "Branches or Rules)."
+            )
+        return {**known, "requires": rule.requires, "checks": list(rule.checks), "said": said}
+
     async def take_up_run(
         self,
         run_id: UUID,

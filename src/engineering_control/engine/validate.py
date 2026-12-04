@@ -611,6 +611,22 @@ def _problems(document: Document) -> list[Problem]:
             todo += [t for t in nodes[current].next.values() if t in control]
 
     _publishing(document, nodes, found)
+    for node in nodes.values():
+        # A pull request nothing follows is one somebody merges by hand without knowing
+        # how its checks stand: whatever opens one waits for GitHub's checks next.
+        if node.task != "github.pull_request":
+            continue
+        after = nodes.get(node.next.get("ok") or "")
+        if after is None or after.task != "github.checks":
+            found.append(
+                _problem(
+                    "pull_request_followed",
+                    f"{node.id} opens a pull request that the flow does not follow. Put "
+                    "Wait for GitHub's checks right after it: a pull request is merged "
+                    "only when its checks are green, and the platform sees to that.",
+                    node.id,
+                )
+            )
 
     for name, value in document.budgets.items():
         param = BUDGETS.get(name)

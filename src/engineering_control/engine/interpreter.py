@@ -582,7 +582,7 @@ class Engine:
             target = node.next.get(performed.outcome)
             if not target:
                 break
-            if ctx.task.publishes:
+            if ctx.task.publishes or performed.settled:
                 # What reached GitHub is not done twice: from here the run goes on at the
                 # task after it, also when it is asked again later.
                 gathered["at"] = target

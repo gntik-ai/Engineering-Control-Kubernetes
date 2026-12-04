@@ -45,7 +45,6 @@ from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
     _ran,
     _reviewed,
     _verified,
-    green_and_decided,
     world,
 )
 from tests.test_staging import PASSWORD, SERVER, application
@@ -151,7 +150,7 @@ async def _staged(world: Any, *, syncs: bool = False) -> Rolling:
 
 
 async def _merged(world: Any, raw: dict[str, Any] | None = None, **known: Any) -> dict[str, Any]:
-    """A run of the flow as far as the merge the administrator gave their word for."""
+    """A run of the flow as far as the merge, which the platform does once all is green."""
     world.account("ChatGPT one", "chatgpt")
     world.account("Claude one", "claude")
     flows = FlowRecords(world.sessions)
@@ -175,9 +174,12 @@ async def _merged(world: Any, raw: dict[str, Any] | None = None, **known: Any) -
             **known,
         },
     )
+    # GitHub's checks are green as soon as they are asked: the platform merges by itself.
+    world.hub.check_runs = [{"name": "build", "status": "completed", "conclusion": "success"}]
     world.runs.decide(UUID(run["id"]), "publish")
     await world.launcher.tick()
-    return await green_and_decided(world, run["id"])
+    merged: dict[str, Any] = world.run(run["id"])
+    return merged
 
 
 def _again(first: tuple[str, int], second: tuple[str, int]) -> str:
@@ -229,7 +231,7 @@ def test_three_tasks_follow_the_merge() -> None:
         flow = BUILTIN[key]
         assert validate.problems(flow) == [], key
         nodes = {node.id: node for node in flow.nodes}
-        assert nodes["merge"].next == {"ok": "deployed"}
+        assert nodes["merge"].next == {"ok": "deployed", "changed": "checks"}
         if key == "deliver-issue":
             # An enhancement ends at its deployment: nothing is checked on staging yet.
             assert nodes["deployed"].next == {} and "recheck" not in nodes

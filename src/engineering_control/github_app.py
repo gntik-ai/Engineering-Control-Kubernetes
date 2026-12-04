@@ -181,6 +181,32 @@ class Checks:
     jobs: tuple[FailedJob, ...] = ()
 
 
+@dataclass(frozen=True)
+class PullState:
+    """How a pull request stands on GitHub right now. ``state`` is "open", "merged" or
+    "closed" (closed without being merged)."""
+
+    state: str
+    # The commit its branch is at, and the commit the merge made where it is merged.
+    head: str
+    merge_commit: str = ""
+    merged_by: str = ""
+    draft: bool = False
+    # GitHub says it cannot be merged as it stands: it conflicts with its base.
+    conflicts: bool = False
+    # Who asked for changes in a review on GitHub and has not approved or been dismissed.
+    changes_requested: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class BranchRule:
+    """Whether GitHub itself refuses to merge into a branch what its checks have not
+    passed. ``requires`` is None where that cannot be read."""
+
+    requires: bool | None
+    checks: tuple[str, ...] = ()
+
+
 def load_private_key(path: Path) -> rsa.RSAPrivateKey:
     try:
         data = read_mounted_secret(
@@ -1001,6 +1027,114 @@ class GitHubApp:
             pending=tuple(pending[:20]),
             jobs=tuple(jobs[:20]),
         )
+
+    async def pull_state(self, full_name: str, number: int, *, reviews: bool = True) -> PullState:
+        """How a pull request stands right now: open, merged or closed, the commit it is
+        at, and who asked for changes (left out where ``reviews`` is off: one question
+        less for a reader that only asks whether it is still open). Read with a token
+        that may read pull requests."""
+        if number < 1:
+            raise GitHubAppError("That is not a pull request")
+        token = await self.repository_token(full_name, {"pull_requests": "read"})
+        missing = f"{full_name} has no pull request #{number}"
+        try:
+            pull = await self._request(
+                "GET", f"/repos/{full_name}/pulls/{number}", token=token, not_found=missing
+            )
+            said_of_it = (
+                await self._request(
+                    "GET",
+                    f"/repos/{full_name}/pulls/{number}/reviews",
+                    token=token,
+                    not_found=missing,
+                    params={"per_page": 100},
+                )
+                if reviews
+                else []
+            )
+        finally:
+            await self.revoke(token)
+        if not isinstance(pull, dict):
+            raise GitHubAppError("GitHub answered with something that is not a pull request")
+        # Each reviewer's last word counts: a comment changes nothing, an approval or a
+        # dismissal takes a request for changes back.
+        last: dict[str, str] = {}
+        for review in said_of_it if isinstance(said_of_it, list) else []:
+            if not isinstance(review, dict):
+                continue
+            who = str((review.get("user") or {}).get("login") or "")[:60]
+            said = str(review.get("state") or "")
+            if who and said in ("CHANGES_REQUESTED", "APPROVED", "DISMISSED"):
+                last[who] = said
+        merged = pull.get("merged") is True
+        return PullState(
+            state="merged" if merged else "closed" if pull.get("state") == "closed" else "open",
+            head=str((pull.get("head") or {}).get("sha") or ""),
+            merge_commit=str(pull.get("merge_commit_sha") or "") if merged else "",
+            merged_by=str((pull.get("merged_by") or {}).get("login") or "")[:60],
+            draft=pull.get("draft") is True,
+            conflicts=pull.get("mergeable") is False,
+            changes_requested=tuple(
+                sorted(who for who, said in last.items() if said == "CHANGES_REQUESTED")
+            )[:10],
+        )
+
+    async def branch_rule(self, full_name: str, branch: str) -> BranchRule:
+        """Whether GitHub refuses a merge into the branch while checks it names have not
+        passed: by the branch's protection, or by a ruleset that holds for it. Read with
+        a token that may read contents; nothing is changed."""
+        token = await self.repository_token(full_name, {"contents": "read"})
+        known = False
+        named: list[str] = []
+        try:
+            try:
+                found = await self._request(
+                    "GET",
+                    f"/repos/{full_name}/branches/{branch}",
+                    token=token,
+                    not_found=f"{full_name} has no branch {branch}",
+                )
+                rule = (found.get("protection") or {}) if isinstance(found, dict) else {}
+                required = rule.get("required_status_checks") or {}
+                if isinstance(found, dict) and "protected" in found:
+                    known = True
+                if required.get("enforcement_level") not in (None, "off"):
+                    named += [str(name) for name in required.get("contexts") or []]
+                    named += [
+                        str(check.get("context"))
+                        for check in required.get("checks") or []
+                        if isinstance(check, dict) and check.get("context")
+                    ]
+            except GitHubAppError:
+                pass
+            try:
+                rules = await self._request(
+                    "GET",
+                    f"/repos/{full_name}/rules/branches/{branch}",
+                    token=token,
+                    not_found=f"{full_name} has no branch {branch}",
+                )
+                if isinstance(rules, list):
+                    known = True
+                    for entry in rules:
+                        if not isinstance(entry, dict):
+                            continue
+                        if entry.get("type") != "required_status_checks":
+                            continue
+                        wanted = (entry.get("parameters") or {}).get("required_status_checks")
+                        named += [
+                            str(check.get("context"))
+                            for check in wanted or []
+                            if isinstance(check, dict) and check.get("context")
+                        ]
+            except GitHubAppError:
+                pass
+        finally:
+            await self.revoke(token)
+        if not known:
+            return BranchRule(None)
+        checks = tuple(dict.fromkeys(" ".join(name.split())[:80] for name in named))[:30]
+        return BranchRule(bool(checks), checks)
 
     async def head_of(self, full_name: str, branch: str) -> str:
         """The commit a branch is at, read with a token that may read contents."""

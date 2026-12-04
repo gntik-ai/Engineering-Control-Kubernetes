@@ -30,6 +30,7 @@ from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
     _ran,
     _reviewed,
     _verified,
+    asks_before_merging,
     world,
 )
 
@@ -165,7 +166,7 @@ def test_the_flows_that_fix_or_deliver_repair_what_is_red_and_others_may() -> No
         assert validate.problems(flow) == [], key
         by_id = {node.id: node for node in flow.nodes}
         assert by_id["publish"].next == {"ok": "checks"}
-        assert by_id["checks"].next == {"passed": "merge", "failed": "rerun"}
+        assert by_id["checks"].next == {"passed": "merge", "failed": "rerun", "merged": "deployed"}
         assert by_id["checks"].params == {"minutes": 60, "allow_none": True}
         assert by_id["rerun"].next == {"again": "checks", "no": "failed_check"}
         assert by_id["failed_check"].next == {"read": "restore"}
@@ -381,6 +382,7 @@ async def test_github_says_which_jobs_failed_runs_them_again_and_takes_a_repair(
 
 @pytest.mark.asyncio
 async def test_a_job_that_passes_the_second_time_was_no_failure_of_the_change(world: Any) -> None:  # noqa: F811
+    asks_before_merging(world)
     hub = world.hub
     hub.check_runs = [_check("build"), _check("e2e", "failure", number=31, run=900, job=5)]
     hub.after_rerun = [_check("build"), _check("e2e", status="in_progress", conclusion=None)]
@@ -415,6 +417,7 @@ async def test_a_job_that_passes_the_second_time_was_no_failure_of_the_change(wo
 async def test_a_red_check_is_read_repaired_on_the_same_pull_request_and_merged_on_a_word(
     world: Any,  # noqa: F811
 ) -> None:
+    asks_before_merging(world)
     hub = world.hub
     red = [_check("build"), _check("unit tests", "failure", number=31, run=900, job=5)]
     hub.check_runs = red
@@ -552,9 +555,12 @@ async def test_a_failure_that_is_not_the_changes_is_repaired_in_a_commit_of_its_
     assert hub.created["commit"]["parents"] == [REPAIRED]
     assert [push["sha"] for push in hub.pushed] == [REPAIRED, second_sha]
     await world.launcher.tick()
-    asked = world.run(run["id"])
-    assert (asked["state"], asked["outcome"]) == ("waiting", "checks_passed")
-    assert [repair["commit"] for repair in asked["data"]["repairs"]] == [REPAIRED, second_sha]
+    # Green now, and nothing was said for this project: the platform merges it, as it
+    # stands with both repairs.
+    done = world.run(run["id"])
+    assert (done["state"], done["outcome"]) == ("succeeded", "merged")
+    assert [repair["commit"] for repair in done["data"]["repairs"]] == [REPAIRED, second_sha]
+    assert hub.merged == [{"sha": second_sha, "merge_method": "squash"}]
     await world.github.aclose()
 
 
@@ -593,10 +599,12 @@ async def test_a_project_may_let_the_platform_publish_and_merge_without_asking(
     world: Any,  # noqa: F811
 ) -> None:
     settings = WithoutAsking(world.sessions)
+    # Where nothing was ever said the platform merges what is green, and asks before it
+    # publishes.
     assert settings.of(PROJECT) == {
         "project": PROJECT,
         "publish_unasked": False,
-        "merge_unasked": False,
+        "merge_unasked": True,
         "amend_unasked": False,
         "changed_at": None,
     }
@@ -641,7 +649,8 @@ async def test_a_project_may_let_the_platform_publish_and_merge_without_asking(
     asked = world.run(bare["id"])
     assert (asked["state"], asked["outcome"]) == ("waiting", "checks_passed")
     assert asked["detail"] == (
-        "GitHub runs no checks on pull request #77. Merge it into main, or leave it open."
+        "GitHub runs no checks on pull request #77. It is not merged by itself: GitHub ran "
+        "no checks on it. Merge it into main, or leave it open."
     )
     assert hub.merged == []
 
@@ -699,5 +708,6 @@ def test_the_console_sets_what_goes_without_asking_with_the_password(world: Any)
         assert client.get(path).json()["publish_unasked"] is False
         said = post(publish_unasked=True, current_password=password)
         assert said.status_code == 200
-        assert (said.json()["publish_unasked"], said.json()["merge_unasked"]) == (True, False)
+        # Nothing was said of merging: it stays as it stood, which is on.
+        assert (said.json()["publish_unasked"], said.json()["merge_unasked"]) == (True, True)
         assert client.get(path).json()["changed_at"]

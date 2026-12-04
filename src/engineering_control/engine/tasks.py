@@ -45,7 +45,7 @@ from engineering_control.engine.catalogue import (
 from engineering_control.engine.document import Document, Node
 from engineering_control.engine.prompts import CONTRACTS
 from engineering_control.engine.summaries import Summaries
-from engineering_control.github_app import ChangedFile, GitHubApp, GitHubAppError
+from engineering_control.github_app import ChangedFile, GitHubApp, GitHubAppError, PullState
 from engineering_control.sandbox import audit, deliver, discover, steps
 from engineering_control.sandbox.flows import Checkouts, End, Plan, why_no_answer
 from engineering_control.sandbox.pods import GATEWAY_LABEL
@@ -238,6 +238,9 @@ class Performed:
     outcome: str | None = None
     end: End | None = None
     data: dict[str, Any] = field(default_factory=dict)
+    # What the task found cannot change any more (a pull request that was merged): the
+    # run goes on from the task after it, also when it is asked again later.
+    settled: bool = False
 
 
 class SandboxTask(Protocol):
@@ -1395,8 +1398,8 @@ class Approval:
     # What the administrator is asked when the flow goes on to merge what it publishes.
     WAIT_MERGES: Final = (
         "ready",
-        "A change is ready. Publish it as a pull request, which is merged once GitHub's "
-        "checks pass, or discard it.",
+        "A change is ready. Publish it as a pull request, which the platform merges by "
+        "itself once all of GitHub's checks are green, or discard it.",
     )
 
     @classmethod
@@ -1514,6 +1517,7 @@ class PullRequest:
                     if data.get("decided_at") == UNASKED
                     else "Published after the administrator's approval."
                 ),
+                *([FOLLOWED] if merges_after(ctx.document, ctx.node, by_itself=True) else []),
             ]
         )
         try:
@@ -1557,6 +1561,103 @@ class PullRequest:
                 data={"pull_request": opened},
             ),
         )
+
+
+# What a pull request says of itself where the run goes on to follow it.
+FOLLOWED: Final = (
+    "Engineering Control follows this pull request: it waits for GitHub's checks, "
+    "repairs what is red on this branch, and merges once every check is green. Please "
+    "do not merge it by hand, and not while a check is red or still running."
+)
+
+
+async def _stands(ctx: Context, number: int, *, reviews: bool = True) -> PullState | None:
+    """How the run's pull request stands on GitHub right now; None where that cannot be
+    read."""
+    github = ctx.services.github
+    if github is None:
+        return None
+    try:
+        return await github.pull_state(str(ctx.data["repository"]), number, reviews=reviews)
+    except GitHubAppError:
+        return None
+
+
+async def _outside(
+    ctx: Context, number: int, sha: str, stands: PullState | None, *, outcome: str
+) -> Performed | None:
+    """What became of the run's pull request outside the run: somebody merged it on
+    GitHub, or closed it. The run says so, and says how GitHub's checks stood on what
+    was merged; it does not pretend to have merged it."""
+    if stands is None or stands.state == "open":
+        return None
+    data = ctx.data
+    if stands.state == "closed":
+        return Performed(
+            end=End(
+                "cancelled",
+                "closed",
+                f"Pull request #{number} was closed on GitHub without being merged. The "
+                "run ends here; nothing is merged.",
+            )
+        )
+    github = ctx.services.github
+    who = f" by {stands.merged_by}" if stands.merged_by else ""
+    red: list[str] = []
+    stood = "unknown"
+    try:
+        if github is None:
+            raise GitHubAppError("no client")
+        checks = await github.checks(str(data["repository"]), stands.head or sha)
+        stood = checks.state
+        if checks.state == "failed":
+            red = list(checks.failed)
+            how = (
+                f"{len(checks.failed)} of {checks.total} checks of GitHub's are red on what "
+                f"was merged: {', '.join(checks.failed)}. It was not green."
+            )
+        elif checks.state == "pending":
+            red = list(checks.pending)
+            how = (
+                f"Its checks had not finished ({checks.done} of {checks.total} done): it "
+                "was merged before GitHub had checked it."
+            )
+        elif checks.state == "none":
+            how = "GitHub ran no checks on it."
+        else:
+            how = f"All {checks.total} checks of GitHub's had passed it."
+    except GitHubAppError:
+        how = "How its checks stood could not be read."
+    moved = (
+        ""
+        if not stands.head or stands.head == sha
+        else " It holds commits the platform did not write."
+    )
+    merged = {
+        **(data.get("pull_request") or {}),
+        "merged": stands.merge_commit or True,
+        # ``checks``: how GitHub's checks stood on what was merged ("passed", "failed",
+        # "pending", "none", or "unknown" where they could not be read); ``red``: the
+        # ones that had failed or had not finished.
+        "merged_outside": {"by": stands.merged_by or None, "checks": stood, "red": red[:20]},
+    }
+    item_id = await asyncio.to_thread(ctx.services.runs.item_of, ctx.item.run_id)
+    if ctx.services.backlog is not None and item_id is not None:
+        await asyncio.to_thread(
+            functools.partial(
+                ctx.services.backlog.note_facts, item_id, {"pull_request": merged}, state="done"
+            )
+        )
+    return Performed(
+        outcome=outcome,
+        settled=True,
+        end=End(
+            "succeeded",
+            "merged_outside",
+            f"Pull request #{number} was merged on GitHub{who}, not by the platform. {how}{moved}",
+            data={"pull_request": merged},
+        ),
+    )
 
 
 def _pull_request(data: dict[str, Any]) -> tuple[int, str] | None:
@@ -1624,6 +1725,10 @@ class Checks:
                     again=True,
                 )
             )
+        stands = await _stands(ctx, number, reviews=False)
+        gone = await _outside(ctx, number, sha, stands, outcome="merged")
+        if gone is not None:
+            return gone
         try:
             checks = await github.checks(str(data["repository"]), sha)
         except GitHubAppError as error:
@@ -2003,6 +2108,10 @@ class Merge:
                 end=End("failed", "no_pull_request", "The run opened no pull request to merge.")
             )
         number, sha = found
+        stands = await _stands(ctx, number)
+        gone = await _outside(ctx, number, sha, stands, outcome="ok")
+        if gone is not None:
+            return gone
         checks = data.get("checks") or {}
         if checks.get("result") != "passed" or checks.get("sha") != sha:
             # The rules of a flow see to it; this holds whatever a flow says.
@@ -2013,14 +2122,58 @@ class Merge:
                     f"GitHub's checks have not passed pull request #{number}: it is not merged.",
                 )
             )
+        base = data.get("base_branch")
+        if stands is not None and stands.head and stands.head != sha:
+            # What the checks passed is not what the branch holds now.
+            return Performed(
+                end=End(
+                    "failed",
+                    "moved",
+                    f"Pull request #{number} holds commits the platform did not write: it "
+                    f"is at {stands.head[:12]}, and GitHub's checks passed {sha[:12]}. It "
+                    "is not merged and stays open.",
+                )
+            )
         by_itself = (await without_asking_of(ctx.services, data)).get("merge_unasked")
-        # What nothing checked is never merged without a word, whatever the project says.
-        unchecked = not int(checks.get("total") or 0)
-        if ctx.params.get("word") and (unchecked or not by_itself):
+        # What is not in order is never merged without a word, whatever the project
+        # says: what nothing checked, what a person asked to be changed, what GitHub
+        # cannot merge as it stands, and what cannot be read.
+        doubts: list[str] = []
+        if not int(checks.get("total") or 0):
+            doubts.append("GitHub ran no checks on it")
+        if stands is None:
+            doubts.append("how it stands on GitHub could not be read")
+        # What GitHub itself says of the pull request as it stands.
+        standing: list[str] = []
+        if stands is not None:
+            if stands.changes_requested:
+                standing.append(
+                    f"{', '.join(stands.changes_requested)} asked for changes on GitHub"
+                )
+            if stands.draft:
+                standing.append("it is a draft")
+            if stands.conflicts:
+                standing.append(f"it conflicts with {base}")
+        doubts += standing
+        if standing and not ctx.params.get("word"):
+            # A flow that merges without a word has nobody to ask: it does not merge.
+            return Performed(
+                end=End(
+                    "failed",
+                    "not_in_order",
+                    f"Pull request #{number} is not merged: {'; '.join(standing)}. It stays open.",
+                )
+            )
+        if ctx.params.get("word") and (doubts or not by_itself):
             said = data.get("decided_at") == self.WAIT[0] and data.get("merge_asked") == sha
             if not (said and data.get("decision") == "publish"):
                 found_out = str(
                     checks.get("said") or f"GitHub's checks passed pull request #{number}."
+                )
+                why = (
+                    f" It is not merged by itself: {'; '.join(doubts)}."
+                    if doubts and by_itself
+                    else ""
                 )
                 return Performed(
                     end=End(
@@ -2028,12 +2181,46 @@ class Merge:
                         self.WAIT[0],
                         wait=(
                             self.WAIT[0],
-                            f"{found_out} Merge it into {data.get('base_branch')}, or leave "
-                            "it open.",
+                            f"{found_out}{why} Merge it into {base}, or leave it open.",
                         ),
                         data={"merge_asked": sha},
                     )
                 )
+        # At the moment of merging, not when the checks were first read: hours may lie
+        # between, and a check that was run again or added since counts.
+        try:
+            now = await github.checks(str(data["repository"]), sha)
+        except GitHubAppError as error:
+            return Performed(
+                end=End(
+                    "failed",
+                    "not_checked",
+                    f"GitHub's checks on pull request #{number} could not be read again "
+                    f"before merging: {error} It is not merged and stays open.",
+                )
+            )
+        green = now.state == "passed" or (now.state == "none" and not int(checks.get("total") or 0))
+        if not green:
+            names = ", ".join(now.failed or now.pending) or "none has appeared"
+            how = (
+                f"{len(now.failed)} of {now.total} checks are red now: {names}"
+                if now.state == "failed"
+                else f"{len(now.pending)} of {now.total} checks are running again: {names}"
+                if now.state == "pending"
+                else "its checks are gone"
+            )
+            # Back to waiting for the checks, where the flow leads there; what is red
+            # is then repaired like any red check.
+            return Performed(
+                outcome="changed",
+                end=End(
+                    "failed",
+                    "not_checked",
+                    f"Pull request #{number} was green when its checks were read and is "
+                    f"not any more: {how}. It is not merged and stays open.",
+                    data={"checks": {"sha": sha}},
+                ),
+            )
         method = str(ctx.params.get("method") or "squash")
         try:
             made = await github.merge(str(data["repository"]), number, sha=sha, method=method)

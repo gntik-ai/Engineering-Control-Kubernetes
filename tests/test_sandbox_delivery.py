@@ -25,6 +25,7 @@ from engineering_control.dashboard.project_records import (
     ProjectRecords,
 )
 from engineering_control.dashboard.project_sections import SectionRecords
+from engineering_control.dashboard.without_asking import WithoutAsking
 from engineering_control.db.base import Base
 from engineering_control.db.models import BacklogItem, ProjectRecord, ProjectSection
 from engineering_control.github_app import ChangedFile, GitHubApp, GitHubAppError
@@ -127,6 +128,18 @@ class FakeGitHub:
         self.issue_changes: list[dict[str, Any]] = []
         self.comment_refused: tuple[int, str] | None = None
         self.holding: set[str] = set()
+        # How the pull request stands: the commit its branch is at, what a test says of
+        # it beyond that (merged or closed by hand, a draft), and the reviews on it.
+        self.pull_head: str | None = None
+        self.pull_state: dict[str, Any] = {}
+        self.reviews: list[dict[str, Any]] = []
+        # What GitHub itself requires before anything is merged into main: the branch's
+        # protection and the rulesets that hold for it. None: GitHub does not say.
+        self.protection: dict[str, Any] | None = None
+        self.rules: list[dict[str, Any]] | None = None
+        # What the checks say at the reads after the next one, in order: a check that
+        # turns red, or starts again, between two reads.
+        self.then_check_runs: list[list[dict[str, Any]]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -186,6 +199,7 @@ class FakeGitHub:
                 code, said = self.push_refused
                 return httpx.Response(code, json={"message": said})
             self.pushed.append({"branch": path.split("/git/refs/heads/", 1)[1], **body})
+            self.pull_head = body.get("sha") or self.pull_head
             if self.after_push is not None:
                 self.check_runs = self.after_push
             return httpx.Response(200, json={})
@@ -211,12 +225,43 @@ class FakeGitHub:
             return httpx.Response(201, json={"sha": sha})
         if path.endswith("/git/refs"):
             self.created["ref"] = body
+            self.pull_head = body.get("sha")
             return httpx.Response(201, json={})
         if path.endswith("/check-runs"):
-            runs = self.base_check_runs if f"/{self.base_head}/" in path else self.check_runs
+            if f"/{self.base_head}/" in path:
+                runs = self.base_check_runs
+            else:
+                runs = self.check_runs
+                if self.then_check_runs:
+                    self.check_runs = self.then_check_runs.pop(0)
             return httpx.Response(200, json={"total_count": len(runs), "check_runs": runs})
         if path.endswith("/status"):
             return httpx.Response(200, json={"state": "pending", "statuses": self.statuses})
+        if path == f"/repos/{REPOSITORY}/branches/main":
+            if self.protection is None:
+                return httpx.Response(403, json={"message": "Resource not accessible"})
+            return httpx.Response(
+                200, json={"name": "main", "protected": bool(self.protection), **self.protection}
+            )
+        if path == f"/repos/{REPOSITORY}/rules/branches/main":
+            if self.rules is None:
+                return httpx.Response(403, json={"message": "Resource not accessible"})
+            return httpx.Response(200, json=self.rules)
+        if path.endswith("/pulls/77/reviews"):
+            return httpx.Response(200, json=self.reviews)
+        if path.endswith("/pulls/77") and request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "number": 77,
+                    "state": "open",
+                    "merged": False,
+                    "draft": False,
+                    "mergeable": True,
+                    "head": {"sha": self.pull_head},
+                    **self.pull_state,
+                },
+            )
         if path.endswith("/pulls/77/merge"):
             if self.merge_refused is not None:
                 code, said = self.merge_refused
@@ -345,9 +390,21 @@ def world(tmp_path: Path) -> Any:
     engine.dispose()
 
 
+def asks_before_merging(world: Any) -> None:
+    """The administrator turned off that the platform merges what is green by itself:
+    the run then asks before it merges."""
+    WithoutAsking(world.sessions).save(
+        "falcone-workflow", publish_unasked=False, merge_unasked=False
+    )
+
+
 async def green_and_decided(world: Any, run_id: str, *, merge: bool = True) -> dict[str, Any]:
-    """What follows the pull request in the platform's own flows: GitHub's checks pass,
-    the run asks before it merges, and the administrator says to merge or to leave it."""
+    """What follows the pull request in the platform's own flows: GitHub's checks pass and
+    the platform merges it, as a project is set to unless its administrator said
+    otherwise. With ``merge`` off the project asks first, and the administrator leaves
+    the pull request open."""
+    if not merge:
+        asks_before_merging(world)
     world.hub.check_runs = [{"name": "build", "status": "completed", "conclusion": "success"}]
     # GitHub is asked now, not in half a minute.
     kept = {
@@ -355,10 +412,11 @@ async def green_and_decided(world: Any, run_id: str, *, merge: bool = True) -> d
     }
     world.runs.merge_data(UUID(run_id), {"checks": kept})
     await world.launcher.tick()
-    waiting = world.run(run_id)
-    assert (waiting["state"], waiting["outcome"]) == ("waiting", "checks_passed"), waiting
-    world.runs.decide(UUID(run_id), "publish" if merge else "discard")
-    await world.launcher.tick()
+    if not merge:
+        waiting = world.run(run_id)
+        assert (waiting["state"], waiting["outcome"]) == ("waiting", "checks_passed"), waiting
+        world.runs.decide(UUID(run_id), "discard")
+        await world.launcher.tick()
     ended: dict[str, Any] = world.run(run_id)
     return ended
 
@@ -400,6 +458,8 @@ def _verified(*tests: int, secrets: int = 0) -> str:
 
 @pytest.mark.asyncio
 async def test_an_issue_is_delivered_and_published_only_after_the_decision(world: Any) -> None:
+    # This project's administrator wants to be asked before a pull request is merged.
+    asks_before_merging(world)
     codex = world.account("ChatGPT one", "chatgpt")
     claude = world.account("Claude one", "claude")
     run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
@@ -581,13 +641,15 @@ async def test_an_issue_is_delivered_and_published_only_after_the_decision(world
     assert created["ref"] == {"ref": f"refs/heads/{done['data']['branch']}", "sha": "e" * 40}
     assert created["pull"]["base"] == "main" and created["pull"]["head"] == done["data"]["branch"]
     assert "Resolves #11" in created["pull"]["body"]
-    # The token that published may write contents and pull requests; the one after it
-    # only reads what GitHub's checks say. Each ended with what it was for.
-    assert [token["permissions"] for token in world.hub.tokens[-2:]] == [
+    # The token that published may write contents and pull requests; the two after it
+    # only read: whether the pull request is still open, and what GitHub's checks say.
+    # Each ended with what it was for.
+    assert [token["permissions"] for token in world.hub.tokens[-3:]] == [
         {"contents": "write", "pull_requests": "write"},
+        {"pull_requests": "read"},
         {"checks": "read", "statuses": "read"},
     ]
-    assert world.hub.revoked == ["token-2", "token-3", "token-4"]
+    assert world.hub.revoked == ["token-2", "token-3", "token-4", "token-5"]
     assert not [call for call in world.hub.calls if "merge" in call[1]]
     with world.sessions() as session:
         assert session.get(BacklogItem, world.item_id).state == "accepted"

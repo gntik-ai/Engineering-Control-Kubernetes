@@ -443,7 +443,10 @@ async def test_a_plan_goes_back_once_and_a_fix_its_reader_passes_is_weighed(
     assert "The bug's test passes after the fix" in asked["state"]
     waiting = stage.run(run["id"])
     assert (waiting["state"], waiting["outcome"]) == ("waiting", "ready")
-    assert waiting["detail"] == "A change is ready. Publish it as a pull request, or discard it."
+    assert waiting["detail"] == (
+        "A change is ready. Publish it as a pull request, which the platform merges by "
+        "itself once all of GitHub's checks are green, or discard it."
+    )
     assert "third" not in _steps(stage, run["id"])
     await stage.http.aclose()
     await stage.github.aclose()
@@ -553,7 +556,10 @@ async def test_without_the_models_a_pass_stands_and_a_reservation_waits(
     assert len(stage.provider.asked) == before, "no model was asked"
     waiting = stage.run(run["id"])
     assert (waiting["state"], waiting["outcome"]) == ("waiting", "ready")
-    assert waiting["detail"] == "A change is ready. Publish it as a pull request, or discard it."
+    assert waiting["detail"] == (
+        "A change is ready. Publish it as a pull request, which the platform merges by "
+        "itself once all of GitHub's checks are green, or discard it."
+    )
     assert "third" not in _steps(stage, run["id"])
     await stage.http.aclose()
     await stage.github.aclose()

@@ -17,13 +17,10 @@ def test_a_step_may_be_taken_only_with_what_it_needs() -> None:
     assert make.step("start").by == processes.ADMINISTRATOR
     fix = processes.FIX_BUG
     assert fix.missing("confirm", {"deployed"}) == ("script",)
-    # What is decided and not built yet says so.
-    assert [step.key for step in fix.steps if not step.built] == [
-        "checks",
-        "merge",
-        "deploy",
-        "confirm",
-    ]
+    # What is decided and not built yet says so: every step of this one is built. The
+    # merge is the platform's, once all of GitHub's checks are green.
+    assert [step.key for step in fix.steps if not step.built] == []
+    assert fix.step("merge").by == processes.PLATFORM
 
 
 def test_the_records_are_shown_as_data() -> None:

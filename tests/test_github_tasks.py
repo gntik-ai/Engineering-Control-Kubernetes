@@ -117,7 +117,7 @@ def test_two_tasks_of_the_platforms_own_wait_for_the_checks_and_merge() -> None:
         assert task.where == "platform" and task.group == "GitHub"
         assert not (task.account or task.writes or task.approval) and task.prompt is None
     assert (checks.outcomes, checks.checked, checks.publishes) == (
-        ("passed", "failed"),
+        ("passed", "failed", "merged"),
         ("passed",),
         False,
     )
@@ -186,7 +186,8 @@ def test_a_pull_request_is_merged_only_by_way_of_checks_that_passed() -> None:
     # The decision says what it decides.
     document = parse(_merging())
     assert (
-        "merged once GitHub's checks pass" in Approval.wait(document, document.node("approve"))[1]
+        "merges by itself once all of GitHub's checks are green"
+        in Approval.wait(document, document.node("approve"))[1]
     )  # type: ignore[arg-type]
     # The platform's own flow merges on a word of its own: publishing is not merging,
     # unless the project lets it merge by itself.

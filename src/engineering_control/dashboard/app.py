@@ -6247,6 +6247,18 @@ def create_app(
         """What the platform may do with the project's changes without asking."""
         return await documents_read(request, lambda: repo(request).without_asking.of(name))
 
+    @app.get("/api/dashboard/projects/{name}/merge-rule")
+    async def project_merge_rule_api(name: str, request: Request) -> Response:
+        """Whether GitHub itself refuses to merge into the project's branch what its
+        checks have not passed. Read from GitHub; nothing is changed."""
+        authenticated = await require_session(request, api=True)
+        if isinstance(authenticated, Response):
+            return authenticated
+        try:
+            return JSONResponse(await service(request).merge_rule(name, github(request)))
+        except ProjectNotFound:
+            raise HTTPException(status_code=404, detail="Not found") from None
+
     @app.post("/api/dashboard/projects/{name}/without-asking")
     async def project_without_asking_set(name: str, request: Request) -> Response:
         """Say what the platform may publish and merge without asking. It lets changes

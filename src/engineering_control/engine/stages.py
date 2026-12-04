@@ -171,6 +171,10 @@ STAGE_OF_OUTCOME: Final = {
     "merged": "C",
     "not_merged": "C",
     "merge_refused": "C",
+    "merged_outside": "C",
+    "moved": "C",
+    "not_in_order": "C",
+    "closed": "C",
     "left_open": "C",
     "deploying": "D",
     "deployed": "D",
@@ -191,6 +195,11 @@ NOT_AS_HOPED: Final = frozenset(
         "publish_failed",
         "not_merged",
         "merge_refused",
+        # Somebody merged the pull request on GitHub, or it holds commits of theirs, or
+        # a person asked for changes: the platform did not bring it to its end itself.
+        "merged_outside",
+        "moved",
+        "not_in_order",
         "not_deployed",
         "unhealthy",
         "still_shows",
