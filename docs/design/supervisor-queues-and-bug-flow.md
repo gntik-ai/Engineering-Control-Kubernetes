@@ -741,6 +741,15 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 
 **Tried before the deploy.** Fifteen new tests (`tests/test_take_up.py`), with the launcher and a made-up cluster. A delivery whose `implement` ends blocked keeps its volume; taken up, a new `implement` runs in a pod on the same volume with the same round, and the run goes on to the review. A volume past its time is let go at the launcher's next look, and the run then says why it cannot be taken up. Taken up held, nothing begins until a note is given and the run is let go on, and the step is told the note. Taken up with `postgres`, `provide-1` runs first and then `implement` with the database beside it; `docker` is refused and the run stays failed with its volume. A queue that had finished follows its run again. The supervisor's tool takes a run up, asks for a blocked one, and asks from the third time. A run that was given the browser leaves it to its project; the project's next run adds it after `install`, before `tests`. An agent that reports `npx playwright test` as SKIPPED "Chromium is not installed" is followed by the added step and then the review. A run that waits is told again at 2 hours, 9 hours and after four silent days, once each. The two endpoints are pressed through the console's app: signed out they answer 401, a name the list does not have 422, a run that is under way 409.
 
+**On live (4 December 2026).** Deployed with the line emptied and no sandbox at work; eight pods on the new image; migration 0122 ran. Read without pressing anything:
+
+- The task "Add to the sandbox" has the setting `keep`. Falcone keeps nothing yet, and can be given the three names of the list; the card "What its runs are given" is on its Automation page, under "Without asking you".
+- The supervisor has the tool `take_up_run` (53 tools).
+- No run waits for the administrator, so no reminder is owed.
+- The fourteen runs that failed before this deploy cannot be taken up, and their pages say why: "What the run had made was let go". Their volumes were deleted when they failed, as the platform then did. The first run that fails from now on keeps its volume.
+
+**Not tried on live.** No run was started and none was taken up: a run spends a subscription and is the administrator's to start, and this session's permission check refused the start (Q8). So these have been seen in the tests only: a volume kept in the cluster after a failure and deleted a day later; a step taken again in a pod on that volume; a project's next run given what it keeps; a reminder arriving in the chat. The first fix that fails shows the first two, and its page then has the button.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
