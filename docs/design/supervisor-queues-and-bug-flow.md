@@ -855,7 +855,7 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 | Q8 | Nothing | The downloads of what is added to a run; no model is asked |
 | Q9 | Nothing | The volumes of at most four failed runs for a day (10 GiB each at most); no model is asked |
 | Q10 | Nothing: merging what is green is on for every project until its administrator turns it off. To stop a merge by hand, the branch has to require its checks on GitHub | One more question to GitHub each time a run looks at a pull request's checks; no model is asked |
-| Q11 | The start of the queue the supervisor made, and every publication of a change | The agents' steps of the series: about four hours of the ChatGPT subscription on 4 December, two and a half of them on rounds the platform's own check asked for wrongly |
+| Q11 | The start of the queue the supervisor made, and every publication of a change | The agents' steps of the series: about four hours of the ChatGPT subscription on 4 December, some two hours and twenty minutes of them on rounds the platform's own check asked for wrongly (two of #2095, one of #2094) |
 | L0 | Nothing | Nothing |
 | L1 | Nothing | Nothing: the same calls, in order |
 | L2 | Nothing | Nothing |
