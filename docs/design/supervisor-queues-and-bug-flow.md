@@ -831,6 +831,8 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 
 **What was changed.** The queue now remembers when it was last started or resumed (`resumed_at`, migration 0123) and counts only what ended since. Two failures in a row after a resume stop it as before; one failure after a resume does not. An item counts by when its run ended, so a bug taken up again counts by its new end. The pause says the same words. Nothing else of the rule changed: it is two in a row, and a run that waits for the administrator still holds no place.
 
+**On live, the third deployment and the second attempt** (image `8e68ad72`, at 08:36 UTC on 5 December, with the line empty and no sandbox working). The queue was resumed from the console a minute later, at the administrator's word to try again. #1676 started at 08:37, the first of the four that had waited thirteen hours. It was given Chromium, PostgreSQL and Redis after its installation, which the project keeps since the first attempt.
+
 **What the test found that is not the platform's to change.**
 
 - **The project's test commands name a directory that is gone.** Every run of Falcone starts with "1 of 10 test commands fail before anything is changed: `pnpm --dir apps/web-console test`". Falcone retired `apps/web-console` on 20 November ("Move console runtime configuration and retire the legacy app"); the console's unit tests are in `apps/web-console-next` now. The command comes from the project's manifest in `gntik-ai/engineering-control`, which this work does not change. Until it is corrected there, no run executes the console's unit tests, and the failure is taken as the state before the change.
