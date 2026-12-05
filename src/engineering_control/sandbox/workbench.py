@@ -42,6 +42,10 @@ def tools_source() -> str:
     return (_HERE / "tools.py").read_text(encoding="utf-8")
 
 
+def leftovers_source() -> str:
+    return (_HERE / "leftovers.py").read_text(encoding="utf-8")
+
+
 class WorkbenchError(Exception):
     """The workbench cannot be had: the step that needs it fails."""
 

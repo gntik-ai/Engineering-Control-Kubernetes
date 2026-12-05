@@ -213,11 +213,15 @@ async def test_the_commands_of_a_task_are_run_in_place_of_the_projects(world: An
 
     # The tests before any change: every command is run, and one already fails.
     job = await _job(world, "tests")
-    assert [(c["name"], c["argv"]) for c in job["commands"][1:-1]] == [
+    assert [(c["name"], c["argv"]) for c in job["commands"][1:-2]] == [
         ("baseline 1", ["npm", "run", "lint"]),
         ("baseline 2", ["npm", "test", "--", "--run"]),
     ]
-    assert [job["commands"][0]["name"], job["commands"][-1]["name"]] == ["note", "restore"]
+    assert [job["commands"][0]["name"], *(c["name"] for c in job["commands"][-2:])] == [
+        "note",
+        "restore",
+        "known",
+    ]
     assert world.fake.only_pod()["metadata"]["labels"]["engineering-control/egress"] == "none"
     await _end(world, _log([_ran("baseline 1", exit_code=1, stderr="lint"), _ran("baseline 2")]))
     after = world.run(run["id"])
@@ -245,8 +249,15 @@ async def test_the_commands_of_a_task_are_run_in_place_of_the_projects(world: An
     )
     await world.step("review", _reviewed(PASSED, provider="chatgpt"))
     job = await _job(world, "verify")
-    assert [c["name"] for c in job["commands"]] == ["note", "test 1", "test 2", "restore"]
-    assert [c["argv"] for c in job["commands"][1:3]] == [
+    assert [c["name"] for c in job["commands"]] == [
+        "aside",
+        "note",
+        "test 1",
+        "test 2",
+        "restore",
+        "back",
+    ]
+    assert [c["argv"] for c in job["commands"][2:4]] == [
         ["npm", "run", "lint"],
         ["npm", "test", "--", "--run"],
     ]
@@ -324,6 +335,7 @@ async def test_a_flow_that_still_has_the_one_task_runs_as_before(world: Any) -> 
         "install 1",
         "baseline 1",
         "baseline 2",
+        "known",
     ]
     await _end(
         world,
@@ -457,7 +469,7 @@ async def test_tests_run_only_after_the_change_have_nothing_to_compare_with(
     )
     await world.step("review", _reviewed(PASSED, provider="chatgpt"))
     job = await _job(world, "verify")
-    assert [c["name"] for c in job["commands"]] == ["note", "test 1", "test 2", "restore"]
+    assert [c["name"] for c in job["commands"]][1:-1] == ["note", "test 1", "test 2", "restore"]
     await _end(world, _log([_ran("test 1", exit_code=1, stderr="boom"), _ran("test 2")]))
     after = world.run(run["id"])
     verified = next(s for s in after["steps"] if s["name"] == "verify")
@@ -656,7 +668,7 @@ async def test_a_projects_commands_are_tried_without_an_agent(world: Any) -> Non
     assert [c["argv"] for c in job["commands"]] == [["npm", "ci"]]
     await _end(world, _log([_ran("install 1")]))
     job = await _job(world, "tests")
-    assert [c["argv"] for c in job["commands"][1:-1]] == [["npm", "test"], ["npm", "run", "lint"]]
+    assert [c["argv"] for c in job["commands"][1:-2]] == [["npm", "test"], ["npm", "run", "lint"]]
     await _end(world, _log([_ran("baseline 1"), _ran("baseline 2", exit_code=2, stderr="lint")]))
     await world.launcher.tick()
     ended = world.run(run["id"])

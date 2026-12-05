@@ -28,6 +28,7 @@ import yaml
 
 from engineering_control.sandbox.pods import WORKSPACE
 from engineering_control.sandbox.steps import account_setup, client_environment
+from engineering_control.sandbox.workbench import leftovers_source
 
 REPO: Final = f"{WORKSPACE}/repo"
 RUN_DIR: Final = f"{WORKSPACE}/.run"
@@ -84,8 +85,35 @@ _RESTORE_STATE: Final = (
 )
 
 
-def _around_tests(tests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The test commands between a note of how the checkout stands and its restoring."""
+_LEFTOVERS: Final = f"{RUN_DIR}/leftovers.py"
+
+
+def _leftovers(word: str) -> dict[str, Any]:
+    """One act of the program that keeps what test runs left out of the tests' way."""
+    return {
+        "name": word,
+        "argv": ["python3", _LEFTOVERS, word, RUN_DIR],
+        "cwd": REPO,
+        "timeout": 300,
+        "allow_failure": True,
+    }
+
+
+def _with_leftovers(commands: list[dict[str, Any]]) -> dict[str, Any]:
+    """A job of these commands, with the program some of them call."""
+    job: dict[str, Any] = {"commands": commands}
+    if any(command.get("argv", [None, None])[1:2] == [_LEFTOVERS] for command in commands):
+        job["files"] = [{"path": _LEFTOVERS, "content": leftovers_source()}]
+    return job
+
+
+def _around_tests(tests: list[dict[str, Any]], *, after: bool) -> list[dict[str, Any]]:
+    """The test commands between a note of how the checkout stands and its restoring.
+
+    Before anything is changed, what git ignores once they have run is written down.
+    ``after`` a change, what git ignores and was not there then is set aside while they
+    run and returned afterwards: the reports and traces of the test runs in between are
+    not the change's, and GitHub never sees them."""
     if not tests:
         return []
 
@@ -99,7 +127,10 @@ def _around_tests(tests: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "allow_failure": True,
         }
 
-    return [step("note", _NOTE_STATE), *tests, step("restore", _RESTORE_STATE)]
+    around = [step("note", _NOTE_STATE), *tests, step("restore", _RESTORE_STATE)]
+    if after:
+        return [_leftovers("aside"), *around, _leftovers("back")]
+    return [*around, _leftovers("known")]
 
 
 GIT: Final = ["git", "-c", "core.hooksPath=/dev/null"]
@@ -567,7 +598,11 @@ def prepare_job(
         _in_repo(command, f"baseline {index}", allow_failure=True)
         for index, command in enumerate(toolchain.tests, start=1)
     ]
-    return {"commands": commands}
+    if toolchain.tests:
+        # What git ignores now is what the installation and the baseline left: the tests
+        # after a change are run without what is new beside it.
+        commands.append(_leftovers("known"))
+    return _with_leftovers(commands)
 
 
 _NOTHING: Final = {"name": "nothing", "argv": ["true"], "cwd": WORKSPACE, "timeout": 30}
@@ -587,7 +622,7 @@ def tests_job(commands: tuple[Command, ...], *, after: bool = False) -> dict[str
         _in_repo(command, f"{word} {index}", allow_failure=True)
         for index, command in enumerate(commands, 1)
     ]
-    return {"commands": _around_tests(listed) or [dict(_NOTHING)]}
+    return _with_leftovers(_around_tests(listed, after=after) or [dict(_NOTHING)])
 
 
 def _secrets(base_sha: str) -> dict[str, Any]:
@@ -854,7 +889,7 @@ def verify_job(base_sha: str, toolchain: Toolchain) -> dict[str, Any]:
         _in_repo(command, f"test {index}", allow_failure=True)
         for index, command in enumerate(toolchain.tests, start=1)
     ]
-    return {"commands": [*_around_tests(commands), _secrets(base_sha)]}
+    return _with_leftovers([*_around_tests(commands, after=True), _secrets(base_sha)])
 
 
 def bundle_job(base_sha: str) -> dict[str, Any]:
