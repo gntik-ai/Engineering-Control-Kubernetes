@@ -69,6 +69,58 @@ async def _failed_at_implement(world: Any) -> dict[str, Any]:  # noqa: F811
     return failed
 
 
+# --- the time a run waits for the administrator ---------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_time_a_run_waits_for_the_administrator_is_not_time_under_way(
+    world: Any,  # noqa: F811
+) -> None:
+    from engineering_control.db.models import RunEvent
+
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run_id = UUID(world.runs.start_delivery(world.item_id, toolchain=world.toolchain)["id"])
+    await world.step("prepare", _prepared())
+
+    def happened_ago(kind: str, **ago: int) -> None:
+        with world.sessions.begin() as session:
+            event = session.scalars(
+                select(RunEvent)
+                .where(RunEvent.run_id == run_id, RunEvent.kind == kind)
+                .order_by(RunEvent.created_at.desc())
+            ).first()
+            assert event is not None
+            event.created_at = datetime.now(UTC) - timedelta(**ago)
+
+    # Under way for sixteen hours, fourteen of them waiting for a word: two count, and
+    # go on counting two while it waits.
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.started_at = datetime.now(UTC) - timedelta(hours=16)
+    assert world.runs.minutes_running(run_id) in (959, 960)
+    world.runs.run_waiting(run_id, outcome="change_ready", detail="A change waits.")
+    world.runs.run_waiting(run_id, outcome="change_ready", detail="A change still waits.")
+    happened_ago("waits", hours=14)
+    assert world.runs.minutes_running(run_id) in (119, 120)
+    # Decided two hours ago: those two hours count again, and the wait stays out.
+    world.runs.decide(run_id, "publish")
+    happened_ago("decided", hours=2)
+    assert world.runs.minutes_running(run_id) in (239, 240)
+    # A second wait, for an hour now, is left out as the first was.
+    world.runs.run_waiting(run_id, outcome="checks_passed", detail="Its checks passed.")
+    assert world.runs.minutes_running(run_id) in (239, 240)
+    with world.sessions.begin() as session:
+        newest = session.scalars(
+            select(RunEvent)
+            .where(RunEvent.run_id == run_id, RunEvent.kind == "waits")
+            .order_by(RunEvent.created_at.desc())
+        ).first()
+        assert newest is not None and newest.outcome == "checks_passed"
+        newest.created_at = datetime.now(UTC) - timedelta(hours=1)
+    assert world.runs.minutes_running(run_id) in (179, 180)
+
+
 # --- a run that failed is taken up again ---------------------------------------------------
 
 

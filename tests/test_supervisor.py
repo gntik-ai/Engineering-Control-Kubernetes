@@ -850,7 +850,7 @@ def test_an_import_keeps_the_supervisors_section_unless_a_label_decides(world: A
 async def test_what_waits_under_organize_is_closed_at_the_administrators_word(world: Any) -> None:
     from engineering_control.dashboard.waiting_cases import WaitingCases
     from engineering_control.db.models import OrganizeLine, OrganizeRun
-    from engineering_control.supervisor.tools import CONSOLE_ONLY
+    from engineering_control.supervisor.tools import CARRIED_OUT_LATER
     from tests.test_waiting_cases import STORY, _Connections, _Page, _place
 
     world.account("claude one", "claude")
@@ -895,22 +895,30 @@ async def test_what_waits_under_organize_is_closed_at_the_administrators_word(wo
         "every other case is closed without changing a record. No link is taken off, no "
         "record closed or taken away, nothing written to GitHub."
     )
-    # Where the pages are not at hand it cannot be confirmed, and it goes on waiting.
-    with pytest.raises(ProjectConflict, match="confirmed in the console"):
-        world.toolbox.decide(UUID(waits["action_id"]), accept=True, via="chat")
-    assert CONSOLE_ONLY.startswith("This one is confirmed in the console")
-    assert [entry["action_id"] for entry in world.toolbox.pending()] == [waits["action_id"]]
+    # Accepted where the pages are not at hand, as in the chat: it is written down as
+    # accepted at once, and said so; nothing is closed there.
+    done = world.toolbox.decide(UUID(waits["action_id"]), accept=True, via="chat")
+    assert done["outcome"] == "accepted" and done["result"] == {"state": "queued"}
+    assert done["said"] == CARRIED_OUT_LATER
+    assert world.toolbox.pending() == []
+    assert world.toolbox.carry_out_closes() == 0
     page = _Page(world.sessions)
-    world.toolbox.waiting = WaitingCases(
+    assert page.asked == []
+    # The console carries it out beside its other work, once.
+    console = toolbox_from(world.sessions, None)
+    console.waiting = WaitingCases(
         world.sessions,
         _Connections(world.sessions),  # type: ignore[arg-type]
         page,  # type: ignore[arg-type]
         page,  # type: ignore[arg-type]
         page,  # type: ignore[arg-type]
     )
-    done = world.toolbox.decide(UUID(waits["action_id"]), accept=True, via="console")
-    assert done["outcome"] == "accepted"
-    assert done["result"] == {
+    assert console.carry_out_closes() == 1
+    assert console.carry_out_closes() == 0
+    assert [choice for choice, _ in page.asked] == ["story", "leave"]
+    (closed,) = [a for a in world.actions() if a.tool == "close_waiting_cases" and a.result]
+    assert (closed.outcome, closed.decided_via) == ("accepted", "chat")
+    assert closed.result == {
         "applied": 1,
         "closed": 1,
         "set_aside": 0,
@@ -918,15 +926,29 @@ async def test_what_waits_under_organize_is_closed_at_the_administrators_word(wo
         "how": "agreed",
         "sections": ["connections", "organize"],
     }
-    assert [choice for choice, _ in page.asked] == ["story", "leave"]
-    assert world.toolbox.pending() == []
-    # Both read in the conversation what the word did.
+    # Both read in the conversation that it was accepted, and then what the word did.
     note = [m["text"] for m in world.conversation.listing()["items"] if m["role"] == "platform"]
-    assert note[-1].startswith("The administrator accepted the supervisor's proposal: Close what")
+    assert note[-2].startswith("The administrator accepted the supervisor's proposal: Close what")
+    assert note[-2].endswith(CARRIED_OUT_LATER)
+    assert note[-1].startswith("Done: Close what waits for you in falcone-workflow")
     assert note[-1].endswith(
-        "Done: 1 applied, 1 closed without a change, 0 set aside because their records "
-        "had changed; nothing is left."
+        "1 applied, 1 closed without a change, 0 set aside because their records had "
+        "changed; nothing is left."
     )
+    # One that stopped while it was at work is begun again, and one that cannot be
+    # carried out says so and is not tried for ever.
+    with world.sessions.begin() as db:
+        again = db.get_one(SupervisorAction, closed.id)
+        again.result = {"state": "working", "since": datetime.now(UTC).isoformat()}
+    assert console.carry_out_closes() == 0
+    with world.sessions.begin() as db:
+        again = db.get_one(SupervisorAction, closed.id)
+        again.result = {"state": "working", "since": "2026-01-01T00:00:00+00:00"}
+        again.arguments = {**again.arguments, "project": "gone"}
+    assert console.carry_out_closes() == 1
+    (failed,) = [a for a in world.actions() if a.id == closed.id]
+    assert (failed.outcome, failed.detail) == ("failed", "What it was about is no longer there.")
+    assert console.carry_out_closes() == 0
     # Nothing waits any more: a further word is refused, and nothing is proposed.
     text, _ = world.call(run_id, token, "close_waiting_cases", **ask)
     assert text.startswith("Refused: Nothing waits")

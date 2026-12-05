@@ -594,6 +594,17 @@ def create_app(
             except Exception as error:  # noqa: BLE001 - tried again at the next pass
                 log_failure("checks-by-themselves", "Starting a check by itself failed", error)
 
+    async def keep_accepted_closes_carried_out(records: DashboardRepository) -> None:
+        """A close of what waits under Connections and Organize that the administrator
+        accepted, in the console or in the chat, is carried out here: the pages that
+        answer the cases live in this process."""
+        while True:
+            await asyncio.sleep(5)
+            try:
+                await asyncio.to_thread(records.toolbox.carry_out_closes)
+            except Exception as error:  # noqa: BLE001 - tried again at the next pass
+                log_failure("accepted-closes", "Carrying out an accepted close failed", error)
+
     async def keep_organizing(records: DashboardRepository) -> None:
         """The runs of Organize that are under way are carried on: each follows its
         check's asking and gathers what was answered when that is over."""
@@ -731,6 +742,9 @@ def create_app(
                     )
                 )
             keepers.append(asyncio.create_task(keep_the_record_short(resolved_repository)))
+            keepers.append(
+                asyncio.create_task(keep_accepted_closes_carried_out(resolved_repository))
+            )
             keepers.append(asyncio.create_task(keep_exchange_rates_current(resolved_repository)))
             keepers.append(asyncio.create_task(keep_planning_health_measured(resolved_repository)))
             if app.state.models.sealing_key is not None:

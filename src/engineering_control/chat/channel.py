@@ -174,6 +174,14 @@ class ChatChannel:
         """Record that something is being told. False when it was told before."""
         try:
             with self.sessions.begin() as session:
+                # Looked up first: nearly everything was told before, and an insert that
+                # fails each time fills the database's log.
+                if session.scalar(
+                    select(ChatDelivery.id)
+                    .where(ChatDelivery.kind == kind, ChatDelivery.ref == ref[:120])
+                    .limit(1)
+                ):
+                    return False
                 session.add(ChatDelivery(kind=kind, ref=ref[:120]))
         except IntegrityError:
             return False
@@ -247,6 +255,8 @@ class ChatChannel:
         try:
             decided = self.toolbox.decide(UUID(action_id), accept=answer == "yes", via="chat")
             said = "Accepted." if decided["outcome"] == "accepted" else "Rejected."
+            if decided.get("said"):
+                said += " " + str(decided["said"])
         except ProjectConflict as error:
             said = str(error)
         except (ProjectNotFound, ValueError):
@@ -612,6 +622,38 @@ class ChatChannel:
                         [("Accept", f"act:{action.id}:yes"), ("Reject", f"act:{action.id}:no")],
                     )
                 )
+            # A close of what waits under Connections and Organize is carried out after
+            # it was accepted: what it did is told when it is done.
+            for action in session.scalars(
+                select(SupervisorAction)
+                .where(
+                    SupervisorAction.tool == "close_waiting_cases",
+                    SupervisorAction.outcome.in_(("accepted", "failed")),
+                    SupervisorAction.decided_at > since,
+                )
+                .order_by(SupervisorAction.decided_at.desc())
+                .limit(20)
+            ):
+                did = dict(action.result or {})
+                if action.outcome == "failed":
+                    text = (
+                        f"The close could not be carried out to its end ({action.detail}): "
+                        f"{action.summary}"
+                    )
+                elif "applied" in did:
+                    text = (
+                        f"Done: {action.summary} {did['applied']} applied, {did['closed']} "
+                        f"closed without a change, {did['set_aside']} set aside because "
+                        "their records had changed"
+                        + (
+                            f"; {did['left']} still wait."
+                            if did.get("left")
+                            else "; nothing is left."
+                        )
+                    )
+                else:
+                    continue
+                news.append(("close_done", str(action.id), text, None))
             for run in session.scalars(
                 select(SandboxRun)
                 .where(

@@ -2852,7 +2852,8 @@ class Runs:
     def minutes_running(self, run_id: UUID) -> int:
         """How long the run has been under way, in whole minutes. The time it waited for
         a batch at a provider is left out: the run did nothing then, and a batch may
-        take hours."""
+        take hours. So is the time it lay failed, and the time it waited for the
+        administrator."""
         now = datetime.now(UTC)
         with self.sessions() as session:
             run = session.get(SandboxRun, run_id)
@@ -2870,6 +2871,24 @@ class Runs:
                 )
             # Nor is the time a run lay failed before it was taken up again.
             waited += float((run.data or {}).get("lay_failed") or 0)
+            # Nor the time it waited for the administrator's word: a change that waits a
+            # night to be published has not been at work for a night.
+            asked: datetime | None = None
+            for kind, at in session.execute(
+                select(RunEvent.kind, RunEvent.created_at)
+                .where(
+                    RunEvent.run_id == run_id,
+                    RunEvent.kind.in_(("waits", "decided", "finished")),
+                )
+                .order_by(RunEvent.created_at, RunEvent.id)
+            ):
+                if kind == "waits":
+                    asked = asked or _aware(at)
+                elif asked is not None:
+                    waited += max(0.0, (_aware(at) - asked).total_seconds())
+                    asked = None
+            if asked is not None and run.state == "waiting":
+                waited += max(0.0, (now - asked).total_seconds())
             took = (now - _aware(run.started_at)).total_seconds() - waited
             return int(max(0.0, took) // 60)
 

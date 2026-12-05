@@ -400,6 +400,86 @@ async def test_a_proposal_is_answered_with_a_button(world: Any) -> None:
     assert any(buttons for _text, buttons in world.transport.sent)
 
 
+async def test_a_close_accepted_in_the_chat_is_carried_out_by_the_console_and_told(
+    world: Any,
+) -> None:
+    from engineering_control.dashboard.waiting_cases import WaitingCases
+    from engineering_control.db.models import OrganizeLine, OrganizeRun
+    from engineering_control.supervisor.tools import CARRIED_OUT_LATER
+    from tests.test_waiting_cases import STORY, _Connections, _Page, _place
+
+    with world.sessions.begin() as db:
+        project = db.query(ProjectRecord).filter_by(name="falcone-workflow").one().id
+        organize = OrganizeRun(project_id=project, kind="stories_issues", state="complete")
+        db.add(organize)
+        db.flush()
+        for action in (_place("settled"), _place("differ")):
+            db.add(
+                OrganizeLine(
+                    run_id=organize.id,
+                    project_id=project,
+                    listed="needs_you",
+                    state="open",
+                    case=action["stands"],
+                    subject_kind="issues",
+                    candidates=[{"id": STORY}],
+                    doubt=0.5,
+                    action=action,
+                )
+            )
+    run_id = world.turn()
+    definition = world.toolbox.conversation.definitions.current()
+    said = await world.toolbox.call(
+        run_id,
+        definition,
+        "close_waiting_cases",
+        {"project": "falcone-workflow", "how": "agreed", "reason": "A campaign starts."},
+    )
+    assert said.text.startswith("Not done:")
+    assert await world.channel.deliver() == 1
+    ((text, buttons),) = world.transport.sent
+    world.transport.sent.clear()
+    assert text.startswith("The supervisor proposes: **Close what waits for you in")
+    assert buttons is not None
+    # Accepted with the button: it is taken, and said that it is carried out now.
+    await world.channel.handle(
+        {
+            "update_id": 9,
+            "callback_query": {
+                "id": "cb1",
+                "from": {"id": ADMINISTRATOR},
+                "data": buttons[0][1],
+                "message": {"message_id": 77},
+            },
+        }
+    )
+    assert world.transport.answered == [f"Accepted. {CARRIED_OUT_LATER}"]
+    assert world.transport.cleared == [77]
+    assert world.transport.texts() == [f"Accepted. {CARRIED_OUT_LATER}"]
+    assert world.toolbox.pending() == []
+    # Nothing is told while it is not done.
+    assert await world.channel.deliver() == 0
+    # The console carries it out, and the chat says once what it did.
+    page = _Page(world.sessions)
+    console = toolbox_from(world.sessions, None)
+    console.waiting = WaitingCases(
+        world.sessions,
+        _Connections(world.sessions),  # type: ignore[arg-type]
+        page,  # type: ignore[arg-type]
+        page,  # type: ignore[arg-type]
+        page,  # type: ignore[arg-type]
+    )
+    assert console.carry_out_closes() == 1
+    assert await world.channel.deliver() == 1
+    (told,) = world.transport.texts()
+    assert told.startswith("Done: Close what waits for you in falcone-workflow")
+    assert told.endswith(
+        "1 applied, 1 closed without a change, 0 set aside because their records had "
+        "changed; nothing is left."
+    )
+    assert await world.channel.deliver() == 0
+
+
 async def test_runs_queues_and_accounts_that_need_the_administrator_are_told_once(
     world: Any,
 ) -> None:

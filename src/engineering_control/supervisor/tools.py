@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
+import structlog
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -125,7 +126,15 @@ if TYPE_CHECKING:
     from engineering_control.dashboard.waiting_cases import WaitingCases
 
 REFUSALS: Final = (ProjectInvalid, ProjectConflict, ProjectNotFound)
-CONSOLE_ONLY: Final = "This one is confirmed in the console: it cannot be carried out from here."
+LOG = structlog.get_logger(__name__)
+# What is said when a close of waiting cases is accepted: the console carries it out
+# beside its other work, wherever the word was given.
+CARRIED_OUT_LATER: Final = (
+    "It is being carried out now; the supervisor's conversation says what it did when "
+    "it is done, within a few minutes."
+)
+# How long a close may be at work before it is taken as stopped, and begun again.
+CLOSE_STALE: Final = timedelta(minutes=20)
 
 
 @dataclass(frozen=True)
@@ -1717,15 +1726,10 @@ class Toolbox:
 
     def _perform(self, name: str, arguments: dict[str, Any], run_id: UUID | None = None) -> Any:
         if name == "close_waiting_cases":
-            if self.waiting is None:
-                raise ProjectConflict(CONSOLE_ONLY)
-            did = self.waiting.close(
-                str(arguments["project"]), str(arguments["how"]), self._sections_named(arguments)
-            )
-            return {
-                key: did[key]
-                for key in ("applied", "closed", "set_aside", "left", "how", "sections")
-            }
+            # Not carried out inside the confirmation: it answers hundreds of cases, and
+            # the pages that answer them live in the console. It is written down as
+            # accepted, and the console carries it out (carry_out_closes).
+            return {"state": "queued"}
         if name == "report_bug":
             # Kept here and queued: the worker that writes to GitHub creates the issue,
             # with the bug label and the severity, within half a minute.
@@ -2121,9 +2125,6 @@ class Toolbox:
                 raise ProjectNotFound(str(action_id))
             if action.outcome != "pending":
                 raise ProjectConflict("That has already been decided")
-            if accept and action.tool == "close_waiting_cases" and self.waiting is None:
-                # Refused before anything is written: the proposal goes on waiting.
-                raise ProjectConflict(CONSOLE_ONLY)
             summary = action.summary or TOOLS[action.tool].title
             tool = action.tool
             action.decided_at = datetime.now(UTC)
@@ -2161,16 +2162,97 @@ class Toolbox:
                 "result": action.result,
             }
         did = row.get("result")
-        if tool == "close_waiting_cases" and isinstance(did, dict):
-            # Said in words, wherever it was asked: both read what the word did.
-            said += (
-                f" Done: {did['applied']} applied, {did['closed']} closed without a change"
-                f", {did['set_aside']} set aside because their records had changed"
-                + (f"; {did['left']} still wait." if did["left"] else "; nothing is left.")
-            )
+        if tool == "close_waiting_cases" and row["outcome"] == "accepted":
+            said += " " + CARRIED_OUT_LATER
+            row["said"] = CARRIED_OUT_LATER
         elif origin and did:
             said += " " + _text(did)[:900]
         self.conversation.note(said, thread=origin, scope=original_scope)
         if row["outcome"] == "failed":
             raise ProjectConflict(str(row["detail"]))
         return row
+
+    def carry_out_closes(self) -> int:
+        """Carry out the closes of waiting cases that were accepted and not done yet, one
+        after the other, and say in the conversation what each did. Only where the pages
+        are at hand: in the console. Returns how many were carried out."""
+        if self.waiting is None:
+            return 0
+        done = 0
+        while True:
+            taken = self._take_close()
+            if taken is None:
+                return done
+            key, arguments, summary, origin, scope = taken
+            outcome, detail, result = "accepted", None, None
+            try:
+                did = self.waiting.close(
+                    str(arguments["project"]),
+                    str(arguments["how"]),
+                    self._sections_named(arguments),
+                )
+                result = {
+                    name: did[name]
+                    for name in ("applied", "closed", "set_aside", "left", "how", "sections")
+                }
+                said = (
+                    f"Done: {summary} {did['applied']} applied, {did['closed']} closed "
+                    f"without a change, {did['set_aside']} set aside because their records "
+                    "had changed"
+                    + (f"; {did['left']} still wait." if did["left"] else "; nothing is left.")
+                )
+            except Exception as error:  # noqa: BLE001 - it must end, and say how
+                refused = isinstance(error, REFUSALS)
+                if not refused:
+                    LOG.warning("close_waiting_cases_failed", error=type(error).__name__)
+                detail = (
+                    str(error)
+                    if refused and not isinstance(error, ProjectNotFound)
+                    else "What it was about is no longer there."
+                    if refused
+                    else "It stopped on an error of the platform."
+                )
+                outcome = "failed"
+                said = (
+                    f"The close could not be carried out to its end ({detail}): {summary} "
+                    "What was closed until then stays closed."
+                )
+            with self.sessions.begin() as session:
+                action = session.get(SupervisorAction, key, with_for_update=True)
+                if action is not None:
+                    action.outcome, action.result = outcome, result
+                    action.detail = detail[:600] if detail else None
+            self.conversation.note(said, thread=origin, scope=scope)
+            done += 1
+
+    def _take_close(self) -> tuple[UUID, dict[str, Any], str, str, dict[str, Any] | None] | None:
+        """The oldest accepted close that nobody is at work on, marked as begun."""
+        now = datetime.now(UTC)
+        with self.sessions.begin() as session:
+            for action in session.scalars(
+                select(SupervisorAction)
+                .where(
+                    SupervisorAction.tool == "close_waiting_cases",
+                    SupervisorAction.outcome == "accepted",
+                )
+                .order_by(SupervisorAction.decided_at, SupervisorAction.id)
+                .with_for_update(skip_locked=True)
+            ):
+                state = dict(action.result or {})
+                since = state.get("since")
+                begun = datetime.fromisoformat(since) if isinstance(since, str) else None
+                if state.get("state") == "working" and begun and now - begun < CLOSE_STALE:
+                    continue
+                if state.get("state") not in ("queued", "working"):
+                    continue
+                action.result = {"state": "working", "since": now.isoformat()}
+                run = session.get(SandboxRun, action.run_id) if action.run_id else None
+                data = (run.data or {}) if run else {}
+                return (
+                    action.id,
+                    dict(action.arguments or {}),
+                    action.summary or TOOLS[action.tool].title,
+                    str(data.get("thread", "")),
+                    data.get("scope"),
+                )
+        return None

@@ -533,8 +533,9 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "there, and those decisions stay with the administrator on their pages. What was "
         "applied can be taken back on its page for 30 days. The administrator confirms "
         "it every time, told how many cases wait where; get_inbox says how many wait. "
-        "The answer says what was applied, closed and set aside, and what is left: ask "
-        "again for what is left.",
+        "Once confirmed, in the console or in the chat, it is carried out within a few "
+        "minutes, and the platform says in the conversation what was applied, closed and "
+        "set aside, and what is left: propose it again for what is left.",
         _schema(
             {
                 "project": _PROJECT,
