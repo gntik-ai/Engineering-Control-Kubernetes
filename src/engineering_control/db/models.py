@@ -3320,6 +3320,9 @@ class WorkQueue(UUIDPrimaryKey, Timestamps, Base):
     # Why it is paused, when the platform paused it itself.
     pause_reason: Mapped[str | None] = mapped_column(String(300))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When it was last started or resumed (migration 0123). The items that failed before
+    # were looked at by whoever resumed it: they do not pause it a second time.
+    resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         CheckConstraint("state IN ('draft', 'running', 'paused', 'finished')", name="state"),

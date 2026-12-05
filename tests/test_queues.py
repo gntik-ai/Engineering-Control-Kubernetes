@@ -32,6 +32,7 @@ from engineering_control.db.models import (
     ProjectSection,
     SandboxRun,
     SandboxStep,
+    WorkQueueEntry,
     WorkspaceSource,
 )
 from engineering_control.sandbox.queues import Budgets, Queues
@@ -387,6 +388,41 @@ def test_several_at_once_failures_in_a_row_and_items_that_cannot_start(world: An
     world.queues.advance()
     assert dict(world.states(queue["id"]))["Wrong total"] == "failed"
     world.queues.discard(queue_id)
+
+
+def test_failures_looked_at_before_a_resume_do_not_pause_the_queue_again(world: Any) -> None:
+    queue = world.queue(0, 2, 3)
+    queue_id = UUID(queue["id"])
+    world.queues.start(queue_id)
+    assert world.queues.advance() == 1
+    world.end(0, "failed", "The agent declined.")
+    assert world.queues.advance() == 1
+    world.end(2, "failed", "Out of rounds.")
+    world.queues.advance()
+    assert world.queues.get(queue_id)["state"] == "paused"
+    # The administrator looked at the two and resumed: the next item starts.
+    world.queues.start(queue_id)
+    assert world.queues.advance() == 1
+    assert dict(world.states(queue["id"]))["Wrong total"] == "running"
+    # The second item is taken up again and fails once more while the third runs. Counted
+    # with the failure before the resume, that stopped the queue a second time, and the
+    # items behind were never tried.
+    with world.sessions.begin() as session:
+        entry = (
+            session.query(WorkQueueEntry).filter_by(queue_id=queue_id, item_id=world.items[2]).one()
+        )
+        entry.state = "running"
+        session.get(SandboxRun, entry.run_id).state = "running"
+    world.queues.advance()
+    world.end(2, "failed", "Out of rounds again.")
+    world.queues.advance()
+    going = world.queues.get(queue_id)
+    assert going["state"] == "running" and going["pause_reason"] is None
+    # Two that fail after the resume stop it, as before.
+    world.end(3, "failed", "The tests failed.")
+    world.queues.advance()
+    paused = world.queues.get(queue_id)
+    assert paused["state"] == "paused" and "2 items in a row failed" in paused["pause_reason"]
 
 
 def test_budgets_hold_back_what_the_platform_starts_by_itself(world: Any) -> None:

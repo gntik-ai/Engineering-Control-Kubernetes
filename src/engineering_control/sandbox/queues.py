@@ -59,6 +59,14 @@ FAILURES_IN_A_ROW: Final = 2
 DAY: Final = timedelta(hours=24)
 
 
+def _since(when: datetime | None, since: datetime | None) -> bool:
+    """Whether something happened at or after a time; yes where either is not known."""
+    if when is None or since is None:
+        return True
+    known = [value if value.tzinfo else value.replace(tzinfo=UTC) for value in (when, since)]
+    return known[0] >= known[1]
+
+
 def _when(value: datetime | None) -> str | None:
     if value is None:
         return None
@@ -683,7 +691,8 @@ class Queues:
                 raise ProjectInvalid("No item of the queue waits to be worked on")
             queue.state = "running"
             queue.pause_reason = None
-            queue.started_at = queue.started_at or datetime.now(UTC)
+            queue.resumed_at = datetime.now(UTC)
+            queue.started_at = queue.started_at or queue.resumed_at
             session.flush()
             return self._detail(session, queue, project)
 
@@ -752,6 +761,13 @@ class Queues:
             )
         return sum(self._advance(queue_id) for queue_id in queue_ids)
 
+    @staticmethod
+    def _ended_at(session: Session, entry: WorkQueueEntry) -> datetime | None:
+        """When an item of a queue ended: when its run did, or when the entry was last
+        written where there is no run to ask."""
+        run = session.get(SandboxRun, entry.run_id) if entry.run_id else None
+        return (run.finished_at if run is not None else None) or entry.updated_at
+
     def _advance(self, queue_id: UUID) -> int:
         with self.sessions.begin() as session:
             row = session.execute(
@@ -800,7 +816,17 @@ class Queues:
                         None,
                     )
                 return 0
-            ended = [entry for entry in entries if entry.state in ("done", "failed")]
+            # What ended since the queue was last started or resumed. What failed before
+            # was looked at by whoever resumed it: counted again, one more failure, even
+            # of the same item taken up again, stopped a queue whose other items had
+            # never been tried.
+            since = queue.resumed_at or queue.started_at
+            ended = [
+                entry
+                for entry in entries
+                if entry.state in ("done", "failed")
+                and _since(self._ended_at(session, entry), since)
+            ]
             if (
                 concluded
                 and len(ended) >= FAILURES_IN_A_ROW

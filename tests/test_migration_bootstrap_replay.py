@@ -101,7 +101,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0120 keeps what happens to a run as it happens, and what was changed for one run.
     # 0121 keeps what a change of one run gives the task it puts into the run.
     # 0122 keeps which failed runs' volumes are kept, and what a project's runs are given.
-    assert (head, parent) == ("0122", "0121")
+    # 0123 keeps when a queue was last started or resumed.
+    assert (head, parent) == ("0123", "0122")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -240,7 +241,10 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert "kept_volumes" in set(inspect(engine).get_table_names())
     given = {c["name"] for c in inspect(engine).get_columns("projects")}
     assert "sandbox_additions" in given
+    assert "resumed_at" in {c["name"] for c in inspect(engine).get_columns("work_queues")}
     command.downgrade(config, parent)
+    assert "resumed_at" not in {c["name"] for c in inspect(engine).get_columns("work_queues")}
+    command.downgrade(config, "0121")
     assert "kept_volumes" not in set(inspect(engine).get_table_names())
     given = {c["name"] for c in inspect(engine).get_columns("projects")}
     assert "sandbox_additions" not in given
