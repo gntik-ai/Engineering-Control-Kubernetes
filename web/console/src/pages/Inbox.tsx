@@ -13,7 +13,7 @@ import {
 import type { ComponentType } from 'react';
 import { apiUrl, useResource, type Inbox, type InboxEntry } from '../api';
 import { LoadError, RefreshButton } from '../parts';
-import { BASE, RouterLink, accountsUrl, queueUrl, reviewUrl } from '../router';
+import { BASE, RouterLink, accountsUrl, connectionsUrl, queueUrl, reviewUrl } from '../router';
 import { Proposal } from '../supervisor';
 
 const plural = (count: number, one: string, many: string) =>
@@ -146,6 +146,17 @@ function shown(entry: InboxEntry): Shown {
         href: entry.run_id ? `${BASE}/run?id=${entry.run_id}` : `${BASE}/supervisor`,
       };
     case 'review_cases':
+      if (entry.page === 'connections') {
+        return {
+          icon: ListChecks,
+          tone: 'neutral',
+          label: 'Needs you',
+          title: `${plural(entry.count, 'case waits', 'cases wait')} for you under Connections of ${entry.project_name}`,
+          detail: `${entry.detail ?? 'What a connection could not settle by itself.'} Nothing of it is applied until you say so.`,
+          action: 'Open the connection',
+          href: entry.project ? connectionsUrl(entry.project, entry.connection_id) : BASE,
+        };
+      }
       return {
         icon: ListChecks,
         tone: 'neutral',

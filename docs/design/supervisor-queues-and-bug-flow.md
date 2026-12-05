@@ -839,6 +839,16 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 
 **On live, the fourth deployment** (image `c0b9c5ab`, at 11:33 UTC on 5 December). The queue was held from 11:20, while #1676 ended its last steps, so that the next bug would take its baseline on the new version; the line was empty and no sandbox worked. The queue was resumed at 11:33, and #1056 started in the same minute; its baseline step ended with "22 path(s) git ignores are there once the baseline has run". #1676 itself ended at 11:18 with a change ready to publish (3 files, 65 lines added, 4 removed): the second run of the series to come that far. One of its three files is the line in the project's Markdown lint settings that the false failure asked for.
 
+**How the second attempt ended** (5 December, 13:21 UTC). All seven bugs of the queue were tried; none waits unstarted any more.
+
+- #1056 (the audit exception for one advisory) ran wholly on the new version: one round of the fix, 56 minutes, and a change ready to publish at 12:29 (2 files, 14 lines added, 1 removed). No false failure followed its fix.
+- #1646 (the audit exception for another advisory) failed at `fix` at 13:08, by the agent's own word: the advisory is gone from the registry, but `pnpm audit` still ends red on five high findings and one critical in other packages, so the bug's acceptance cannot be met by removing the exception alone. Those findings are #2095's, whose fix is done and reviewed but not published. This is the order of the work, not a defect of the platform: #1646 can be taken up when #2095 is merged.
+- The queue did not stop at that one failure: it started #1649 in the same minute. This is the changed rule seen on live.
+- #1649 failed at `reproduce` at 13:21: "The report describes an installation check and its closure but gives no observed failure". By its title, "[Engineering Control verification] GitHub App issue permissions", the issue was written to verify this platform's GitHub App; it carries the bug label and describes no defect of Falcone. The agent on staging said the same ("gives no staging steps, GitHub App permission to verify, or expected result"), and the run stopped, which is the right end for it.
+- With #1646 and #1649 two items in a row had failed since the queue was resumed, and it paused itself at 13:21 with nothing left to start: the rule at work as written.
+
+The series in numbers: seven bugs; three with a change ready to publish (#2094, #1676, #1056); one whose fix is done and reviewed and needs one more round for its test (#2095); one that waits for that fix (#1646); one an agent declined (#1007); one that is no bug (#1649). Nothing was published, so the path after publication (Q10: GitHub's checks, merge only when green, deployment, the check on staging, closing the issue) is still unseen in this series.
+
 **What the test found that is not the platform's to change.**
 
 - **The project's test commands name a directory that is gone.** Every run of Falcone starts with "1 of 10 test commands fail before anything is changed: `pnpm --dir apps/web-console test`". Falcone retired `apps/web-console` on 20 November ("Move console runtime configuration and retire the legacy app"); the console's unit tests are in `apps/web-console-next` now. The command comes from the project's manifest in `gntik-ai/engineering-control`, which this work does not change. Until it is corrected there, no run executes the console's unit tests, and the failure is taken as the state before the change.
@@ -848,6 +858,9 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 **What waits for the administrator.**
 
 - To publish the change of #1676 or discard it. It holds a line in `.markdownlint-cli2.jsonc` that the bug does not need (above); the line does no harm.
+- To publish the change of #1056 or discard it.
+- #1646, once #2095 is merged: it can be queued again then.
+- #1649: to close it on GitHub or take the bug label off it. By its title it is a verification issue for this platform's GitHub App, not a bug of Falcone, and a queue of open bugs picks it up as long as it is open and labelled so.
 - To publish the change of #2094 or discard it. Published, the platform follows GitHub's checks, merges only when all are green (Q10), deploys to staging, checks there and closes the issue: none of this has been seen in the series yet, since no run came this far before.
 - The supervisor's two requests of 4 December at 22:23 UTC are overtaken and can be rejected: the queue was resumed from the console on 5 December at the administrator's word, and the run of #2095 was taken up from the console.
 - One more round for #2095, so that the test which asks the registry is replaced by one that asserts on the lockfile: the dependency fix is done and reviewed.
@@ -857,6 +870,32 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 - The project's test command for the console (`apps/web-console` is gone) in the manifest.
 - To stop a merge by hand while checks are red, Falcone's `main` has to require its checks on GitHub (Q10).
 - Two approaches the supervisor proposed to remember, from 2 and 4 December, wait in the inbox.
+
+### Q12. Everything that waits under Connections and Organize, closed at one word
+
+**What was asked for** (5 December 2026). Connections and Organize put many cases before the administrator every day, and they are hard to keep track of. The supervisor is to be able, when it is asked, to close everything that waits in these two sections, for instance when a campaign of bugs or issues is decided.
+
+**What waits there.** A case is something a run could not settle by itself: where an issue belongs, which Epic a User Story is under, whether a part of the documentation is covered, a link, a text or a missing record a connection proposes. Each waits on its page with what was proposed and why it was not applied. On 5 December Falcone held 287 cases under its connection with falcone-serverless, and falcone-serverless 61 under Organize, Epics and User Stories, and 41 under Coverage.
+
+**The tool.** The supervisor has `close_waiting_cases`, for one project, for Connections, Organize (which holds Coverage) or both. It says how:
+
+| How | What is applied | Every other case |
+| --- | --- | --- |
+| `agreed` (the supervisor uses this unless told otherwise) | What two models proposed alike, where that adds or corrects: an issue put under a User Story, a User Story under an Epic, a link, a text or a missing record of a connection, a written draft that nothing spoke against | Closed without changing a record |
+| `proposed` | Also what one model alone proposed and nothing spoke against. For a connection this is its page's "Accept all as proposed"; for a page of Organize it adds the drafts its own group button makes | Closed without changing a record |
+| `leave` | Nothing | Closed without changing a record |
+
+**What it never does, however it is asked.** It takes no link off, closes or retires no record, takes none away, splits none, and writes nothing to GitHub. A case that proposes one of these is closed by keeping what is there. Those decisions stay with the administrator on the pages, which keep their own buttons for them. What the administrator took back once is not applied again by it. A case whose records changed since it was proposed is set aside, as on its page.
+
+**Closed without changing a record** means the page's own answer that keeps things as they are: "leave", "keep", or dismissing a connection's proposal. A part of the documentation in doubt is left in doubt (Coverage's answer to a part gained "leave" for this). The case leaves the list; the next run of the page may bring it back if the records still give reason for it.
+
+**It is confirmed every time, in the console.** The tool cannot be set to run at the supervisor's own word. What the administrator is asked says how many cases wait on which page and with which connection, what will be applied and what will not. The confirmation is carried out by the console only: confirmed from the chat it is refused and goes on waiting, because the pages' own code does the work and lives in the console. Each case is answered through its page's own answer, one by one, so everything a page checks is checked, and what was applied can be taken back there for 30 days. What the word did is said in the conversation: how many applied, closed, set aside, and how many are left if the time (ten minutes) ran out.
+
+**The inbox** now holds a line for each connection with cases that wait, beside the lines for Organize and Coverage, so the supervisor and the administrator read the same counts before the word is given.
+
+**This is narrower than what was first told to the administrator** in two points. Cases that close a record or take a link off are not "accepted as proposed": they are closed unchanged, by the standing rule that what removes or closes stays the administrator's. And the tool is not "off until turned on": it is there for the supervisor at once, and each use waits for the confirmation.
+
+**Not closed by it:** the proposals in the planning tables, the planning reviews, changes, and services that were replaced or carried. They are not in the two sections that were named.
 
 ## Order, and what each phase needs from the administrator
 
@@ -874,6 +913,7 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 | Q9 | Nothing | The volumes of at most four failed runs for a day (10 GiB each at most); no model is asked |
 | Q10 | Nothing: merging what is green is on for every project until its administrator turns it off. To stop a merge by hand, the branch has to require its checks on GitHub | One more question to GitHub each time a run looks at a pull request's checks; no model is asked |
 | Q11 | The start of the queue the supervisor made, and every publication of a change | The agents' steps of the series: about four hours of the ChatGPT subscription on 4 December, some two hours and twenty minutes of them on rounds the platform's own check asked for wrongly (two of #2095, one of #2094) |
+| Q12 | The confirmation of each use, in the console | Nothing: no model is asked |
 | L0 | Nothing | Nothing |
 | L1 | Nothing | Nothing: the same calls, in order |
 | L2 | Nothing | Nothing |

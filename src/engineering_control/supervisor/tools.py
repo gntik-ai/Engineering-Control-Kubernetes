@@ -23,7 +23,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -121,7 +121,11 @@ def shared_settings() -> dict[str, str]:
 
 ISSUE_CHARACTERS: Final = 6_000
 LOG_CHARACTERS: Final = 6_000
+if TYPE_CHECKING:
+    from engineering_control.dashboard.waiting_cases import WaitingCases
+
 REFUSALS: Final = (ProjectInvalid, ProjectConflict, ProjectNotFound)
+CONSOLE_ONLY: Final = "This one is confirmed in the console: it cannot be carried out from here."
 
 
 @dataclass(frozen=True)
@@ -208,8 +212,12 @@ class Toolbox:
         queues: Queues | None = None,
         github: GitHubApp | None = None,
         operations: Operations | None = None,
+        waiting: WaitingCases | None = None,
     ) -> None:
         self.operations = operations
+        # What closes the cases that wait under Connections and Organize. Only the
+        # console has it: there the administrator's confirmation carries it out.
+        self.waiting = waiting
         self.sessions = sessions
         self.projects = projects
         self.sections = sections
@@ -1005,11 +1013,27 @@ class Toolbox:
         """The cases the runs of Organize and Coverage put before the administrator:
         one entry for each page of a project that holds some. They wait and stop
         nothing, so they come last."""
-        from engineering_control.dashboard import organize_auto
+        from engineering_control.dashboard import organize_auto, waiting_cases
 
         found = []
         with self.sessions() as db:
             for record in self.projects.active():
+                # A connection's cases are said once, with the project that began it.
+                for entry in waiting_cases.counted(db, record.id)["by_connection"]:
+                    if entry["owner"] != record.name:
+                        continue
+                    found.append(
+                        {
+                            "kind": "review_cases",
+                            "project": record.name,
+                            "project_name": record.display_name,
+                            "section": None,
+                            "count": entry["cases"],
+                            "page": "connections",
+                            "connection_id": entry["id"],
+                            "detail": f"What the connection with {entry['peer']} could not settle.",
+                        }
+                    )
                 for page, count in organize_auto.waiting(db, record.id).items():
                     if count:
                         found.append(
@@ -1044,6 +1068,40 @@ class Toolbox:
         ):
             raise ProjectInvalid("Say why: a reason is required")
         project = arguments.get("project")
+        if name == "close_waiting_cases":
+            from engineering_control.dashboard import waiting_cases
+
+            manner = str(arguments.get("how"))
+            if manner not in waiting_cases.HOWS:
+                raise ProjectInvalid("Say how: agreed, proposed or leave.")
+            closing_in = self._sections_named(arguments)
+            with self.sessions() as db:
+                about = active_project(db, str(project))
+                found = waiting_cases.counted(db, about.id)
+            if not sum(found[section] for section in closing_in):
+                raise ProjectInvalid(
+                    f"Nothing waits for the administrator under {' and '.join(closing_in)} "
+                    f"of {about.name}."
+                )
+            shown = {
+                **found,
+                "pages": found["pages"] if "organize" in closing_in else {},
+                "by_connection": found["by_connection"] if "connections" in closing_in else [],
+            }
+            does = {
+                "agreed": "What two models proposed alike, and that adds or corrects, is "
+                "applied; every other case is closed without changing a record.",
+                "proposed": "What a case proposes is applied, also where one model alone "
+                "proposed it and nothing spoke against it; every other case is closed "
+                "without changing a record.",
+                "leave": "Nothing is applied: every case is closed without changing a record.",
+            }[manner]
+            return Intent(
+                f"Close what waits for you in {about.name}: {waiting_cases.said(shown)}. "
+                f"{does} No link is taken off, no record closed or taken away, nothing "
+                "written to GitHub.",
+                project=about.name,
+            )
         if name == "remember_approach":
             lesson = self.learning.approach(arguments)
             return Intent(
@@ -1648,7 +1706,26 @@ class Toolbox:
             if isinstance(arguments.get(key), str) and arguments[key].strip()
         }
 
+    @staticmethod
+    def _sections_named(arguments: dict[str, Any]) -> tuple[str, ...]:
+        from engineering_control.dashboard import waiting_cases
+
+        named = arguments.get("sections") or list(waiting_cases.SECTIONS)
+        if not isinstance(named, list) or any(s not in waiting_cases.SECTIONS for s in named):
+            raise ProjectInvalid("Name Connections, Organize or both.")
+        return tuple(section for section in waiting_cases.SECTIONS if section in named)
+
     def _perform(self, name: str, arguments: dict[str, Any], run_id: UUID | None = None) -> Any:
+        if name == "close_waiting_cases":
+            if self.waiting is None:
+                raise ProjectConflict(CONSOLE_ONLY)
+            did = self.waiting.close(
+                str(arguments["project"]), str(arguments["how"]), self._sections_named(arguments)
+            )
+            return {
+                key: did[key]
+                for key in ("applied", "closed", "set_aside", "left", "how", "sections")
+            }
         if name == "report_bug":
             # Kept here and queued: the worker that writes to GitHub creates the issue,
             # with the bug label and the severity, within half a minute.
@@ -2044,7 +2121,11 @@ class Toolbox:
                 raise ProjectNotFound(str(action_id))
             if action.outcome != "pending":
                 raise ProjectConflict("That has already been decided")
+            if accept and action.tool == "close_waiting_cases" and self.waiting is None:
+                # Refused before anything is written: the proposal goes on waiting.
+                raise ProjectConflict(CONSOLE_ONLY)
             summary = action.summary or TOOLS[action.tool].title
+            tool = action.tool
             action.decided_at = datetime.now(UTC)
             action.decided_via = via[:16]
             if not accept:
@@ -2079,8 +2160,16 @@ class Toolbox:
                 "action": summary,
                 "result": action.result,
             }
-        if origin and row.get("result"):
-            said += " " + _text(row["result"])[:900]
+        did = row.get("result")
+        if tool == "close_waiting_cases" and isinstance(did, dict):
+            # Said in words, wherever it was asked: both read what the word did.
+            said += (
+                f" Done: {did['applied']} applied, {did['closed']} closed without a change"
+                f", {did['set_aside']} set aside because their records had changed"
+                + (f"; {did['left']} still wait." if did["left"] else "; nothing is left.")
+            )
+        elif origin and did:
+            said += " " + _text(did)[:900]
         self.conversation.note(said, thread=origin, scope=original_scope)
         if row["outcome"] == "failed":
             raise ProjectConflict(str(row["detail"]))

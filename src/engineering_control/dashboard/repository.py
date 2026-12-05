@@ -68,6 +68,7 @@ from engineering_control.dashboard.signals import Signals
 from engineering_control.dashboard.staging import Staging
 from engineering_control.dashboard.structure import Structure
 from engineering_control.dashboard.suspect_measures import SuspectMeasures
+from engineering_control.dashboard.waiting_cases import WaitingCases
 from engineering_control.dashboard.weighing_measures import WeighingMeasures
 from engineering_control.dashboard.without_asking import WithoutAsking
 from engineering_control.dashboard.workspace_import import WorkspaceImports
@@ -288,6 +289,13 @@ class DashboardRepository:
             conversation=self.conversation,
             queues=self.queues,
             operations=self.operations,
+            waiting=WaitingCases(
+                self.sessions,
+                self.connections,
+                self.organize_issues,
+                self.organize_epics,
+                self.coverage,
+            ),
         )
 
     async def ping(self) -> bool:

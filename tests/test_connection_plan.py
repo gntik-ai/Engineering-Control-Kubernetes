@@ -744,3 +744,70 @@ def test_what_changed_since_it_was_proposed_is_set_aside_and_what_came_later_wai
             assert story.description == "Changed by hand since."
     finally:
         client.close()
+
+
+@pytest.mark.parametrize(
+    ("how", "applied", "closed", "lists"),
+    [
+        ("agreed", 1, 2, {"needs_you": 0, "done": 3, "created": 0}),
+        ("proposed", 3, 0, {"needs_you": 0, "done": 4, "created": 1}),
+        ("leave", 0, 3, {"needs_you": 0, "done": 2, "created": 0}),
+    ],
+)
+def test_all_that_waits_is_closed_and_what_is_applied_follows_the_word_given(
+    tmp_path: Path, monkeypatch: Any, how: str, applied: int, closed: int, lists: dict[str, int]
+) -> None:
+    from engineering_control.dashboard.waiting_cases import WaitingCases
+
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        ids = seed(repo, monkeypatch)
+        assert post(client, "review-settings", **SAVE).status_code == 200
+        key = connect(client, repo)
+        path = f"{F}/{key}"
+        assert write(client, path + "/carry-out").status_code == 200
+        check(repo, Two(SAYS))
+        waiting = WaitingCases(
+            repo.sessions,
+            repo.connections,
+            repo.organize_issues,
+            repo.organize_epics,
+            repo.coverage,
+        )
+        before = waiting.waiting("falcone")
+        assert before["connections"] == 3 and before["by_connection"][0]["id"] == key
+        waits = {line["case"]: line["doubt"] for line in lines(client, path, "needs_you")}
+        assert waits == {"link": 0.8, "missing": 0.8, "text": 0.3}
+        # Only Organize: nothing of the connection is touched.
+        did = waiting.close("falcone", "leave", ("organize",))
+        assert (did["applied"], did["closed"], did["after"]["connections"]) == (0, 0, 3)
+        # What both models proposed alike is applied when what is agreed is asked for, as
+        # if it were accepted alone; everything, when what was proposed is asked for. What
+        # is not applied is dismissed, which changes no record.
+        did = waiting.close("falcone", how)
+        assert {name: did[name] for name in ("applied", "closed", "set_aside", "left")} == {
+            "applied": applied,
+            "closed": closed,
+            "set_aside": 0,
+            "left": 0,
+        }
+        assert did["after"]["connections"] == 0
+        assert client.get(path + "/plan").json()["lists"] == lists
+        with repo.sessions() as db:
+            story = db.get(ProjectUserStory, UUID(ids["Run a function on a schedule"]))
+            rewritten = story.title == "Run a function on a cron schedule"
+            assert rewritten == (how != "leave")
+            made = db.scalars(
+                select(WorkspaceCandidate).where(WorkspaceCandidate.origin == "connection")
+            ).all()
+            assert len(made) == (1 if how == "proposed" else 0)
+        # What was applied can be undone as before. What the administrator took back
+        # waits again, and is not applied a second time at this word: it is closed.
+        undone = 0
+        for line in lines(client, path, "done"):
+            undone += write(client, f"{path}/lines/{line['id']}/undo").status_code == 200
+        assert undone and waiting.waiting("falcone")["connections"] == undone
+        did = waiting.close("falcone", "proposed", ("connections",))
+        assert (did["applied"], did["closed"], did["after"]["connections"]) == (0, undone, 0)
+    finally:
+        client.close()

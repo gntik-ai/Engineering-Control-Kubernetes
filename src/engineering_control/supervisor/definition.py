@@ -517,6 +517,44 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         modes=MODES,
     ),
     Tool(
+        "close_waiting_cases",
+        "operate",
+        "Close what waits under Connections and Organize",
+        "Close every case that waits for the administrator in a project under Connections, "
+        "under Organize (which holds Coverage), or both: what the runs could not settle by "
+        "themselves. Only when the administrator asked for it, for instance before a "
+        "campaign of bugs or issues starts. how says what is done with each case. agreed: "
+        "what two models proposed alike, and that adds or corrects, is applied, and every "
+        "other case is closed without changing a record. proposed: what one model alone "
+        "proposed is applied too, where nothing spoke against it. leave: nothing is "
+        "applied, every case is closed unchanged. Use agreed unless the administrator "
+        "said otherwise. In none of them is a link taken off, a record closed or taken "
+        "away, or anything written to GitHub: such a case is closed by keeping what is "
+        "there, and those decisions stay with the administrator on their pages. What was "
+        "applied can be taken back on its page for 30 days. The administrator confirms "
+        "it every time, told how many cases wait where; get_inbox says how many wait. "
+        "The answer says what was applied, closed and set aside, and what is left: ask "
+        "again for what is left.",
+        _schema(
+            {
+                "project": _PROJECT,
+                "sections": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["connections", "organize"]},
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "uniqueItems": True,
+                    "description": "Which sections. Both where it is left out.",
+                },
+                "how": {"type": "string", "enum": ["agreed", "proposed", "leave"]},
+                "reason": _REASON,
+            },
+            ("project", "how", "reason"),
+        ),
+        "confirm",
+        ("confirm",),
+    ),
+    Tool(
         "pause_queue",
         "operate",
         "Pause a queue",

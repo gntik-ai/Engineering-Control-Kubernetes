@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -966,15 +966,27 @@ class Connections:
                 return {"id": str(entry.id), "state": "skipped", "detail": problem}
             return {"id": str(entry.id), "state": entry.state}
 
-    def answer_all(self, name: str, key: UUID, through: datetime) -> dict[str, int]:
+    def answer_all(
+        self,
+        name: str,
+        key: UUID,
+        through: datetime,
+        *,
+        accept: Callable[[OrganizeLine], bool] | None = None,
+    ) -> dict[str, int]:
         """Everything under Needs you that was there at ``through``, accepted as it was
         proposed, as if each were accepted alone: a case whose records changed since it
         was proposed is set aside and says so, and so is one about a text this same word
-        rewrote. Some at a time: what is left is said, and asked for again."""
+        rewrote. Some at a time: what is left is said, and asked for again.
+
+        With ``accept``, only the cases it says yes to are accepted; the others are
+        dismissed as if each were dismissed alone, which changes no record."""
         through = through.astimezone(UTC)
         if through > datetime.now(UTC):
             raise ProjectInvalid("Use the time this connection's lists were read")
         found = {"accepted": 0, "set_aside": 0, "left": 0, "newer": 0}
+        if accept is not None:
+            found["dismissed"] = 0
         with self.sessions.begin() as db:
             p = active_project(db, name)
             row = _get(db, p.id, key, lock=True)
@@ -1027,6 +1039,15 @@ class Connections:
                 problem = None
                 if f is None or f.status != "pending" or f.fingerprint != action.get("version"):
                     problem = "The records changed since this was proposed."
+                elif accept is not None and not accept(entry):
+                    try:
+                        with db.begin_nested():
+                            _decide(db, p, row, peer, f, False, catalogs)
+                    except (ProjectConflict, ProjectInvalid, KeyError) as changed:
+                        problem = str(changed) or "It could not be dismissed."
+                    else:
+                        found["dismissed"] += 1
+                        continue
                 elif rewritten & {f.source_id, f.target_id}:
                     problem = "Its text was rewritten by another case accepted with it."
                 else:
@@ -1047,7 +1068,10 @@ class Connections:
                 db,
                 row,
                 f"Accepted all that waited: {found['accepted']} accepted, "
-                f"{found['set_aside']} set aside.",
+                f"{found['set_aside']} set aside."
+                if accept is None
+                else f"Closed all that waited: {found['accepted']} accepted, "
+                f"{found['dismissed']} dismissed, {found['set_aside']} set aside.",
             )
             return found
 

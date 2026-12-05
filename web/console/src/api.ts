@@ -742,8 +742,10 @@ export interface InboxEntry {
     | 'unrouted'
     | 'undecided'
     | 'review_cases';
-  /** For cases a run of Organize or Coverage put before the administrator: the page. */
-  page?: 'organize' | 'coverage';
+  /** For cases a run of Organize or Coverage, or a connection, put before the
+   *  administrator: the page, and the connection. */
+  page?: 'organize' | 'coverage' | 'connections';
+  connection_id?: string;
   /** For a lane of calls that stands still: its name, and what is wrong with it. */
   lane?: string;
   still?: 'emptied' | 'out_long' | 'closed' | 'grows';

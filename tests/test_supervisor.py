@@ -845,3 +845,88 @@ def test_an_import_keeps_the_supervisors_section_unless_a_label_decides(world: A
         section.labels = ["enhancement"]
     moved = imported(("enhancement",))
     assert moved["section"]["key"] == "enhancement" and moved["routed_by"] == "label"
+
+
+async def test_what_waits_under_organize_is_closed_at_the_administrators_word(world: Any) -> None:
+    from engineering_control.dashboard.waiting_cases import WaitingCases
+    from engineering_control.db.models import OrganizeLine, OrganizeRun
+    from engineering_control.supervisor.tools import CONSOLE_ONLY
+    from tests.test_waiting_cases import STORY, _Connections, _Page, _place
+
+    world.account("claude one", "claude")
+    run_id, token = await world.running_turn("Close what waits, a campaign of bugs starts.")
+    ask = {"project": "falcone-workflow", "how": "agreed", "reason": "A campaign starts."}
+    text, _ = world.call(run_id, token, "close_waiting_cases", **ask)
+    assert text.startswith("Refused: Nothing waits for the administrator under connections and")
+    with world.sessions.begin() as db:
+        project = db.query(ProjectRecord).filter_by(name="falcone-workflow").one().id
+        run = OrganizeRun(project_id=project, kind="stories_issues", state="complete")
+        db.add(run)
+        db.flush()
+        for action in (_place("settled"), _place("differ")):
+            db.add(
+                OrganizeLine(
+                    run_id=run.id,
+                    project_id=project,
+                    listed="needs_you",
+                    state="open",
+                    case=action["stands"],
+                    subject_kind="issues",
+                    candidates=[{"id": STORY}],
+                    doubt=0.5,
+                    action=action,
+                )
+            )
+    # It says how, and only in a way it knows.
+    text, _ = world.call(run_id, token, "close_waiting_cases", **{**ask, "how": "all"})
+    assert text.startswith("Refused:")
+    text, _ = world.call(
+        run_id, token, "close_waiting_cases", **{**ask, "sections": ["connections"]}
+    )
+    assert text.startswith("Refused: Nothing waits for the administrator under connections of")
+    # It is never done at the supervisor's own word: the administrator is told how many
+    # cases wait where, and what will and will not be done.
+    text, _ = world.call(run_id, token, "close_waiting_cases", **ask)
+    assert text.startswith("Not done:") and "confirm this kind of action yourself" in text
+    (waits,) = world.toolbox.pending()
+    assert waits["summary"] == (
+        "Close what waits for you in falcone-workflow: 2 under Organize, User Stories and "
+        "Issues. What two models proposed alike, and that adds or corrects, is applied; "
+        "every other case is closed without changing a record. No link is taken off, no "
+        "record closed or taken away, nothing written to GitHub."
+    )
+    # Where the pages are not at hand it cannot be confirmed, and it goes on waiting.
+    with pytest.raises(ProjectConflict, match="confirmed in the console"):
+        world.toolbox.decide(UUID(waits["action_id"]), accept=True, via="chat")
+    assert CONSOLE_ONLY.startswith("This one is confirmed in the console")
+    assert [entry["action_id"] for entry in world.toolbox.pending()] == [waits["action_id"]]
+    page = _Page(world.sessions)
+    world.toolbox.waiting = WaitingCases(
+        world.sessions,
+        _Connections(world.sessions),  # type: ignore[arg-type]
+        page,  # type: ignore[arg-type]
+        page,  # type: ignore[arg-type]
+        page,  # type: ignore[arg-type]
+    )
+    done = world.toolbox.decide(UUID(waits["action_id"]), accept=True, via="console")
+    assert done["outcome"] == "accepted"
+    assert done["result"] == {
+        "applied": 1,
+        "closed": 1,
+        "set_aside": 0,
+        "left": 0,
+        "how": "agreed",
+        "sections": ["connections", "organize"],
+    }
+    assert [choice for choice, _ in page.asked] == ["story", "leave"]
+    assert world.toolbox.pending() == []
+    # Both read in the conversation what the word did.
+    note = [m["text"] for m in world.conversation.listing()["items"] if m["role"] == "platform"]
+    assert note[-1].startswith("The administrator accepted the supervisor's proposal: Close what")
+    assert note[-1].endswith(
+        "Done: 1 applied, 1 closed without a change, 0 set aside because their records "
+        "had changed; nothing is left."
+    )
+    # Nothing waits any more: a further word is refused, and nothing is proposed.
+    text, _ = world.call(run_id, token, "close_waiting_cases", **ask)
+    assert text.startswith("Refused: Nothing waits")

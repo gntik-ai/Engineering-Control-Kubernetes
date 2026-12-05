@@ -370,6 +370,45 @@ def test_a_run_says_how_much_of_the_documentation_the_plan_covers(
         client.close()
 
 
+def test_a_doubt_is_left_to_stand_and_all_that_waits_is_closed_at_one_word(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from engineering_control.dashboard.waiting_cases import WaitingCases
+
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        ready(repo, monkeypatch)
+        documents(repo)
+        assert post(client, "review-settings", **SAVE).status_code == 200
+        assert post(client, "coverage/runs").status_code == 200
+        carried(repo, Readers(SAID, WRITES), repo.coverage)
+        needs = {line["case"]: line for line in lines(client, "needs_you")}
+        assert set(needs) == {"differ", "draft_epic"}
+        waiting = WaitingCases(
+            repo.sessions,
+            repo.connections,
+            repo.organize_issues,
+            repo.organize_epics,
+            repo.coverage,
+        )
+        name = "falcone"
+        assert waiting.waiting(name)["pages"]["coverage"] == 2
+        before = parts(client)["Retention"]
+        # Only what two models agreed on: neither case is that, so both are closed and
+        # nothing is said of the part or made of the draft.
+        did = waiting.close(name, "agreed")
+        assert (did["applied"], did["closed"], did["left"]) == (0, 2, 0)
+        assert lines(client, "needs_you") == [] and did["after"]["organize"] == 0
+        after = parts(client)["Retention"]
+        assert (after["state"], after["covered_by"]) == (before["state"], before["covered_by"])
+        with repo.sessions() as db:
+            assert not db.scalars(
+                select(ProjectEpic.title).where(ProjectEpic.title == "Quotas")
+            ).all()
+    finally:
+        client.close()
+
+
 def test_connected_documentation_and_documents_that_change(
     tmp_path: Path, monkeypatch: Any
 ) -> None:

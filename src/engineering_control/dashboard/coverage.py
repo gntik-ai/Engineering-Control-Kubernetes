@@ -1184,8 +1184,10 @@ class CoverageRun:
         self, name: str, key: UUID, choice: str, record: UUID | None = None
     ) -> dict[str, str]:
         """The administrator's answer to a case. Of a part in doubt: a record covers it
-        (``covered``), nothing does (``none``), or it is not about the product
-        (``other``). Of what was written: make it (``make``) or leave it (``leave``).
+        (``covered``), nothing does (``none``), it is not about the product (``other``),
+        or the doubt is left to stand (``leave``): nothing is said of the part, and it
+        is not asked about again while its texts stay as they are. Of what was written:
+        make it (``make``) or leave it (``leave``).
         Of a record whose part is gone: keep it (``keep``) or take it away
         (``take_away``)."""
         with self.sessions() as db:
@@ -1198,7 +1200,7 @@ class CoverageRun:
             run_key, said = line.run_id, list(line.said or [])
         op = str(action.get("op"))
         allowed = {
-            "cover": ("covered", "none", "other"),
+            "cover": ("covered", "none", "other", "leave"),
             "make": ("make", "leave"),
             "orphaned": ("keep", "take_away"),
         }.get(op, ())
@@ -1215,7 +1217,7 @@ class CoverageRun:
                     part = (
                         db.get(DocPart, UUID(str(action["about"]))) if action.get("own") else None
                     )
-                    if part is not None:
+                    if part is not None and choice != "leave":
                         chosen = offered.get(str(record)) if record else None
                         if choice == "other":
                             part.said, part.state, part.covered_by = "other", "other", []
