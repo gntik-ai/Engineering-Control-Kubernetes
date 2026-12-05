@@ -837,6 +837,8 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 
 **What was changed.** When the baseline has run, the platform writes down what git ignores in the checkout (a wholly ignored folder as one name). Before it runs the project's tests after a change, it moves out of the checkout what git ignores and was not there then, and returns it when the tests have run: a later step finds what an agent built for the bug's test. What an installation makes (`node_modules`, a virtual environment, `vendor`, `target`) is never moved, since a change may need what was installed for it. The step's log names what was set aside. A run whose baseline was taken before this deployment is not touched. The same holds for the flows that test and scan in one step.
 
+**On live, the fourth deployment** (image `c0b9c5ab`, at 11:33 UTC on 5 December). The queue was held from 11:20, while #1676 ended its last steps, so that the next bug would take its baseline on the new version; the line was empty and no sandbox worked. The queue was resumed at 11:35. #1676 itself ended at 11:18 with a change ready to publish (3 files, 65 lines added, 4 removed): the second run of the series to come that far. One of its three files is the line in the project's Markdown lint settings that the false failure asked for.
+
 **What the test found that is not the platform's to change.**
 
 - **The project's test commands name a directory that is gone.** Every run of Falcone starts with "1 of 10 test commands fail before anything is changed: `pnpm --dir apps/web-console test`". Falcone retired `apps/web-console` on 20 November ("Move console runtime configuration and retire the legacy app"); the console's unit tests are in `apps/web-console-next` now. The command comes from the project's manifest in `gntik-ai/engineering-control`, which this work does not change. Until it is corrected there, no run executes the console's unit tests, and the failure is taken as the state before the change.
@@ -845,8 +847,9 @@ Done when: nothing in the code asks a model without a ticket (a test fails if so
 
 **What waits for the administrator.**
 
+- To publish the change of #1676 or discard it. It holds a line in `.markdownlint-cli2.jsonc` that the bug does not need (above); the line does no harm.
 - To publish the change of #2094 or discard it. Published, the platform follows GitHub's checks, merges only when all are green (Q10), deploys to staging, checks there and closes the issue: none of this has been seen in the series yet, since no run came this far before.
-- To resume the queue: the supervisor asked for the confirmation on 4 December at 22:23 UTC. Its other request of that time, to take the run of #2095 up held, was overtaken when the run was taken up from the console.
+- The supervisor's two requests of 4 December at 22:23 UTC are overtaken and can be rejected: the queue was resumed from the console on 5 December at the administrator's word, and the run of #2095 was taken up from the console.
 - One more round for #2095, so that the test which asks the registry is replaced by one that asserts on the lockfile: the dependency fix is done and reviewed.
 - A draft Engineering Control issue of the supervisor's ("check.reproduction counts a test that cannot reach the network as the bug's failure…"). What it describes was fixed and deployed an hour later; rejecting it discards it.
 - The severity of #2094 and #2095.
