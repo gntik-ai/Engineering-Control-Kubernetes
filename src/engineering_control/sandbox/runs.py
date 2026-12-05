@@ -62,6 +62,7 @@ from engineering_control.engine.builtin import (
     kind_of,
 )
 from engineering_control.engine.catalogue import REVIEW_TASKS, TASKS
+from engineering_control.engine.catalogue import budget as flow_budget
 from engineering_control.engine.document import Document, FlowInvalid, parse
 from engineering_control.engine.library import (
     document_in_force,
@@ -1969,8 +1970,38 @@ class Runs:
             for row in session.scalars(select(KeptVolume).where(KeptVolume.claim == claim)):
                 session.delete(row)
 
-    @staticmethod
-    def _taking_up(session: Session, run: SandboxRun) -> dict[str, Any]:
+    def _spent_still(self, session: Session, run: SandboxRun) -> bool:
+        """Whether a run that ended over what its flow allows would end so again at
+        once. Counted as it would be counted when it is taken up: without the time it
+        lay failed, and without the time it waited for the administrator."""
+        started = self._started_with(session, run)
+        if started is None:
+            return True
+        minutes = flow_budget("minutes", started.budgets)
+        ended = _aware(run.finished_at) if run.finished_at else datetime.now(UTC)
+        if minutes is not None and self._minutes(session, run, ended) > minutes:
+            return True
+        used = session.scalars(
+            select(SandboxStep.usage).where(
+                SandboxStep.run_id == run.id, SandboxStep.usage.is_not(None)
+            )
+        ).all()
+        tokens = flow_budget("tokens", started.budgets)
+        if tokens is not None and sum(int((e or {}).get("tokens") or 0) for e in used) > tokens:
+            return True
+        dollars = flow_budget("dollars", started.budgets)
+        if dollars is not None:
+            cost = 0.0
+            for entry in used:
+                try:
+                    cost += float((entry or {}).get("cost") or 0)
+                except (TypeError, ValueError):
+                    continue
+            if cost > dollars:
+                return True
+        return False
+
+    def _taking_up(self, session: Session, run: SandboxRun) -> dict[str, Any]:
         """Whether a run that failed can be taken up again where it failed: at which
         task, until when its volume is kept, and why not where it cannot."""
         no = {"can": False, "why_not": None, "at": None, "until": None, "times": 0}
@@ -1995,7 +2026,7 @@ class Runs:
         why_not = None
         if data.get("evaluation"):
             why_not = "A run of the Lab is tried again as a case of its evaluation."
-        elif run.outcome in NOT_TAKEN_UP:
+        elif run.outcome in NOT_TAKEN_UP and self._spent_still(session, run):
             why_not = (
                 f"It would end the same way: {NOT_TAKEN_UP[str(run.outcome)]}. Start the "
                 "work again, or change the flow first."
@@ -2854,43 +2885,45 @@ class Runs:
         a batch at a provider is left out: the run did nothing then, and a batch may
         take hours. So is the time it lay failed, and the time it waited for the
         administrator."""
-        now = datetime.now(UTC)
         with self.sessions() as session:
             run = session.get(SandboxRun, run_id)
-            if run is None or run.started_at is None:
-                return 0
-            waited = 0.0
-            for handed, made, ended in session.execute(
-                select(ModelBatch.submitted_at, ModelBatch.created_at, ModelBatch.ended_at).where(
-                    ModelBatch.run_id == run_id, ModelBatch.state != "failed"
-                )
-            ):
-                since = max(_aware(handed or made), _aware(run.started_at))
-                waited += max(
-                    0.0, (_aware(ended) if ended else now).timestamp() - since.timestamp()
-                )
-            # Nor is the time a run lay failed before it was taken up again.
-            waited += float((run.data or {}).get("lay_failed") or 0)
-            # Nor the time it waited for the administrator's word: a change that waits a
-            # night to be published has not been at work for a night.
-            asked: datetime | None = None
-            for kind, at in session.execute(
-                select(RunEvent.kind, RunEvent.created_at)
-                .where(
-                    RunEvent.run_id == run_id,
-                    RunEvent.kind.in_(("waits", "decided", "finished")),
-                )
-                .order_by(RunEvent.created_at, RunEvent.id)
-            ):
-                if kind == "waits":
-                    asked = asked or _aware(at)
-                elif asked is not None:
-                    waited += max(0.0, (_aware(at) - asked).total_seconds())
-                    asked = None
-            if asked is not None and run.state == "waiting":
-                waited += max(0.0, (now - asked).total_seconds())
-            took = (now - _aware(run.started_at)).total_seconds() - waited
-            return int(max(0.0, took) // 60)
+            return self._minutes(session, run, datetime.now(UTC)) if run is not None else 0
+
+    @staticmethod
+    def _minutes(session: Session, run: SandboxRun, now: datetime) -> int:
+        """The minutes the run was under way until ``now``."""
+        if run.started_at is None:
+            return 0
+        waited = 0.0
+        for handed, made, ended in session.execute(
+            select(ModelBatch.submitted_at, ModelBatch.created_at, ModelBatch.ended_at).where(
+                ModelBatch.run_id == run.id, ModelBatch.state != "failed"
+            )
+        ):
+            since = max(_aware(handed or made), _aware(run.started_at))
+            waited += max(0.0, (_aware(ended) if ended else now).timestamp() - since.timestamp())
+        # Nor is the time a run lay failed before it was taken up again.
+        waited += float((run.data or {}).get("lay_failed") or 0)
+        # Nor the time it waited for the administrator's word: a change that waits a
+        # night to be published has not been at work for a night.
+        asked: datetime | None = None
+        for kind, at in session.execute(
+            select(RunEvent.kind, RunEvent.created_at)
+            .where(
+                RunEvent.run_id == run.id,
+                RunEvent.kind.in_(("waits", "decided", "finished")),
+            )
+            .order_by(RunEvent.created_at, RunEvent.id)
+        ):
+            if kind == "waits":
+                asked = asked or _aware(at)
+            elif asked is not None:
+                waited += max(0.0, (_aware(at) - asked).total_seconds())
+                asked = None
+        if asked is not None and run.state == "waiting":
+            waited += max(0.0, (now - asked).total_seconds())
+        took = (now - _aware(run.started_at)).total_seconds() - waited
+        return int(max(0.0, took) // 60)
 
     def tokens_used(self, run_id: UUID) -> int:
         """How many tokens the run's agents have reported using so far."""

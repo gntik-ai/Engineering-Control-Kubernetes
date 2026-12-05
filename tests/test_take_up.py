@@ -318,9 +318,31 @@ async def test_what_would_end_the_same_way_is_not_kept_and_not_taken_up(world: A
     with world.sessions.begin() as session:
         run = session.get(SandboxRun, run_id)
         run.outcome = "over_budget"
+        # At work for a day and a half: more than any flow allows.
+        run.started_at = datetime.now(UTC) - timedelta(hours=36)
+        run.finished_at = datetime.now(UTC)
     assert world.runs.keep_volume(run_id, hours=24) is False
     stands = world.runs.taking_up(run_id)
     assert stands["can"] is False and "would end the same way" in stands["why_not"]
+    with pytest.raises(ProjectConflict, match="would end the same way"):
+        world.runs.take_up(run_id, by="administrator")
+    # Where most of that time was a wait for the administrator's word, it was not at
+    # work: it would not end the same way, and it can be taken up.
+    with world.sessions.begin() as session:
+        from engineering_control.db.models import RunEvent
+
+        asked = RunEvent(run_id=run_id, kind="waits", outcome="change_ready", facts={})
+        told = RunEvent(run_id=run_id, kind="decided", outcome="publish", facts={})
+        session.add_all([asked, told])
+        session.flush()
+        asked.created_at = datetime.now(UTC) - timedelta(hours=35)
+        told.created_at = datetime.now(UTC) - timedelta(hours=1)
+    stands = world.runs.taking_up(run_id)
+    assert (stands["can"], stands["why_not"], stands["at"]) == (True, None, "implement")
+    with world.sessions.begin() as session:
+        for event in session.scalars(select(RunEvent).where(RunEvent.run_id == run_id)):
+            if event.kind in ("waits", "decided"):
+                session.delete(event)
     # Kept for no time at all is not kept.
     with world.sessions.begin() as session:
         session.get(SandboxRun, run_id).outcome = "blocked"

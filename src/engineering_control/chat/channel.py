@@ -680,7 +680,7 @@ class ChatChannel:
                     )
                 else:
                     text = f"A run failed: **{run.title}**. {run.detail or run.outcome or ''}"
-                    again = Runs._taking_up(session, run)
+                    again = self.runs._taking_up(session, run)
                     if again["can"]:
                         text += (
                             f" It can be taken up again at {again['at']}, with what its "
