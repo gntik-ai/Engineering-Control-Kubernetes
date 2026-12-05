@@ -519,7 +519,13 @@ async def test_an_issue_is_delivered_and_published_only_after_the_decision(world
     job = world.job()
     assert pod["metadata"]["labels"]["engineering-control/step"] == "tests"
     # Around the tests: how the checkout stood is noted, and what they left is removed.
-    assert [c["name"] for c in job["commands"]] == ["note", "baseline 1", "baseline 2", "restore"]
+    assert [c["name"] for c in job["commands"]] == [
+        "note",
+        "baseline 1",
+        "baseline 2",
+        "restore",
+        "known",
+    ]
     assert all(command["allow_failure"] is True for command in job["commands"])
     assert pod["metadata"]["labels"]["engineering-control/egress"] == "none"
     world.fake.finish(_prepared())
@@ -565,7 +571,14 @@ async def test_an_issue_is_delivered_and_published_only_after_the_decision(world
     pod = world.fake.only_pod()
     assert pod["metadata"]["labels"]["engineering-control/egress"] == "none"
     assert "engineering-control/account" not in pod["metadata"]["labels"]
-    assert [c["name"] for c in world.job()["commands"]] == ["note", "test 1", "test 2", "restore"]
+    assert [c["name"] for c in world.job()["commands"]] == [
+        "aside",
+        "note",
+        "test 1",
+        "test 2",
+        "restore",
+        "back",
+    ]
     world.fake.finish(_verified())
     await world.launcher.tick()
     tested = next(s for s in world.run(run["id"])["steps"] if s["name"] == "verify")
