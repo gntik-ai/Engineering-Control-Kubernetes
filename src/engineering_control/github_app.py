@@ -140,12 +140,14 @@ class PullRequest:
 # How GitHub says a check ended, and which of those ends count against a change.
 CHECK_FAILED: Final = (
     "failure",
-    "cancelled",
     "timed_out",
     "action_required",
     "startup_failure",
     "stale",
 )
+# A check GitHub stopped before it ended: where jobs share a place to run, one that
+# waits is cancelled when another arrives. Nothing failed and nothing passed.
+CHECK_CANCELLED: Final = ("cancelled",)
 MERGE_METHODS: Final = ("squash", "merge", "rebase")
 
 
@@ -170,7 +172,8 @@ class FailedJob:
 class Checks:
     """What GitHub's checks say of one commit: its workflows' jobs and the statuses
     other services report. ``state`` is "none" (nothing was run), "pending", "failed"
-    (at least one ended badly, whatever the others do) or "passed"."""
+    (at least one ended badly, whatever the others do) or "passed". A check GitHub
+    cancelled is not done: it is among ``pending``, and named in ``cancelled``."""
 
     state: str
     total: int
@@ -179,6 +182,10 @@ class Checks:
     pending: tuple[str, ...] = ()
     # The checks that ended badly, each with what GitHub knows it by.
     jobs: tuple[FailedJob, ...] = ()
+    # The checks GitHub cancelled, and the workflow runs of GitHub Actions they are jobs
+    # of: those can be started again.
+    cancelled: tuple[str, ...] = ()
+    cancelled_runs: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -982,6 +989,8 @@ class GitHubApp:
         failed: list[str] = []
         pending: list[str] = []
         jobs: list[FailedJob] = []
+        cancelled: list[str] = []
+        cancelled_runs: set[int] = set()
         total = 0
         listed = runs.get("check_runs") if isinstance(runs, dict) else None
         for run in listed if isinstance(listed, list) else []:
@@ -991,6 +1000,13 @@ class GitHubApp:
             name = " ".join(str(run.get("name") or "a check").split())[:80]
             if run.get("status") != "completed":
                 pending.append(name)
+            elif run.get("conclusion") in CHECK_CANCELLED:
+                # Not done, and not a failure of the commit: it has to run again.
+                pending.append(name)
+                cancelled.append(name)
+                where = ACTIONS_JOB.search(str(run.get("details_url") or ""))
+                if where:
+                    cancelled_runs.add(int(where.group(1)))
             elif run.get("conclusion") in CHECK_FAILED:
                 failed.append(name)
                 where = ACTIONS_JOB.search(str(run.get("details_url") or ""))
@@ -1026,6 +1042,8 @@ class GitHubApp:
             failed=tuple(failed[:20]),
             pending=tuple(pending[:20]),
             jobs=tuple(jobs[:20]),
+            cancelled=tuple(cancelled[:20]),
+            cancelled_runs=tuple(sorted(cancelled_runs)[:5]),
         )
 
     async def pull_state(self, full_name: str, number: int, *, reviews: bool = True) -> PullState:

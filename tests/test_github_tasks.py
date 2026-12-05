@@ -224,9 +224,15 @@ async def test_the_checks_of_a_commit_are_read_and_a_merge_names_its_commit(worl
     hub.check_runs = [_check("build", conclusion="failure"), _check("e2e", "queued", None)]
     found = await github.checks(REPOSITORY, SHA)
     assert (found.state, found.failed) == ("failed", ("build",))
-    for conclusion in ("cancelled", "timed_out", "action_required", "startup_failure", "stale"):
+    for conclusion in ("timed_out", "action_required", "startup_failure", "stale"):
         hub.check_runs = [_check("build", conclusion=conclusion)]
         assert (await github.checks(REPOSITORY, SHA)).state == "failed", conclusion
+    # One GitHub cancelled neither failed nor passed: it is not done.
+    hub.check_runs = [_check("build"), _check("real-stack", conclusion="cancelled")]
+    found = await github.checks(REPOSITORY, SHA)
+    assert (found.state, found.done, found.failed) == ("pending", 1, ())
+    assert (found.pending, found.cancelled) == (("real-stack",), ("real-stack",))
+    assert found.cancelled_runs == (), "not a job of GitHub Actions: nothing to start again"
     # What other services report counts beside the workflows' jobs.
     hub.check_runs = [_check("build")]
     hub.statuses = [{"context": "coverage", "state": "pending"}]

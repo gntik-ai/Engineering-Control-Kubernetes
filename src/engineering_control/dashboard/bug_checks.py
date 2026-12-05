@@ -132,7 +132,12 @@ async def read(
         "commit": commit,
         "url": f"https://github.com/{repository}/commit/{commit}/checks",
         "state": checks.state,
-        "says": SAID.get(checks.state, ""),
+        "says": (
+            f"GitHub cancelled {len(checks.cancelled)} of its checks: they did not run to "
+            "their end, and nothing is known to have failed."
+            if checks.state == "pending" and checks.cancelled
+            else SAID.get(checks.state, "")
+        ),
         "total": checks.total,
         "failed": list(checks.failed),
         "pending": list(checks.pending),

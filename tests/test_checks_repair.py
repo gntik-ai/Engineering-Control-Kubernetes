@@ -6,6 +6,7 @@ set so."""
 from __future__ import annotations
 
 import copy
+import time
 from typing import Any
 from uuid import UUID
 
@@ -410,6 +411,96 @@ async def test_a_job_that_passes_the_second_time_was_no_failure_of_the_change(wo
     assert (left["state"], left["outcome"]) == ("succeeded", "left_open")
     assert left["detail"].endswith("It is left open, as the administrator said; nothing is merged.")
     assert hub.merged == []
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_check_github_cancelled_is_started_again_and_never_repaired(world: Any) -> None:  # noqa: F811
+    asks_before_merging(world)
+    hub = world.hub
+    stopped = [_check("build"), _check("real-stack", "cancelled", number=31, run=900, job=5)]
+    hub.check_runs = stopped
+    assert (await world.github.checks(REPOSITORY, SHA)).cancelled_runs == (900,)
+    run = await _published(world)
+    run_id = UUID(run["id"])
+    # Nothing failed: nothing is run again at once, read or repaired. It waits a while.
+    assert (run["state"], run["outcome"]) == ("running", "checking")
+    assert run["detail"] == (
+        "GitHub cancelled 1 of 2 checks on pull request #77: real-stack. Nothing failed; "
+        "they are started again in a few minutes."
+    )
+    assert hub.reran == [] and "repairs" not in run["data"] and "reran" not in run["data"]
+    assert world.fake.pods == {}, "no sandbox runs and no agent is asked"
+    await world.launcher.tick()
+    assert hub.reran == []
+
+    def a_while_later() -> None:
+        kept = world.run(run["id"])["data"]["checks"]
+        world.runs.merge_data(
+            run_id,
+            {
+                "checks": {
+                    **kept,
+                    "cancelled_at": time.time() - Checks.CANCELLED_SECONDS - 1,
+                    "reran_at": None,
+                }
+            },
+        )
+
+    # After a while its job is started again, and the time for the checks begins anew.
+    a_while_later()
+    hub.after_rerun = [_check("build"), _check("real-stack", status="queued", conclusion=None)]
+    await world.launcher.tick()
+    again = world.run(run["id"])
+    assert hub.reran == [900]
+    assert (again["state"], again["outcome"]) == ("running", "checking")
+    assert again["detail"] == (
+        "GitHub had cancelled 1 of 2 checks on pull request #77: real-stack. Nothing "
+        "failed; they were started again, waiting for them."
+    )
+    assert again["data"]["checks"]["cancelled_reruns"] == 1
+    # Cancelled again, and again: started again as often as is allowed, then said as it
+    # is. No agent is asked to repair what did not fail.
+    hub.after_rerun = None
+    hub.check_runs = stopped
+    for times in range(2, Checks.CANCELLED_RERUNS + 1):
+        a_while_later()
+        await world.launcher.tick()
+        assert hub.reran == [900] * times
+    a_while_later()
+    await world.launcher.tick()
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("failed", "checks_failed")
+    assert ended["detail"] == (
+        "GitHub cancelled 1 of 2 checks on pull request #77: real-stack. Nothing failed. "
+        "They were started again 3 times and cancelled each time. There is no failed job "
+        "whose log could be read. Pull request #77 stays open; nothing is merged."
+    )
+    assert hub.reran == [900] * 3 and "repairs" not in ended["data"]
+    assert hub.pushed == [] and hub.merged == [] and world.fake.pods == {}
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_check_that_passes_when_started_again_lets_the_run_go_on(
+    world: Any,  # noqa: F811
+) -> None:
+    asks_before_merging(world)
+    hub = world.hub
+    hub.check_runs = [_check("build"), _check("real-stack", "cancelled", number=31, run=900)]
+    run = await _published(world)
+    kept = world.run(run["id"])["data"]["checks"]
+    world.runs.merge_data(UUID(run["id"]), {"checks": {**kept, "cancelled_at": time.time() - 999}})
+    hub.after_rerun = [_check("build"), _check("real-stack")]
+    await world.launcher.tick()
+    assert hub.reran == [900]
+    # What GitHub says is not read for a moment after the start; then it passed.
+    kept = world.run(run["id"])["data"]["checks"]
+    world.runs.merge_data(UUID(run["id"]), {"checks": {**kept, "reran_at": None}})
+    await world.launcher.tick()
+    asked = world.run(run["id"])
+    assert (asked["state"], asked["outcome"]) == ("waiting", "checks_passed")
+    assert "repairs" not in asked["data"] and hub.pushed == []
     await world.github.aclose()
 
 

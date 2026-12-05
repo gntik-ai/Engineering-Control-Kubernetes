@@ -1680,6 +1680,10 @@ class Checks:
     # After the failed jobs were started again GitHub still shows how they ended before,
     # for a moment: what it says is not read until then.
     RERUN_SECONDS: Final = 60
+    # A check GitHub cancelled did not fail: it is started again, not at once (what
+    # cancelled it is to get through first) and not for ever.
+    CANCELLED_SECONDS: Final = 180
+    CANCELLED_RERUNS: Final = 3
 
     async def perform(self, ctx: Context) -> Performed:
         data = ctx.data
@@ -1720,7 +1724,8 @@ class Checks:
                 end=End(
                     "running",
                     "checking",
-                    f"The failed checks of pull request #{number} were started again; "
+                    str(kept.get("said") or "")
+                    or f"The failed checks of pull request #{number} were started again; "
                     "waiting for them.",
                     again=True,
                 )
@@ -1762,6 +1767,8 @@ class Checks:
         )
         waited = now - since
         seen = {"sha": sha, "since": since, "asked": now, "total": checks.total}
+        if kept.get("cancelled_reruns"):
+            seen["cancelled_reruns"] = int(kept["cancelled_reruns"])
         if checks.state == "failed":
             names = ", ".join(checks.failed)
             return self._ended(
@@ -1790,6 +1797,9 @@ class Checks:
                     f"#{number}.",
                 },
             )
+        if checks.cancelled and len(checks.cancelled) == len(checks.pending):
+            # Nothing runs any more and nothing failed: GitHub stopped what is left.
+            return await self._cancelled(ctx, number, checks, kept, seen, now)
         if checks.state == "none" and waited >= self.APPEAR_SECONDS:
             allowed = bool(ctx.params.get("allow_none"))
             return self._ended(
@@ -1825,6 +1835,84 @@ class Checks:
             end=End(
                 "running", "checking", said, again=True, data={"checks": {**seen, "said": said}}
             )
+        )
+
+    async def _cancelled(
+        self,
+        ctx: Context,
+        number: int,
+        checks: Any,
+        kept: dict[str, Any],
+        seen: dict[str, Any],
+        now: float,
+    ) -> Performed:
+        """What is left of the checks was cancelled by GitHub. That is no failure of the
+        change and nothing for an agent to repair: the jobs are started again after a
+        while, a few times; then it is said as it is."""
+        github = ctx.services.github
+        names = ", ".join(checks.cancelled)
+        count = f"{len(checks.cancelled)} of {checks.total} checks"
+        reruns = int(kept.get("cancelled_reruns") or 0)
+        first = float(kept.get("cancelled_at") or now)
+        runs = [int(run) for run in checks.cancelled_runs]
+        if reruns >= self.CANCELLED_RERUNS:
+            why = f"They were started again {reruns} times and cancelled each time."
+        elif not runs or github is None:
+            why = "None of them is a job of GitHub Actions that can be started again."
+        elif now - first < self.CANCELLED_SECONDS:
+            said = (
+                f"GitHub cancelled {count} on pull request #{number}: {names}. Nothing "
+                "failed; they are started again in a few minutes."
+            )
+            return Performed(
+                end=End(
+                    "running",
+                    "checking",
+                    said,
+                    again=True,
+                    data={"checks": {**seen, "cancelled_at": first, "said": said}},
+                )
+            )
+        else:
+            try:
+                await github.rerun_failed(str(ctx.data["repository"]), runs)
+            except GitHubAppError as error:
+                why = f"They could not be started again: {error}."
+            else:
+                said = (
+                    f"GitHub had cancelled {count} on pull request #{number}: {names}. "
+                    "Nothing failed; they were started again, waiting for them."
+                )
+                return Performed(
+                    end=End(
+                        "running",
+                        "checking",
+                        said,
+                        again=True,
+                        data={
+                            "checks": {
+                                "sha": seen["sha"],
+                                # The time the checks are given starts anew with them.
+                                "since": now,
+                                "asked": now,
+                                "total": checks.total,
+                                "reran_at": now,
+                                "cancelled_reruns": reruns + 1,
+                                "said": said,
+                            }
+                        },
+                    )
+                )
+        return self._ended(
+            ctx,
+            number,
+            {
+                **seen,
+                "result": "failed",
+                "said": f"GitHub cancelled {count} on pull request #{number}: {names}. "
+                f"Nothing failed. {why}",
+                "failed": list(checks.cancelled),
+            },
         )
 
     @staticmethod
