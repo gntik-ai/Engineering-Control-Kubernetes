@@ -12,7 +12,6 @@ import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { signOut } from './api';
 import { DashboardPage } from './pages/Dashboard';
 import { NotFoundPage } from './pages/NotFound';
-import { ProjectPage } from './pages/Project';
 import { BacklogPage } from './pages/Backlog';
 import { ProjectsPage } from './pages/Projects';
 import { CallsPage } from './pages/Calls';
@@ -20,7 +19,7 @@ import { BudgetsPage, LegacyQueue } from './pages/Queues';
 import { SupervisorPage } from './pages/Supervisor';
 import { ProjectWorkspace } from './pages/Workspace';
 import { usePageTitle } from './parts';
-import { ACCOUNTS, ADMIN, BASE, INBOX, RUN, RUNS, WORKSPACE, lastProject, isAutomation, isFormerReview, isReviewView, navigate, placeUrl, useLocation } from './router';
+import { ACCOUNTS, ADMIN, BASE, INBOX, PROJECT_NAME, RUN, RUNS, WORKSPACE, lastProject, projectSettingsUrl, isAutomation, isFormerReview, isReviewView, navigate, placeUrl, useLocation } from './router';
 import { SupervisorPanel } from './supervisor';
 
 /** The navigation. The inbox and the runs are in the project workspace, under its global group. */
@@ -42,15 +41,10 @@ const navigation: NavGroup[] = [
 const ADMIN_VIEWS: Record<string, { title: string; Page: ComponentType }> = {
   [ADMIN]: { title: 'Administrator Console', Page: DashboardPage },
   [`${BASE}/projects`]: { title: 'Projects', Page: ProjectsPage },
-  [`${BASE}/project`]: { title: 'Project', Page: ProjectPage },
   [`${BASE}/backlog`]: { title: 'Backlog', Page: BacklogPage },
   [`${BASE}/budgets`]: { title: 'Budgets', Page: BudgetsPage },
   [`${BASE}/calls`]: { title: 'Calls', Page: CallsPage },
   [`${BASE}/supervisor`]: { title: 'Supervisor', Page: SupervisorPage },
-};
-
-const DETAIL_PARENTS: Record<string, string> = {
-  [`${BASE}/project`]: `${BASE}/projects`,
 };
 
 /** An address that moved: the browser is taken to where it is now. */
@@ -103,7 +97,7 @@ function AdministratorConsole({
       sidebar={({ collapsed, closeDrawer }) => (
         <NavList
           groups={navigation}
-          currentHref={DETAIL_PARENTS[current] ?? current}
+          currentHref={current}
           collapsed={collapsed}
           label="Administrator Console"
           onNavigate={closeDrawer}
@@ -172,9 +166,14 @@ export default function App() {
     if (rest[0] === 'automation' && rest.length === 2 && isAutomation(rest[1] ?? '')) {
       return <ProjectWorkspace name={name} view={rest[1] as import('./router').AutomationView} actions={actions} notice={notice} />;
     }
-    if (subpath !== '' && subpath !== 'queue' && subpath !== 'bugs' && subpath !== 'supervisor' && subpath !== 'settings/connections') return <NotFoundPage />;
-    const view = subpath === 'settings/connections' ? 'connections' : subpath || 'dashboard';
+    if (subpath !== '' && subpath !== 'queue' && subpath !== 'bugs' && subpath !== 'supervisor' && subpath !== 'settings/connections' && subpath !== 'settings/project') return <NotFoundPage />;
+    const view = subpath === 'settings/connections' ? 'connections' : subpath === 'settings/project' ? 'general' : subpath || 'dashboard';
     return <ProjectWorkspace name={name} view={view} actions={actions} notice={notice} />;
+  }
+  // The page of one project was in the Administrator Console: it is under the project's settings.
+  if (current === `${BASE}/project`) {
+    const named = query.get('name') ?? '';
+    return <Moved to={PROJECT_NAME.test(named) ? projectSettingsUrl(named) + window.location.hash : `${BASE}/projects`} />;
   }
   if (current === `${BASE}/queues` || current === `${BASE}/queue`) return <LegacyQueue />;
   const view = ADMIN_VIEWS[current];

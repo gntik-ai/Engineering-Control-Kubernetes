@@ -13,7 +13,7 @@ import {
 import type { ComponentType } from 'react';
 import { apiUrl, useResource, type Inbox, type InboxEntry } from '../api';
 import { LoadError, RefreshButton } from '../parts';
-import { BASE, RouterLink, accountsUrl, connectionsUrl, queueUrl, reviewUrl } from '../router';
+import { BASE, RouterLink, accountsUrl, automationUrl, connectionsUrl, projectSettingsUrl, queueUrl, reviewUrl } from '../router';
 import { Proposal } from '../supervisor';
 
 const plural = (count: number, one: string, many: string) =>
@@ -141,7 +141,7 @@ function shown(entry: InboxEntry): Shown {
         title: `The supervisor paused ${entry.project_name}`,
         detail: `${entry.detail ?? 'Its runs kept failing.'} Nothing starts on the project until you resume it.`,
         action: 'Open the project',
-        href: `${BASE}/project?name=${project}`,
+        href: entry.project ? projectSettingsUrl(entry.project) : `${BASE}/projects`,
       };
     case 'incident':
       return {
@@ -193,8 +193,8 @@ function shown(entry: InboxEntry): Shown {
         label: 'No flow',
         title: `${plural(entry.count, 'item waits', 'items wait')} in ${entry.section?.name ?? 'a section'} of ${entry.project_name}`,
         detail: 'The section has no flow, so nothing can run for them. Assign one, or route the items elsewhere.',
-        action: 'Open the project',
-        href: `${BASE}/project?name=${project}`,
+        action: 'Open flow assignment',
+        href: entry.project ? automationUrl('assignments', entry.project) : `${BASE}/projects`,
       };
     case 'unrouted':
       return {

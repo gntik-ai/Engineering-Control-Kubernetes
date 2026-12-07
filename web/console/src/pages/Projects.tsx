@@ -18,7 +18,7 @@ import { FolderKanban, Pencil, Plus, Star, Trash2 } from '@gntik-ai/icons';
 import { useState } from 'react';
 import { postJson, type ProjectSummary } from '../api';
 import { LoadError, RefreshButton, When, useProjects } from '../parts';
-import { BASE, navigate, reviewUrl } from '../router';
+import { BASE, navigate, projectSettingsUrl, reviewUrl } from '../router';
 import { NewProjectDialog, RemoveProjectDialog, RenameProjectDialog, useSubmit } from './ProjectDialogs';
 import { AllReplacements } from './ServiceFollow';
 
@@ -52,7 +52,7 @@ function ProjectCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <CardTitle as="h2" className="truncate">
-              <Link href={`${BASE}/project?name=${encodeURIComponent(item.project)}`} className="text-foreground">
+              <Link href={projectSettingsUrl(item.project)} className="text-foreground">
                 {item.display_name}
               </Link>
             </CardTitle>

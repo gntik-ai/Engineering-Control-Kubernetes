@@ -15,7 +15,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  EmptyState,
   Field,
   FieldDescription,
   FieldLabel,
@@ -26,7 +25,7 @@ import {
   Textarea,
   TokenInput,
 } from '@gntik-ai/ui';
-import { ArrowLeft, FolderKanban, Pause } from '@gntik-ai/icons';
+import { Pause } from '@gntik-ai/icons';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   apiUrl,
@@ -37,13 +36,11 @@ import {
   type Section,
 } from '../api';
 import { LoadError, RefreshButton } from '../parts';
-import { BASE, automationUrl, RouterLink, navigate, useLocation } from '../router';
+import { BASE, automationUrl, navigate } from '../router';
 import { BringOverDialog } from './BringOverDialog';
 import { ApplicationCard } from './Application';
 import { StagingCard } from './Staging';
 import { SummariesCard } from './Summaries';
-
-const NAME = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
 
 function message(error: unknown): string | null {
   if (error instanceof DOMException && error.name === 'AbortError') return null;
@@ -352,7 +349,8 @@ export function SupervisorBrief({ project }: { project: string }) {
   );
 }
 
-function Detail({ name }: { name: string }) {
+/** What is set for one project, under the workspace's Project settings. */
+export function ProjectSettings({ name }: { name: string }) {
   const detail = useResource<ProjectDetail>(apiUrl(`projects/${name}`));
   const [moving, setMoving] = useState(false);
   const [pausing, setPausing] = useState(false);
@@ -374,14 +372,13 @@ function Detail({ name }: { name: string }) {
   const work = detail.data?.work;
   return (
     <Page
-      title={project ? project.display_name : 'Project'}
+      width="wide"
+      title="General"
       description={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-          <Link href={`${BASE}/projects`} className="inline-flex items-center gap-1">
-            <ArrowLeft aria-hidden className="size-3.5" /> All projects
-          </Link>
           {project ? (
             <>
+              <span className="text-foreground">{project.display_name}</span>
               <span className="font-mono text-muted-foreground">{project.project}</span>
               <span className="text-muted-foreground">
                 {project.self_contained
@@ -458,21 +455,4 @@ function Detail({ name }: { name: string }) {
       <BringOverDialog project={name} open={moving} onOpenChange={setMoving} onDone={detail.reload} />
     </Page>
   );
-}
-
-export function ProjectPage() {
-  const name = useLocation().query.get('name') ?? '';
-  if (!NAME.test(name)) {
-    return (
-      <Page title="Project">
-        <EmptyState
-          icon={FolderKanban}
-          title="No project is named in the address"
-          description="Open a project from the list."
-          primaryAction={<Button render={<RouterLink href={`${BASE}/projects`} />}>All projects</Button>}
-        />
-      </Page>
-    );
-  }
-  return <Detail key={name} name={name} />;
 }

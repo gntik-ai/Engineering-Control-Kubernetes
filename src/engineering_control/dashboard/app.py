@@ -263,7 +263,6 @@ CONSOLE_VIEWS = frozenset(
         "workspace",
         "inbox",
         "projects",
-        "project",
         "backlog",
         "settings/accounts",
         "settings/stats",
@@ -6562,6 +6561,15 @@ def create_app(
         if view == "accounts":
             query = f"?{request.url.query}" if request.url.query else ""
             return RedirectResponse(f"/console/settings/accounts{query}", status_code=303)
+        if view == "project":
+            # The page of one project is under that project's settings in its workspace.
+            named = request.query_params.get("name", "")
+            return RedirectResponse(
+                f"/console/workspace/{named}/settings/project"
+                if PROJECT_NAME.fullmatch(named)
+                else "/console/projects",
+                status_code=303,
+            )
         index = CONSOLE_ROOT / "index.html"
         if not _console_view(view) or not index.is_file():
             raise HTTPException(status_code=404, detail="page not found")
@@ -6663,7 +6671,8 @@ def _console_view(view: str) -> bool:
             view.startswith("workspace/")
             and PROJECT_NAME.fullmatch(
                 re.sub(
-                    r"/(?:settings/connections|queue|bugs|supervisor|reviews/(?:organize|coverage|settings"
+                    r"/(?:settings/connections|settings/project|queue|bugs|supervisor"
+                    r"|reviews/(?:organize|coverage|settings"
                     # The views Reviews had before: the console leads each to its new place.
                     r"|needs-you|related-work|planning|discovery|reorganize|epics)"
                     r"|automation/(?:flow|flows|operations|assignments|agents|commands))$",

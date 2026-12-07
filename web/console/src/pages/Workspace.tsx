@@ -10,12 +10,13 @@ import {
   WorkspaceSwitcher,
   type NavGroup,
 } from '@gntik-ai/ui';
-import { ListTree, FileCheck, Workflow, ListTodo, Bot, Terminal, FolderKanban, Inbox as InboxIcon, KeyRound, LayoutDashboard, Play, Sparkles, ListOrdered, Network, Plus, Bug, SlidersHorizontal } from '@gntik-ai/icons';
+import { ListTree, FileCheck, Workflow, ListTodo, Bot, Terminal, FolderKanban, Inbox as InboxIcon, KeyRound, LayoutDashboard, Play, Sparkles, ListOrdered, Network, Plus, Bug, Settings, SlidersHorizontal } from '@gntik-ai/icons';
 import { useEffect, useState, type ReactNode } from 'react';
 import { CHANGED, apiUrl, useResource, type Inbox } from '../api';
 import { LoadError, RefreshButton, usePageTitle, useProjects } from '../parts';
-import { ADMIN, BASE, RUNS, RouterLink, inboxUrl, rememberProject, statsUrl, automationUrl, isAutomation, type AutomationView, accountsUrl, connectionsUrl, navigate, queueUrl, bugsUrl, workspaceUrl, reviewUrl, reviewViews, isReviewView, type ReviewView } from '../router';
+import { ADMIN, BASE, RUNS, RouterLink, inboxUrl, projectSettingsUrl, rememberProject, statsUrl, automationUrl, isAutomation, type AutomationView, accountsUrl, connectionsUrl, navigate, queueUrl, bugsUrl, workspaceUrl, reviewUrl, reviewViews, isReviewView, type ReviewView } from '../router';
 import { ProjectSupervisor } from './ProjectSupervisor';
+import { ProjectSettings } from './Project';
 import { SupervisorPage } from './Supervisor';
 import { InboxPage } from './Inbox';
 import { RunPage, RunsPage } from './Runs';
@@ -52,7 +53,7 @@ export function ProjectWorkspace({
   notice,
 }: {
   name: string;
-  view: 'dashboard' | 'supervisor' | 'supervisor-settings' | 'queue' | 'bugs' | 'connections' | 'accounts' | 'stats' | 'inbox' | 'runs' | 'run' | AutomationView | ReviewView;
+  view: 'dashboard' | 'supervisor' | 'supervisor-settings' | 'queue' | 'bugs' | 'general' | 'connections' | 'accounts' | 'stats' | 'inbox' | 'runs' | 'run' | AutomationView | ReviewView;
   global?: boolean;
   actions: ReactNode;
   notice: ReactNode;
@@ -89,6 +90,7 @@ export function ProjectWorkspace({
     'supervisor-settings': 'Supervisor · Global settings',
     queue: 'Queue · ' + projectTitle,
     bugs: 'Bugs · ' + projectTitle,
+    general: 'General · ' + projectTitle,
     connections: 'Connections · ' + projectTitle,
     accounts: 'Accounts · Global settings',
     stats: 'Stats · Global settings',
@@ -130,7 +132,7 @@ export function ProjectWorkspace({
       label: 'Project settings',
       collapsible: true,
       defaultOpen: true,
-      items: [{ label: 'Connections', href: connectionsUrl(context), icon: Network }],
+      items: [{ label: 'General', href: projectSettingsUrl(context), icon: Settings }, { label: 'Connections', href: connectionsUrl(context), icon: Network }],
     });
   }
   groups.push({
@@ -153,6 +155,7 @@ export function ProjectWorkspace({
       case 'runs': case 'run': return RUNS;
       case 'queue': return queueUrl(projectName);
       case 'bugs': return bugsUrl(projectName);
+      case 'general': return projectSettingsUrl(projectName);
       case 'connections': return connectionsUrl(projectName);
       case 'dashboard': return projectName ? workspaceUrl(projectName) : BASE;
     }
@@ -211,7 +214,7 @@ export function ProjectWorkspace({
       }
     >
       {notice && <div className="px-6 pt-4">{notice}</div>}
-      {view === 'inbox' ? <InboxPage /> : view === 'runs' ? <RunsPage /> : view === 'run' ? <RunPage /> : view === 'supervisor-settings' ? <SupervisorPage/> : view === 'stats' ? <StatsPage /> : view === 'accounts' ? <AccountsPage /> : isAutomation(view) && (global || project) ? <AutomationPage key={(global ? 'global' : name) + '/' + view} view={view} project={global ? undefined : name} /> : (
+      {view === 'inbox' ? <InboxPage /> : view === 'runs' ? <RunsPage /> : view === 'run' ? <RunPage /> : view === 'supervisor-settings' ? <SupervisorPage/> : view === 'stats' ? <StatsPage /> : view === 'accounts' ? <AccountsPage /> : view === 'general' && project ? <ProjectSettings key={project.project} name={project.project} /> : isAutomation(view) && (global || project) ? <AutomationPage key={(global ? 'global' : name) + '/' + view} view={view} project={global ? undefined : name} /> : (
         <Page width="wide">
           <LoadError resource={projects} />
           {project ? (

@@ -19,7 +19,7 @@ import { ArrowDown, ArrowUp } from '@gntik-ai/icons';
 import { useState } from 'react';
 import { apiUrl, postJson, useResource, type Listing, type Queue, type QueueDetail } from '../api';
 import { LoadError, TableFrame } from '../parts';
-import { navigate, queueUrl, recordUrl, reviewUrl, useLocation, workspaceUrl, BASE } from '../router';
+import { automationUrl, navigate, queueUrl, recordUrl, reviewUrl, useLocation, workspaceUrl } from '../router';
 import { IssueTypes } from './IssueTypes';
 import { progress, QueuePage, QueueState } from './Queues';
 
@@ -534,7 +534,7 @@ function ReviewOrder({
                       <p className="text-xs text-warning-foreground">
                         {i.blocker}{' '}
                         {i.blocker.startsWith('Assign') && (
-                          <Link href={BASE + '/project?name=' + project}>Project workflows</Link>
+                          <Link href={automationUrl('assignments', project)}>Flow assignment</Link>
                         )}
                       </p>
                     )}

@@ -78,6 +78,9 @@ export function workspaceTabUrl(project: string, tab: string, issueState?: 'draf
 export const bugsUrl = (name: string) => workspaceUrl(name) + '/bugs';
 export const queueUrl = (name: string, id?: string) => workspaceUrl(name) + '/queue' + (id ? '?id=' + encodeURIComponent(id) : '');
 export const statsUrl = (project?: string | null) => BASE + '/settings/stats' + (project ? '?' + new URLSearchParams({project}) : '');
+/** What is set for one project: how its application starts, its staging, its summaries, its pause. */
+export const projectSettingsUrl = (name: string) => workspaceUrl(name) + '/settings/project';
+export const PROJECT_NAME = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
 export const connectionsUrl = (name: string, id?: string) => workspaceUrl(name) + '/settings/connections' + (id ? '?connection=' + encodeURIComponent(id) : '');
 export const recordUrl = (name: string, kind: string, id: string) => workspaceUrl(name) + '?' + new URLSearchParams({ tab: kind, record: id }).toString();
 export const automationViews = ['flows', 'flow', 'operations', 'assignments', 'agents', 'commands'] as const;

@@ -152,6 +152,8 @@ def test_console_serves_the_built_page_and_only_its_own_assets(tmp_path: Path) -
             "/console/workspace/falcone/reviews/epics",
             "/console/workspace/falcone/reviews/settings",
             "/console/workspace/falcone/bugs",
+            "/console/workspace/falcone/settings/project",
+            "/console/workspace/falcone/settings/connections",
             "/console/projects",
             "/console/backlog",
             "/console/settings/accounts",
@@ -169,6 +171,14 @@ def test_console_serves_the_built_page_and_only_its_own_assets(tmp_path: Path) -
             assert f"style-src 'self' '{CONSOLE_INLINE_STYLE_HASH}';" in policy
             assert "script-src 'self';" in policy
             assert "unsafe" not in policy
+        # The page of one project was in the Administrator Console: its address leads to
+        # the project's settings in its workspace.
+        moved = client.get("/console/project?name=falcone", follow_redirects=False)
+        assert moved.status_code == 303
+        assert moved.headers["location"] == "/console/workspace/falcone/settings/project"
+        unnamed = client.get("/console/project?name=../admin", follow_redirects=False)
+        assert unnamed.status_code == 303
+        assert unnamed.headers["location"] == "/console/projects"
         legacy = client.get("/console/workspace/llmwiki?import=1", follow_redirects=False)
         assert legacy.status_code == 303
         assert legacy.headers["location"] == "/console/workspace/llmwiki/reviews/coverage?import=1"
