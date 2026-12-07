@@ -11,8 +11,6 @@ export function DashboardPage() {
             <CardTitle>Operations</CardTitle>
           </CardHeader>
           <CardBody className="grid gap-3">
-            <Link href={BASE + '/inbox'}>Inbox</Link>
-            <Link href={BASE + '/runs'}>Runs</Link>
             <Link href={BASE + '/supervisor'}>Supervisor</Link>
           </CardBody>
         </Card>

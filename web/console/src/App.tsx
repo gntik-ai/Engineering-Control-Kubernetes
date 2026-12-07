@@ -1,8 +1,6 @@
 import { Alert, Button, Link, Logo, NavList, SidebarLayout, ThemeCycleButton, ThemeSwitcher, type NavGroup } from '@gntik-ai/ui';
 import {
-  Bot,
   FolderKanban,
-  Inbox as InboxIcon,
   LayoutDashboard,
   ListOrdered,
   ListTodo,
@@ -11,40 +9,31 @@ import {
   Sparkles,
 } from '@gntik-ai/icons';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
-import { CHANGED, apiUrl, signOut, useResource, type Inbox } from './api';
+import { signOut } from './api';
 import { DashboardPage } from './pages/Dashboard';
-import { InboxPage } from './pages/Inbox';
 import { NotFoundPage } from './pages/NotFound';
 import { ProjectPage } from './pages/Project';
 import { BacklogPage } from './pages/Backlog';
 import { ProjectsPage } from './pages/Projects';
 import { CallsPage } from './pages/Calls';
 import { BudgetsPage, LegacyQueue } from './pages/Queues';
-import { RunPage, RunsPage } from './pages/Runs';
 import { SupervisorPage } from './pages/Supervisor';
 import { ProjectWorkspace } from './pages/Workspace';
 import { usePageTitle } from './parts';
-import { ACCOUNTS, ADMIN, BASE, WORKSPACE, isAutomation, isFormerReview, isReviewView, navigate, placeUrl, useLocation } from './router';
+import { ACCOUNTS, ADMIN, BASE, INBOX, RUN, RUNS, WORKSPACE, lastProject, isAutomation, isFormerReview, isReviewView, navigate, placeUrl, useLocation } from './router';
 import { SupervisorPanel } from './supervisor';
 
-/** The navigation; the inbox shows how many things are waiting. */
-const navigation = (waiting: number): NavGroup[] => [
+/** The navigation. The inbox and the runs are in the project workspace, under its global group. */
+const navigation: NavGroup[] = [
   {
     id: 'administration',
     label: 'Administration',
     items: [
       { label: 'Dashboard', href: ADMIN, icon: LayoutDashboard },
-      {
-        label: 'Inbox',
-        href: `${BASE}/inbox`,
-        icon: InboxIcon,
-        badge: waiting > 0 ? waiting.toLocaleString('en') : undefined,
-      },
       { label: 'Projects', href: `${BASE}/projects`, icon: FolderKanban },
       { label: 'Backlog', href: `${BASE}/backlog`, icon: ListTodo },
       { label: 'Budgets', href: `${BASE}/budgets`, icon: ListOrdered },
       { label: 'Calls', href: `${BASE}/calls`, icon: PhoneCall },
-      { label: 'Runs', href: `${BASE}/runs`, icon: Bot },
       { label: 'Supervisor', href: `${BASE}/supervisor`, icon: Sparkles },
     ],
   },
@@ -52,20 +41,16 @@ const navigation = (waiting: number): NavGroup[] => [
 
 const ADMIN_VIEWS: Record<string, { title: string; Page: ComponentType }> = {
   [ADMIN]: { title: 'Administrator Console', Page: DashboardPage },
-  [`${BASE}/inbox`]: { title: 'Inbox', Page: InboxPage },
   [`${BASE}/projects`]: { title: 'Projects', Page: ProjectsPage },
   [`${BASE}/project`]: { title: 'Project', Page: ProjectPage },
   [`${BASE}/backlog`]: { title: 'Backlog', Page: BacklogPage },
   [`${BASE}/budgets`]: { title: 'Budgets', Page: BudgetsPage },
   [`${BASE}/calls`]: { title: 'Calls', Page: CallsPage },
-  [`${BASE}/runs`]: { title: 'Runs', Page: RunsPage },
-  [`${BASE}/run`]: { title: 'Run', Page: RunPage },
   [`${BASE}/supervisor`]: { title: 'Supervisor', Page: SupervisorPage },
 };
 
 const DETAIL_PARENTS: Record<string, string> = {
   [`${BASE}/project`]: `${BASE}/projects`,
-  [`${BASE}/run`]: `${BASE}/runs`,
 };
 
 /** An address that moved: the browser is taken to where it is now. */
@@ -107,14 +92,6 @@ function AdministratorConsole({
   actions: ReactNode;
   children: ReactNode;
 }) {
-  const inbox = useResource<Inbox>(apiUrl('inbox'), 60_000);
-  // What waits changes with what was just done on a page: count again on every move.
-  const { reload: recount } = inbox;
-  useEffect(() => recount(), [current, recount]);
-  useEffect(() => {
-    window.addEventListener(CHANGED, recount);
-    return () => window.removeEventListener(CHANGED, recount);
-  }, [recount]);
   usePageTitle(title);
   return (
     <SidebarLayout
@@ -125,7 +102,7 @@ function AdministratorConsole({
       sidebarHeader={({ collapsed }) => <Logo size={26} wordmark={!collapsed} />}
       sidebar={({ collapsed, closeDrawer }) => (
         <NavList
-          groups={navigation(inbox.data?.total ?? 0)}
+          groups={navigation}
           currentHref={DETAIL_PARENTS[current] ?? current}
           collapsed={collapsed}
           label="Administrator Console"
@@ -164,15 +141,22 @@ export default function App() {
   ) : null;
 
   const settings = current.startsWith(BASE + '/settings/') ? current.slice((BASE + '/settings/').length) : '';
+  // A page for all projects is shown beside one project's navigation: the one the address
+  // names, else the one last worked in, else the default.
+  const beside = query.get('project') ?? lastProject();
   if (isAutomation(settings) && settings !== 'assignments') {
-    return <ProjectWorkspace name={query.get('project') ?? ''} view={settings} global actions={actions} notice={notice} />;
+    return <ProjectWorkspace name={beside} view={settings} global actions={actions} notice={notice} />;
   }
-  if (settings === 'supervisor') return <ProjectWorkspace name={query.get('project') ?? ''} view="supervisor-settings" global actions={actions} notice={notice} />;
+  if (settings === 'supervisor') return <ProjectWorkspace name={beside} view="supervisor-settings" global actions={actions} notice={notice} />;
   if (settings === 'stats') {
-    return <ProjectWorkspace name={query.get('project') ?? ''} view="stats" global actions={actions} notice={notice} />;
+    return <ProjectWorkspace name={beside} view="stats" global actions={actions} notice={notice} />;
   }
   if (current === ACCOUNTS) {
-    return <ProjectWorkspace name={query.get('project') ?? ''} view="accounts" global actions={actions} notice={notice} />;
+    return <ProjectWorkspace name={beside} view="accounts" global actions={actions} notice={notice} />;
+  }
+  if (current === INBOX || current === RUNS || current === RUN) {
+    const view = current === INBOX ? 'inbox' : current === RUNS ? 'runs' : 'run';
+    return <ProjectWorkspace name={beside} view={view} global actions={actions} notice={notice} />;
   }
   if (current === WORKSPACE || current.startsWith(`${WORKSPACE}/`)) {
     const [name = '', ...rest] = current.slice(WORKSPACE.length + 1).split('/');

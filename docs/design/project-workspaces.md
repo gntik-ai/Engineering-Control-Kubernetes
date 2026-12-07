@@ -3,6 +3,8 @@
 > **Since 27 November 2026 Reviews has three entries: Organize, Coverage and Settings.** Where this document names a view that is gone (Needs you, Related Work, Planning, Discovery, Reorganize, Epic pages), the panel it describes still exists and has moved: the table "Where each view went" in `organize-and-coverage.md` ("O5 as built") says where. The addresses of the old views lead there.
 
 
+> **Since 7 December 2026 the Inbox and the Runs are in the project workspace**, at the top of the sidebar's group for all projects ("Global settings"), and no longer in the Administrator Console. Their addresses did not change (`/console/inbox`, `/console/runs`, `/console/run?id=…`), so every link to a run still leads to it. The Inbox shows there how many things wait, in every project. The list of runs is of all projects; the project filter on the page, or choosing a project in the switcher while on it, narrows it to one. A page for all projects is shown beside the navigation of the project its address names, else of the project last worked in (the browser remembers it), else of the default project.
+
 The Project is the workspace for a single repository. The Superadmin signs in to the global default Project. The project sidebar provides **Global settings → Accounts** for the subscriptions and API keys shared across projects. Global settings also houses the shared Flows, Operations, Agents and Commands. Each project has its own automation library and flow assignments. The **Administrator Console** houses operational tools such as execution budgets.
 
 | Phase | Deliverable | Acceptance criteria |

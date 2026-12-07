@@ -155,7 +155,10 @@ def test_console_serves_the_built_page_and_only_its_own_assets(tmp_path: Path) -
             "/console/projects",
             "/console/backlog",
             "/console/settings/accounts",
+            # For all projects together, in the workspace's global group.
+            "/console/inbox",
             "/console/runs",
+            "/console/run",
             "/console/flow",
         ):
             response = client.get(path)
