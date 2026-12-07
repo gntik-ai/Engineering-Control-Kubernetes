@@ -236,7 +236,7 @@ async def test_the_platform_takes_such_a_run_up_twice_and_then_asks(
             "state": "cancelled",
             "asks": False,
             "times": times,
-            "said": "Taken up by the platform, because GitHub cancelled 1 checks of pull "
+            "said": "Taken up by the platform, because GitHub cancelled 1 check of pull "
             "request #77, and nothing failed.",
         }
         # GitHub is read afresh: what was cancelled is started again, as for any run.
@@ -320,7 +320,7 @@ async def test_what_the_platform_finds_decides_whether_it_takes_the_run_up(
     assert world.run(str(run_id))["state"] == "failed"
     assert (left()["state"], left()["asks"]) == ("red", True)
     assert left()["said"] == (
-        "Pull request #77 is open and no run follows it. 1 of its checks are red (unit "
+        "Pull request #77 is open and no run follows it. 1 check of it is red (unit "
         "tests), and the run has used its 3 repairs."
     )
     forget()

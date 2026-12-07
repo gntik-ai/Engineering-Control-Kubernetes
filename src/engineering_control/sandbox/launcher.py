@@ -1177,6 +1177,14 @@ class Launcher:
         else:
             checks = await self.github.checks(repository, sha)
             state = "cancelled" if checks.cancelled else checks.state
+
+            def count(names: tuple[str, ...] | list[str], said: str) -> str:
+                # "1 check ... is", "3 checks ... are".
+                one = len(names) == 1
+                return (
+                    f"{len(names)} check{'' if one else 's'} {said.format('is' if one else 'are')}"
+                )
+
             if checks.state == "failed" and left["repairs"] >= REPAIR_ROUNDS:
                 names = ", ".join(checks.failed)
                 await asyncio.to_thread(
@@ -1184,17 +1192,17 @@ class Launcher:
                         state="red",
                         asks=True,
                         said=f"{pull} is open and no run follows it. "
-                        f"{len(checks.failed)} of its checks are red ({names}), and the "
+                        f"{count(checks.failed, 'of it {}')} red ({names}), and the "
                         f"run has used its {left['repairs']} repairs.",
                     )
                 )
                 return
             why = {
                 "passed": f"all {checks.total} checks of {pull.lower()} are green",
-                "failed": f"{len(checks.failed)} checks of {pull.lower()} are red and the "
-                "run has repairs left",
-                "cancelled": f"GitHub cancelled {len(checks.cancelled)} checks of "
-                f"{pull.lower()}, and nothing failed",
+                "failed": f"{count(checks.failed, 'of ' + pull.lower() + ' {}')} red and "
+                "the run has repairs left",
+                "cancelled": f"GitHub cancelled {count(checks.cancelled, 'of ' + pull.lower())}"
+                ", and nothing failed",
                 "none": f"no check of GitHub's ran on {pull.lower()}",
             }.get(state, f"the checks of {pull.lower()} are under way")
         times = int(left["times"])
