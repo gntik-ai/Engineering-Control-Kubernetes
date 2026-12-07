@@ -1337,15 +1337,19 @@ _TASKS: Final = (
         "deploy.argocd",
         "Staging",
         "Deployed on staging",
-        "Wait until what the run merged runs on the project's staging: the application "
-        "of Argo CD is synchronized, healthy, and its own images are built from the "
-        "merge or from a commit after it. Where the project says the platform may, Argo "
-        "CD is asked to synchronize once what it would install holds the merge; "
-        "otherwise the platform waits and says for what. No sandbox runs meanwhile and "
-        "no agent takes part. When the time is up the run ends and says where it stood: "
-        "not built yet, built and not synchronized, or synchronized and not healthy. An "
-        "application that stays unhealthy is said at once. Nothing is rolled back. A "
-        "project with no staging goes on by “none”.",
+        "Bring what the run merged to the project's staging and wait until it runs "
+        "there: the application of Argo CD is synchronized, healthy, and its own images "
+        "are built from the merge or from a commit after it. Where the project says how "
+        "a merge reaches its staging, the platform starts the workflow that builds what "
+        "was merged and follows it, writes the version it built to the file that "
+        "deploys staging or waits for what writes it, and one build serves every run "
+        "whose merge it holds. Where the project says the platform may, Argo CD is "
+        "asked to synchronize once what it would install holds the merge; otherwise the "
+        "platform waits and says for what. No sandbox runs meanwhile and no agent takes "
+        "part. When the time is up, or a build fails twice, the run ends and says where "
+        "it stood: not built, built and not written, written and not synchronized, or "
+        "synchronized and not healthy. An application that stays unhealthy is said at "
+        "once. Nothing is rolled back. A project with no staging goes on by “none”.",
         "platform",
         returns=True,
         needs=("merge",),
@@ -1356,7 +1360,9 @@ _TASKS: Final = (
                 "minutes",
                 "int",
                 DEPLOY_MINUTES,
-                "How long the merge may take to run on staging, from the merge.",
+                "How long the merge may take to run on staging, from the merge. Where "
+                "the project says how a merge reaches its staging, the time it names "
+                "there holds.",
                 low=5,
                 high=DEPLOY_MINUTES_CEILING,
             ),

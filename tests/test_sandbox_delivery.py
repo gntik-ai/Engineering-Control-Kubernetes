@@ -140,6 +140,17 @@ class FakeGitHub:
         # What the checks say at the reads after the next one, in order: a check that
         # turns red, or starts again, between two reads.
         self.then_check_runs: list[list[dict[str, Any]]] = []
+        # GitHub Actions started by hand: what was asked to run, whether GitHub takes
+        # the asking, and the runs of the workflow as GitHub lists them.
+        self.dispatched: list[dict[str, Any]] = []
+        self.dispatch_refused: tuple[int, str] | None = None
+        self.workflow_runs: list[dict[str, Any]] = []
+        # Files of other repositories by "owner/name:path", and what was written to them.
+        self.files: dict[str, str] = {}
+        self.file_writes: list[dict[str, Any]] = []
+        self.file_refused: tuple[int, str] | None = None
+        # Where main is once a pull request is merged; None: where it was.
+        self.after_merge: str | None = None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -157,6 +168,41 @@ class FakeGitHub:
         if path == "/installation/token":
             self.revoked.append(request.headers["authorization"].removeprefix("Bearer "))
             return httpx.Response(204)
+        if path.endswith("/dispatches"):
+            if self.dispatch_refused is not None:
+                code, said = self.dispatch_refused
+                return httpx.Response(code, json={"message": said})
+            self.dispatched.append({"workflow": path.split("/")[-2], **body})
+            return httpx.Response(204)
+        if "/actions/workflows/" in path and path.endswith("/runs"):
+            return httpx.Response(
+                200,
+                json={"total_count": len(self.workflow_runs), "workflow_runs": self.workflow_runs},
+            )
+        if "/actions/runs/" in path and request.method == "GET":
+            wanted = int(path.rsplit("/", 1)[1])
+            found = next((run for run in self.workflow_runs if run["id"] == wanted), None)
+            return httpx.Response(200 if found else 404, json=found or {})
+        if "/contents/" in path:
+            repository, file = path.removeprefix("/repos/").split("/contents/", 1)
+            key = f"{repository}:{file}"
+            if key not in self.files:
+                return httpx.Response(404, json={})
+            if request.method == "GET":
+                return httpx.Response(
+                    200,
+                    json={
+                        "type": "file",
+                        "sha": "5" * 40,
+                        "content": base64.encodebytes(self.files[key].encode()).decode(),
+                    },
+                )
+            if self.file_refused is not None:
+                code, said = self.file_refused
+                return httpx.Response(code, json={"message": said})
+            self.files[key] = base64.b64decode(body["content"]).decode()
+            self.file_writes.append({"file": key, **{k: body[k] for k in ("message", "branch")}})
+            return httpx.Response(200, json={"commit": {"sha": "9" * 40}})
         if path == f"/repos/{REPOSITORY}/issues/11/comments":
             if request.method == "GET":
                 return httpx.Response(200, json=[{"body": body} for body in self.comments])
@@ -267,6 +313,7 @@ class FakeGitHub:
                 code, said = self.merge_refused
                 return httpx.Response(code, json={"message": said})
             self.merged.append(body)
+            self.base_head = self.after_merge or self.base_head
             return httpx.Response(200, json={"sha": "f" * 40, "merged": True, "message": "ok"})
         if path.endswith("/pulls"):
             if self.fail_pulls:

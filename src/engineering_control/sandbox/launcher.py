@@ -30,12 +30,18 @@ from sqlalchemy.orm import sessionmaker
 from engineering_control.cluster import Cluster, ClusterError
 from engineering_control.config import Settings, get_settings
 from engineering_control.dashboard.backlog_items import BacklogItems
+from engineering_control.dashboard.project_records import (
+    ProjectConflict,
+    ProjectInvalid,
+    ProjectNotFound,
+)
 from engineering_control.dashboard.ranking import Ranker
 from engineering_control.dashboard.staging import Staging
 from engineering_control.dashboard.without_asking import WithoutAsking
 from engineering_control.engine import provide
 from engineering_control.engine.agents import Agents
 from engineering_control.engine.asking import Unasked
+from engineering_control.engine.catalogue import REPAIR_ROUNDS
 from engineering_control.engine.evaluations import Evaluations
 from engineering_control.engine.interpreter import Engine
 from engineering_control.engine.records import FlowRecords
@@ -58,6 +64,7 @@ from engineering_control.sandbox.queues import Budgets, Queues
 from engineering_control.sandbox.runs import (
     CASE,
     CONVERSATION,
+    LEFT_TIMES,
     QUESTION,
     Lease,
     LeaseHeld,
@@ -82,6 +89,8 @@ WORKSPACE_GIBIBYTES: Final = 10
 PROXY_LOOKUP_SECONDS: Final = 60.0
 WATCH_SECONDS: Final = 20.0
 TRIGGERS_EVERY: Final = 60.0
+# How often the pull requests of runs that failed after they opened one are looked at.
+LEFT_EVERY: Final = 600.0
 # How much of a running step's output is shown, and how far back the result is looked for.
 # A long line reaches the cluster's log in pieces, each counted as a line.
 SHOWN_LINES: Final = 600
@@ -197,6 +206,7 @@ class Launcher:
         self.keep_failed_hours = keep_failed_hours
         self.keep_failed_volumes = keep_failed_volumes
         self._volumes_looked = float("-inf")
+        self._left_looked = float("-inf")
         self._calls: dict[UUID, asyncio.Task[Reply]] = {}
         # The runs whose volume was let go while they wait for something outside.
         self._let_go: set[UUID] = set()
@@ -292,6 +302,7 @@ class Launcher:
                 except Exception as error:  # noqa: BLE001 - never holds the runs up
                     LOG.warning("batches_not_swept", error=type(error).__name__)
         await self._let_volumes_go()
+        await self._follow_left()
         work = await asyncio.to_thread(self.runs.work)
         # Steps already in a sandbox count against the limit; a step that has to wait for
         # a free one says so and is looked at again on the next pass, oldest run first.
@@ -1099,6 +1110,130 @@ class Launcher:
             except Exception as error:  # noqa: BLE001 - then the volume is let go as ever
                 LOG.warning("volume_not_kept", run=str(item.run_id), error=repr(error)[:200])
         await self._release_workspace(item, keep_volume=kept)
+
+    async def _follow_left(self) -> None:
+        """A pull request the platform opened is not left without a run. Every ten
+        minutes, in the projects that say so: the runs that failed after they opened a
+        pull request are looked at, and where the pull request still stands the run is
+        taken up at it, twice at most by the platform itself. Then the administrator is
+        asked, in the inbox."""
+        left_behind = getattr(self.runs, "left_behind", None)
+        now = asyncio.get_running_loop().time()
+        if self.github is None or left_behind is None or now - self._left_looked < LEFT_EVERY:
+            return
+        self._left_looked = now
+        try:
+            for left in await asyncio.to_thread(left_behind):
+                try:
+                    await self._follow_one(left)
+                except GitHubAppError as error:
+                    LOG.warning(
+                        "left_pull_request_unread", run=str(left["run_id"]), error=str(error)[:200]
+                    )
+        except Exception as error:  # noqa: BLE001 - tried again in ten minutes
+            LOG.warning("left_pull_requests_not_followed", error=repr(error)[:200])
+
+    async def _follow_one(self, left: dict[str, Any]) -> None:
+        """Look at one failed run's pull request, and take the run up where that helps."""
+        assert self.github is not None
+        run_id, number, sha = left["run_id"], int(left["number"]), str(left["sha"])
+        repository, before = str(left["repository"]), dict(left.get("left") or {})
+
+        def note(**facts: Any) -> None:
+            # Written only when something changed: the record is not touched every pass.
+            if any(before.get(key) != value for key, value in facts.items()):
+                self.runs.note_left(run_id, **facts)
+
+        pull = f"Pull request #{number}"
+        stands = await self.github.pull_state(repository, number, reviews=False)
+        if stands.state == "closed":
+            await asyncio.to_thread(
+                lambda: note(
+                    state="closed",
+                    asks=False,
+                    said=f"{pull} was closed on GitHub without being merged.",
+                )
+            )
+            return
+        if stands.state == "merged" or left["merged"]:
+            if left["merged"] and not left.get("releases"):
+                # Merged by the platform, and the project does not say how a merge
+                # reaches its staging: the run would only wait again. It stands as it
+                # ended, and says what staging lacks.
+                return
+            state = "merged"
+            why = f"{pull.lower()} is merged, and the run did not see it on staging"
+        elif stands.head and sha and stands.head != sha:
+            await asyncio.to_thread(
+                lambda: note(
+                    state="moved",
+                    asks=True,
+                    said=f"{pull} is open and no run follows it. Its branch was moved on "
+                    f"GitHub to {stands.head[:12]} since the run published {sha[:12]}, so "
+                    "the run cannot go on with it.",
+                )
+            )
+            return
+        else:
+            checks = await self.github.checks(repository, sha)
+            state = "cancelled" if checks.cancelled else checks.state
+            if checks.state == "failed" and left["repairs"] >= REPAIR_ROUNDS:
+                names = ", ".join(checks.failed)
+                await asyncio.to_thread(
+                    lambda: note(
+                        state="red",
+                        asks=True,
+                        said=f"{pull} is open and no run follows it. "
+                        f"{len(checks.failed)} of its checks are red ({names}), and the "
+                        f"run has used its {left['repairs']} repairs.",
+                    )
+                )
+                return
+            why = {
+                "passed": f"all {checks.total} checks of {pull.lower()} are green",
+                "failed": f"{len(checks.failed)} checks of {pull.lower()} are red and the "
+                "run has repairs left",
+                "cancelled": f"GitHub cancelled {len(checks.cancelled)} checks of "
+                f"{pull.lower()}, and nothing failed",
+                "none": f"no check of GitHub's ran on {pull.lower()}",
+            }.get(state, f"the checks of {pull.lower()} are under way")
+        times = int(left["times"])
+        if times >= LEFT_TIMES:
+            await asyncio.to_thread(
+                lambda: note(
+                    state=state,
+                    asks=True,
+                    said=f"{pull} is {'merged' if state == 'merged' else 'open'} and no "
+                    f"run follows it. The platform took the run up {times} times by "
+                    f"itself, and it failed again: {str(left.get('detail') or '')[:300]}",
+                )
+            )
+            return
+        try:
+            await asyncio.to_thread(
+                lambda: self.runs.take_up(
+                    run_id, by="platform", at_pull_request=True, why=why[:300]
+                )
+            )
+        except (ProjectConflict, ProjectInvalid, ProjectNotFound) as refused:
+            # The platform cannot (what its flow allows is used up, its flow has no task
+            # that follows a pull request): the administrator is asked.
+            refusal = (
+                f"{pull} is {'merged' if state == 'merged' else 'open'} and no run follows "
+                f"it. The platform could not take the run up: {refused}"
+            )
+            await asyncio.to_thread(lambda: note(state=state, asks=True, said=refusal[:600]))
+            return
+        await asyncio.to_thread(
+            lambda: self.runs.note_left(
+                run_id,
+                state=state,
+                asks=False,
+                times=times + 1,
+                said=f"Taken up by the platform, because {why}.",
+            )
+        )
+        LOG.info("left_pull_request_taken_up", run=str(run_id), number=number, state=state)
 
     async def _let_volumes_go(self) -> None:
         """Let go the volumes of failed runs whose time is up, whose run is gone, or that

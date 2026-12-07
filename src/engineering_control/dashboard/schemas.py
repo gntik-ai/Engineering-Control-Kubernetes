@@ -970,6 +970,8 @@ class WithoutAskingInput(DashboardModel):
     # Not said: as it stands, which is on where the administrator never turned it off.
     merge_unasked: bool | None = None
     amend_unasked: bool = False
+    # Not said: as it stands, which is off where the administrator never turned it on.
+    follow_unasked: bool | None = None
 
 
 class TakeUpInput(PlainChangeInput):
@@ -982,6 +984,8 @@ class TakeUpInput(PlainChangeInput):
         default_factory=list, max_length=6
     )
     keep: bool = False
+    # At the task that follows the run's pull request, whatever step failed after it.
+    at_pull_request: bool = False
 
 
 class SandboxAdditionInput(DashboardModel):
@@ -999,6 +1003,24 @@ class StagingSyncsInput(DashboardModel):
     csrf_token: str = Field(min_length=20, max_length=200)
     current_password: str = Field(min_length=1, max_length=128)
     allowed: bool = False
+
+
+class StagingReleaseInput(DashboardModel):
+    """How a merge reaches a project's staging: the workflow that builds what was merged
+    and who writes the version it built to what deploys staging. An empty workflow takes
+    it away. Confirmed with the password: it lets the platform start workflows and write
+    to a repository."""
+
+    csrf_token: str = Field(min_length=20, max_length=200)
+    current_password: str = Field(min_length=1, max_length=128)
+    workflow: str = Field(default="", max_length=100)
+    inputs: dict[str, str] = Field(default_factory=dict)
+    writer: str = Field(default="other", max_length=12)
+    repository: str = Field(default="", max_length=140)
+    branch: str = Field(default="", max_length=180)
+    file: str = Field(default="", max_length=300)
+    form: str = Field(default="same", max_length=12)
+    minutes: int = Field(default=120, ge=1, le=1440)
 
 
 class StagingInput(PlainChangeInput):

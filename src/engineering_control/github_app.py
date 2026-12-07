@@ -51,6 +51,9 @@ COMMIT = re.compile(r"^[0-9a-f]{40}$")
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,180}$")
 # A regular file, an executable, a symbolic link. Never a submodule or a directory.
 FILE_MODES = frozenset({"100644", "100755", "120000"})
+# A workflow of GitHub Actions by its file's name, and a file of a repository by its path.
+WORKFLOW = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,98}\.ya?ml$")
+FILE_PATH = re.compile(r"^[A-Za-z0-9._-][A-Za-z0-9._/-]{0,298}$")
 
 
 # How much of the record of a closed issue is read to find what fixed it, and how many of
@@ -75,6 +78,31 @@ def _fix_files(listed: Any) -> tuple[list[dict[str, Any]], bool]:
             }
         )
     return files[:FIX_FILES], len(files) > FIX_FILES
+
+
+def _workflow_run(entry: Any) -> WorkflowRun | None:
+    """A workflow run as GitHub lists it; None for what is not one."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("id"), int):
+        return None
+    sha = str(entry.get("head_sha") or "")
+    if not COMMIT.fullmatch(sha):
+        return None
+    try:
+        created = datetime.fromisoformat(
+            str(entry.get("created_at") or "").replace("Z", "+00:00")
+        ).timestamp()
+    except ValueError:
+        created = 0.0
+    conclusion = entry.get("conclusion")
+    return WorkflowRun(
+        id=entry["id"],
+        head_sha=sha,
+        status=str(entry.get("status") or ""),
+        conclusion=str(conclusion) if conclusion else None,
+        event=str(entry.get("event") or ""),
+        created_at=created,
+        url=str(entry.get("html_url") or ""),
+    )
 
 
 class GitHubAppError(RuntimeError):
@@ -186,6 +214,22 @@ class Checks:
     # of: those can be started again.
     cancelled: tuple[str, ...] = ()
     cancelled_runs: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class WorkflowRun:
+    """A run of a workflow of GitHub Actions, as far as the platform follows one: the
+    commit it builds, where it stands and how it ended."""
+
+    id: int
+    head_sha: str
+    # queued, in_progress, completed and the states GitHub has before a run starts.
+    status: str
+    # success, failure, cancelled and so on, once it is completed.
+    conclusion: str | None
+    event: str
+    created_at: float
+    url: str
 
 
 @dataclass(frozen=True)
@@ -1183,6 +1227,134 @@ class GitHubApp:
         finally:
             await self.revoke(token)
         return len(wanted)
+
+    async def start_workflow(
+        self, full_name: str, workflow: str, *, ref: str, inputs: dict[str, str] | None = None
+    ) -> None:
+        """Ask GitHub Actions to run a workflow of the repository on a branch, with a
+        token that may write Actions of that repository and nothing else. GitHub does
+        not say which run it started: the runs of the workflow are read for it."""
+        if not WORKFLOW.fullmatch(workflow) or not BRANCH.fullmatch(ref):
+            raise GitHubAppError("That is not a workflow on a branch")
+        token = await self.repository_token(full_name, {"actions": "write"})
+        try:
+            await self._request(
+                "POST",
+                f"/repos/{full_name}/actions/workflows/{workflow}/dispatches",
+                token=token,
+                not_found=f"{full_name} has no workflow {workflow} that can be started on {ref}",
+                empty=True,
+                explain=True,
+                json={"ref": ref, "inputs": {str(k): str(v) for k, v in (inputs or {}).items()}},
+            )
+        finally:
+            await self.revoke(token)
+
+    async def workflow_runs(
+        self, full_name: str, workflow: str, *, limit: int = 15
+    ) -> list[WorkflowRun]:
+        """The latest runs of a workflow of the repository, newest first."""
+        if not WORKFLOW.fullmatch(workflow):
+            raise GitHubAppError("That is not a workflow")
+        token = await self.repository_token(full_name, {"actions": "read"})
+        try:
+            body = await self._request(
+                "GET",
+                f"/repos/{full_name}/actions/workflows/{workflow}/runs",
+                token=token,
+                not_found=f"{full_name} has no workflow {workflow}",
+                params={"per_page": max(1, min(int(limit), 50))},
+            )
+        finally:
+            await self.revoke(token)
+        listed = body.get("workflow_runs") if isinstance(body, dict) else None
+        if not isinstance(listed, list):
+            raise GitHubAppError("GitHub gave no list of the workflow's runs")
+        found = [run for entry in listed if (run := _workflow_run(entry)) is not None]
+        return sorted(found, key=lambda run: run.created_at, reverse=True)
+
+    async def workflow_run(self, full_name: str, run: int) -> WorkflowRun:
+        """One run of a workflow, as it stands now."""
+        if run < 1:
+            raise GitHubAppError("That is not a workflow run")
+        token = await self.repository_token(full_name, {"actions": "read"})
+        try:
+            body = await self._request(
+                "GET",
+                f"/repos/{full_name}/actions/runs/{run}",
+                token=token,
+                not_found=f"{full_name} has no workflow run {run}",
+            )
+        finally:
+            await self.revoke(token)
+        found = _workflow_run(body)
+        if found is None:
+            raise GitHubAppError("GitHub did not say how the workflow run stands")
+        return found
+
+    async def replace_in_file(
+        self,
+        full_name: str,
+        *,
+        branch: str,
+        path: str,
+        old: str,
+        new: str,
+        message: str,
+    ) -> tuple[str | None, int]:
+        """Replace every ``old`` by ``new`` in one file of a branch, as one commit, with
+        a token that may write contents of that repository and nothing else. GitHub
+        refuses when the file changed since it was read: nothing anyone else wrote is
+        overwritten. Returns the commit and how often it was replaced; no commit where
+        the file does not hold ``old``."""
+        if (
+            not BRANCH.fullmatch(branch)
+            or not FILE_PATH.fullmatch(path)
+            or ".." in path.split("/")
+            or not old
+            or not new
+            or old == new
+        ):
+            raise GitHubAppError("That is not a change of a file")
+        token = await self.repository_token(full_name, {"contents": "write"})
+        try:
+            body = await self._request(
+                "GET",
+                f"/repos/{full_name}/contents/{path}",
+                token=token,
+                not_found=f"{full_name} has no file {path} on {branch}",
+                params={"ref": branch},
+            )
+            if not isinstance(body, dict) or body.get("type") != "file":
+                raise GitHubAppError(f"{path} of {full_name} is not a file")
+            try:
+                text = base64.b64decode(str(body.get("content") or "")).decode("utf-8")
+            except ValueError as error:
+                raise GitHubAppError(f"{path} of {full_name} is not a text") from error
+            count = text.count(old)
+            if not count:
+                return None, 0
+            made = await self._request(
+                "PUT",
+                f"/repos/{full_name}/contents/{path}",
+                token=token,
+                not_found=f"{full_name} has no file {path} on {branch}",
+                explain=True,
+                json={
+                    "message": message[:400],
+                    "content": base64.b64encode(text.replace(old, new).encode("utf-8")).decode(
+                        "ascii"
+                    ),
+                    "sha": body.get("sha"),
+                    "branch": branch,
+                },
+            )
+        finally:
+            await self.revoke(token)
+        commit = (made.get("commit") or {}).get("sha") if isinstance(made, dict) else None
+        if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
+            raise GitHubAppError("GitHub did not say which commit it made")
+        return commit, count
 
     async def job_log(self, full_name: str, job: int) -> str:
         """The end of the log of a job of GitHub Actions, as text. GitHub answers with

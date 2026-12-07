@@ -186,6 +186,8 @@ export interface WithoutAsking {
   merge_unasked: boolean;
   /** The supervisor may change which steps a run of the project takes. */
   amend_unasked?: boolean;
+  /** A run that failed after it opened a pull request is taken up again by the platform. */
+  follow_unasked?: boolean;
   changed_at: string | null;
 }
 /** Whether GitHub itself refuses to merge what its checks have not passed. */
@@ -737,6 +739,7 @@ export interface InboxEntry {
     | 'project_paused'
     | 'lane_still'
     | 'run_paused'
+    | 'pull_request_left'
     | 'sync_failed'
     | 'section_without_flow'
     | 'unrouted'
@@ -1108,7 +1111,17 @@ export interface RunFollowed {
   provided?: { key: string; title: string; adds: string; at: string | null; service: boolean; own: boolean }[];
   can_add?: { key: string; title: string; adds: string }[];
   /** A run that failed: whether it can be taken up again at the task it failed at, and until when. */
-  take_up?: { can: boolean; why_not: string | null; at: string | null; until: string | null; times: number };
+  take_up?: {
+    can: boolean;
+    why_not: string | null;
+    at: string | null;
+    until: string | null;
+    times: number;
+    /** The task that follows the run's pull request, where the run can be taken up there instead. */
+    or_at?: string | null;
+    /** Whether `at` is that task: nothing the run had made is needed. */
+    at_pull_request?: boolean;
+  };
   paused: { why: string; by: string; at: string | null } | null;
   /** The stage of each step, by its position: A, B, C or D. */
   stages: Record<string, string | null>;

@@ -789,7 +789,11 @@ async def test_the_issue_may_be_left_as_it_is(world: Any) -> None:
 async def test_the_platform_synchronizes_only_where_the_project_says_it_may(world: Any) -> None:
     fake = await _staged(world)
     staging: Staging = world.staging
-    assert staging.environment(PROJECT) == {"application": "shop-staging", "syncs": False}
+    assert staging.environment(PROJECT) == {
+        "application": "shop-staging",
+        "syncs": False,
+        "release": None,
+    }
     with pytest.raises(StagingUnknown) as refused:
         await staging.sync(PROJECT)
     assert "does not let the platform" in str(refused.value)

@@ -17,6 +17,7 @@ to fill them from.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -40,6 +41,7 @@ from engineering_control.db.models import (
     ProjectEnvironment,
     ProjectRecord,
 )
+from engineering_control.github_app import BRANCH, FILE_PATH, REPOSITORY_NAME, WORKFLOW
 from engineering_control.models.sealing import SealError, seal, unseal
 
 STAGING: Final = "staging"
@@ -47,6 +49,18 @@ NO_CONNECTION: Final = (
     "The platform has no sign-in to Argo CD. Connect it on the project's page, under Staging."
 )
 NO_KEY: Final = "This installation has no key to seal a password with, so one cannot be stored."
+# How a merge reaches staging, where the project says so: who writes the version that
+# was built to what deploys staging, and how long the whole may take.
+WRITERS: Final = ("platform", "other")
+# How the version the platform writes names the commit that was built: as the version
+# that stands there does, or with one of the prefixes a tag names a commit by, or the
+# commit alone.
+FORMS: Final = ("same", "sha-", "git-", "commit-", "plain")
+RELEASE_MINUTES: Final = 120
+RELEASE_MINUTES_FLOOR: Final = 10
+RELEASE_MINUTES_CEILING: Final = 240
+RELEASE_INPUTS: Final = 10
+_INPUT: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,60}$")
 
 
 class StagingUnknown(Exception):
@@ -83,6 +97,25 @@ def _environment(row: ProjectEnvironment | None) -> dict[str, Any] | None:
         "installed": row.installed,
         # Whether the platform may ask Argo CD to synchronize it.
         "syncs": bool(row.syncs),
+        # How a merge reaches it, where the project says so.
+        "release": _release(row.release),
+    }
+
+
+def _release(kept: dict[str, Any] | None) -> dict[str, Any] | None:
+    """How a merge reaches staging, as it is kept; None where the project says nothing."""
+    if not isinstance(kept, dict) or not kept.get("workflow"):
+        return None
+    return {
+        "workflow": str(kept["workflow"]),
+        "inputs": {str(k): str(v) for k, v in (kept.get("inputs") or {}).items()},
+        "writer": kept.get("writer") if kept.get("writer") in WRITERS else "other",
+        "repository": str(kept.get("repository") or ""),
+        "branch": str(kept.get("branch") or ""),
+        "file": str(kept.get("file") or ""),
+        "form": kept.get("form") if kept.get("form") in FORMS else "same",
+        "minutes": int(kept.get("minutes") or RELEASE_MINUTES),
+        "changed_at": kept.get("changed_at"),
     }
 
 
@@ -247,7 +280,11 @@ class Staging:
             )
             if row is None:
                 return None
-            return {"application": row.application, "syncs": bool(row.syncs)}
+            return {
+                "application": row.application,
+                "syncs": bool(row.syncs),
+                "release": _release(row.release),
+            }
 
     def allow_sync(self, project: str, allowed: bool) -> dict[str, Any]:
         """Say whether the platform may ask Argo CD to synchronize the project's staging
@@ -256,6 +293,81 @@ class Staging:
             record = active_project(db, project, lock=True)
             row = require_environment(db, record)
             row.syncs = bool(allowed)
+        return self.shown(project)
+
+    def set_release(
+        self,
+        project: str,
+        *,
+        workflow: str,
+        inputs: dict[str, str] | None = None,
+        writer: str = "other",
+        repository: str = "",
+        branch: str = "",
+        file: str = "",
+        form: str = "same",
+        minutes: int = RELEASE_MINUTES,
+    ) -> dict[str, Any]:
+        """Say how a merge reaches the project's staging: the workflow of the project's
+        repository that builds what was merged, and who writes the version it built to
+        what deploys staging: the platform, into one file of a repository, or something
+        else, which the platform then waits for. ``form``: how the version the platform
+        writes names the commit, where the workflow publishes its images under another
+        prefix than the version that stands there. An empty workflow takes it away: the
+        platform only waits for staging, as before."""
+        wanted = workflow.strip()
+        kept: dict[str, Any] | None = None
+        if wanted:
+            if not WORKFLOW.fullmatch(wanted):
+                raise ProjectInvalid(
+                    "A workflow is named by its file in .github/workflows, as release.yml"
+                )
+            given = {str(k).strip(): str(v).strip() for k, v in (inputs or {}).items()}
+            if len(given) > RELEASE_INPUTS or any(
+                not _INPUT.fullmatch(key) or len(value) > 200 for key, value in given.items()
+            ):
+                raise ProjectInvalid(
+                    f"A workflow is given at most {RELEASE_INPUTS} inputs, each a name and "
+                    "a value of at most 200 characters"
+                )
+            if writer not in WRITERS:
+                raise ProjectInvalid("The version is written by the platform or by something else")
+            where = {"repository": "", "branch": "", "file": "", "form": "same"}
+            if writer == "platform":
+                where = {
+                    "repository": repository.strip(),
+                    "branch": branch.strip(),
+                    "file": file.strip().lstrip("/"),
+                    "form": form,
+                }
+                if form not in FORMS:
+                    raise ProjectInvalid(
+                        "The version names the commit as the one that stands there does, "
+                        "or as sha-, git-, commit- and the commit, or as the commit alone"
+                    )
+                if not REPOSITORY_NAME.fullmatch(where["repository"]):
+                    raise ProjectInvalid("The repository is named as owner/name")
+                if not BRANCH.fullmatch(where["branch"]):
+                    raise ProjectInvalid("Name the branch the file is written on")
+                if not FILE_PATH.fullmatch(where["file"]) or ".." in where["file"].split("/"):
+                    raise ProjectInvalid("Name the file by its path in the repository")
+            if not RELEASE_MINUTES_FLOOR <= int(minutes) <= RELEASE_MINUTES_CEILING:
+                raise ProjectInvalid(
+                    f"The whole may take {RELEASE_MINUTES_FLOOR} to "
+                    f"{RELEASE_MINUTES_CEILING} minutes"
+                )
+            kept = {
+                "workflow": wanted,
+                "inputs": given,
+                "writer": writer,
+                **where,
+                "minutes": int(minutes),
+                "changed_at": datetime.now(UTC).isoformat(),
+            }
+        with self.sessions.begin() as db:
+            record = active_project(db, project, lock=True)
+            row = require_environment(db, record)
+            row.release = kept
         return self.shown(project)
 
     async def sync(self, project: str) -> str:

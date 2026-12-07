@@ -11,7 +11,9 @@ import {
   FieldLabel,
   Input,
   PasswordInput,
+  SimpleSelect,
   Switch,
+  Textarea,
 } from '@gntik-ai/ui';
 import { useEffect, useState } from 'react';
 import { apiUrl, postJson, useResource } from '../api';
@@ -36,6 +38,26 @@ interface Installed {
   urls: string[];
   hosts: string[];
 }
+interface Release {
+  workflow: string;
+  inputs: Record<string, string>;
+  /** Who writes the version that was built to what deploys staging. */
+  writer: 'platform' | 'other';
+  repository: string;
+  branch: string;
+  file: string;
+  /** How the version the platform writes names the commit that was built. */
+  form: 'same' | 'sha-' | 'git-' | 'commit-' | 'plain';
+  minutes: number;
+  changed_at: string | null;
+}
+const FORMS: { value: Release['form']; label: string }[] = [
+  { value: 'same', label: 'As the version that stands there' },
+  { value: 'sha-', label: 'sha-<commit>' },
+  { value: 'git-', label: 'git-<commit>' },
+  { value: 'commit-', label: 'commit-<commit>' },
+  { value: 'plain', label: '<commit>' },
+];
 interface Shown {
   connection: {
     server: string;
@@ -55,6 +77,8 @@ interface Shown {
     installed: Installed | null;
     /** Whether the platform may ask Argo CD to synchronize it. */
     syncs: boolean;
+    /** How a merge reaches it, where the project says so. */
+    release: Release | null;
   } | null;
   application: { url: string | null; hosts: string[]; identity: boolean };
   /** Hosts Argo CD says the application answers on that a sandbox may not reach yet. */
@@ -111,6 +135,188 @@ function Connect({ onDone }: { onDone: () => void }) {
 }
 
 /** What is installed, as it was read last. */
+/** `name=value` lines as the inputs of a workflow, and back. */
+function inputsOf(text: string): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const at = line.indexOf('=');
+    if (at > 0) found[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  return found;
+}
+
+/** How a merge reaches staging: the workflow that builds it, and who writes the version it built. */
+function ReleaseSettings({ base, kept, onDone }: { base: string; kept: Release | null; onDone: () => void }) {
+  const [workflow, setWorkflow] = useState('');
+  const [inputs, setInputs] = useState('');
+  const [byPlatform, setByPlatform] = useState(false);
+  const [repository, setRepository] = useState('');
+  const [branch, setBranch] = useState('main');
+  const [file, setFile] = useState('');
+  const [form, setForm] = useState<Release['form']>('same');
+  const [minutes, setMinutes] = useState('120');
+  const [password, setPassword] = useState('');
+  const text = (given: Record<string, string>) =>
+    Object.entries(given)
+      .map(([name, value]) => `${name}=${value}`)
+      .join('\n');
+  useEffect(() => {
+    setWorkflow(kept?.workflow ?? '');
+    setInputs(text(kept?.inputs ?? {}));
+    setByPlatform(kept?.writer === 'platform');
+    setRepository(kept?.repository ?? '');
+    setBranch(kept?.branch || 'main');
+    setFile(kept?.file ?? '');
+    setForm(kept?.form ?? 'same');
+    setMinutes(String(kept?.minutes ?? 120));
+  }, [kept]);
+  const changed =
+    workflow.trim() !== (kept?.workflow ?? '') ||
+    (workflow.trim() !== '' &&
+      (text(inputsOf(inputs)) !== text(kept?.inputs ?? {}) ||
+        byPlatform !== (kept?.writer === 'platform') ||
+        (byPlatform &&
+          (repository.trim() !== (kept?.repository ?? '') ||
+            branch.trim() !== (kept?.branch ?? '') ||
+            file.trim() !== (kept?.file ?? '') ||
+            form !== (kept?.form ?? 'same'))) ||
+        Number(minutes) !== (kept?.minutes ?? 120)));
+  const save = useSubmit(
+    () =>
+      postJson(base + '/release', {
+        workflow: workflow.trim(),
+        inputs: inputsOf(inputs),
+        writer: byPlatform ? 'platform' : 'other',
+        repository: repository.trim(),
+        branch: branch.trim(),
+        file: file.trim(),
+        form,
+        minutes: Number(minutes) || 120,
+        current_password: password,
+      }),
+    () => {
+      setPassword('');
+      onDone();
+    },
+  );
+  return (
+    <div className="grid gap-3 border-t border-border pt-4" id="staging-release">
+      <p className="text-sm font-medium">How a merge gets here</p>
+      <p className="text-[13px] text-muted-foreground">
+        Name the workflow of the project’s repository that builds what was merged, and the platform brings a merge
+        to staging itself: it starts the workflow on the branch the change was merged into and follows it, has the
+        version it built written to what deploys staging, and synchronizes where it may. One build serves every run
+        whose merge it holds. No model is asked. Empty: the platform only waits.
+      </p>
+      {save.problem ? <Alert tone="destructive" title={save.problem} /> : null}
+      <Field>
+        <FieldLabel>Workflow that builds what was merged</FieldLabel>
+        <Input
+          maxLength={100}
+          placeholder="release-images.yml"
+          value={workflow}
+          onValueChange={setWorkflow}
+          inputClassName="font-mono"
+        />
+        <FieldDescription>
+          Its file in .github/workflows. It has to accept being started by hand (workflow_dispatch) and publish
+          images whose tag names the commit, as staging’s images do now.
+        </FieldDescription>
+      </Field>
+      {workflow.trim() ? (
+        <>
+          <Field>
+            <FieldLabel>Inputs it is started with</FieldLabel>
+            <Textarea
+              rows={2}
+              placeholder="name=value"
+              value={inputs}
+              onValueChange={setInputs}
+              className="font-mono"
+            />
+            <FieldDescription>One per line, as name=value. Empty where it needs none.</FieldDescription>
+          </Field>
+          <Switch
+            label="The platform writes the version that was built to what deploys staging"
+            checked={byPlatform}
+            onCheckedChange={setByPlatform}
+          />
+          <p className="-mt-2 text-[12px] text-muted-foreground">
+            Off: something else writes it (an image updater, the workflow itself), and the platform waits for it.
+            On: the platform replaces the tag staging would install by the tag of the build, in one file, as one
+            commit that names the pull request. It never writes a version from before the one that stands there.
+          </p>
+          {byPlatform ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field>
+                <FieldLabel>Repository</FieldLabel>
+                <Input
+                  maxLength={140}
+                  placeholder="owner/charts"
+                  value={repository}
+                  onValueChange={setRepository}
+                  inputClassName="font-mono"
+                />
+              </Field>
+              <Field>
+                <FieldLabel>Branch</FieldLabel>
+                <Input maxLength={180} value={branch} onValueChange={setBranch} inputClassName="font-mono" />
+              </Field>
+              <Field className="sm:col-span-2">
+                <FieldLabel>File that names the version</FieldLabel>
+                <Input
+                  maxLength={300}
+                  placeholder="charts/app/values/staging.yaml"
+                  value={file}
+                  onValueChange={setFile}
+                  inputClassName="font-mono"
+                />
+                <FieldDescription>
+                  The GitHub App has to be installed on that repository and allowed to write its contents.
+                </FieldDescription>
+              </Field>
+              <Field className="sm:col-span-2">
+                <FieldLabel>The version is written as</FieldLabel>
+                <SimpleSelect
+                  aria-label="The version is written as"
+                  items={FORMS}
+                  value={form}
+                  onValueChange={(value) => setForm((value as Release['form'] | null) ?? 'same')}
+                />
+                <FieldDescription>
+                  How the workflow tags what it builds. Another form than the one that stands there, where the
+                  workflow for staging publishes under its own prefix and leaves the tags of a release alone.
+                </FieldDescription>
+              </Field>
+            </div>
+          ) : null}
+          <Field className="max-w-[12rem]">
+            <FieldLabel>Minutes the whole may take</FieldLabel>
+            <Input type="number" min={10} max={240} value={minutes} onValueChange={setMinutes} />
+          </Field>
+        </>
+      ) : null}
+      {changed ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <Field className="w-full max-w-sm">
+            <FieldLabel>Your password, to confirm</FieldLabel>
+            <PasswordInput
+              name="current_password"
+              autoComplete="current-password"
+              maxLength={128}
+              value={password}
+              onValueChange={setPassword}
+            />
+          </Field>
+          <Button loading={save.pending} disabled={!password} onClick={() => void save.submit()}>
+            {workflow.trim() ? 'Save' : 'Take it away'}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function InstalledNow({ installed }: { installed: Installed }) {
   const source = installed.sources[0];
   return (
@@ -323,8 +529,8 @@ export function StagingCard({ project, onChanged }: { project: string; onChanged
             <p className="text-[13px] text-muted-foreground">
               A run that fixes a bug or delivers an issue follows its merge until it runs here: the image built from
               it, its tag written to what deploys staging, the application synchronized and healthy. For a bug, the
-              script that showed it on staging is then run against it again. The platform builds nothing and writes no
-              tag: that is the project’s own pipeline.
+              script that showed it on staging is then run against it again. Unless you say below how a merge gets
+              here, the platform builds nothing and writes no tag: it waits for the project’s own pipeline.
             </p>
             {allow.problem ? <Alert tone="destructive" title={allow.problem} /> : null}
             <Switch
@@ -354,6 +560,7 @@ export function StagingCard({ project, onChanged }: { project: string; onChanged
                 </Button>
               </div>
             ) : null}
+            <ReleaseSettings base={base} kept={environment.release} onDone={reload} />
           </div>
         ) : null}
         {forgetting ? (

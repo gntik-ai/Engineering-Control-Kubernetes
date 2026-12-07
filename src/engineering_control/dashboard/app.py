@@ -202,6 +202,7 @@ from engineering_control.dashboard.schemas import (
     SkillInput,
     SplitInput,
     StagingInput,
+    StagingReleaseInput,
     StagingSyncsInput,
     StoryInput,
     SummariesInput,
@@ -5926,7 +5927,11 @@ def create_app(
             request,
             TakeUpInput,
             lambda body: service(request).take_up_run(
-                run_id, held=body.held, add=body.add, keep=body.keep
+                run_id,
+                held=body.held,
+                add=body.add,
+                keep=body.keep,
+                at_pull_request=body.at_pull_request,
             ),
             event="dashboard.run_taken_up",
             subject=str(run_id),
@@ -6286,6 +6291,7 @@ def create_app(
                     publish_unasked=body.publish_unasked,
                     merge_unasked=body.merge_unasked,
                     amend_unasked=body.amend_unasked,
+                    follow_unasked=body.follow_unasked,
                 )
             ),
             event="dashboard.project_without_asking_set",
@@ -6326,6 +6332,33 @@ def create_app(
                 lambda: repo(request).staging.allow_sync(name, body.allowed)
             ),
             event="dashboard.project_staging_syncs_set",
+            subject=name,
+            password=True,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/staging/release")
+    async def project_staging_release(name: str, request: Request) -> Response:
+        """Say how a merge reaches the project's staging: which workflow builds what was
+        merged, and who writes the version it built to what deploys staging. It lets
+        the platform start workflows and write to a repository, so it asks for the
+        password."""
+        return await project_change(
+            request,
+            StagingReleaseInput,
+            lambda body: asyncio.to_thread(
+                lambda: repo(request).staging.set_release(
+                    name,
+                    workflow=body.workflow,
+                    inputs=body.inputs,
+                    writer=body.writer,
+                    repository=body.repository,
+                    branch=body.branch,
+                    file=body.file,
+                    form=body.form,
+                    minutes=body.minutes,
+                )
+            ),
+            event="dashboard.project_staging_release_set",
             subject=name,
             password=True,
         )

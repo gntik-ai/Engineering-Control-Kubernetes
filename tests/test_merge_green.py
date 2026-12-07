@@ -64,7 +64,13 @@ def _channel(world: Any) -> tuple[ChatChannel, FakeTransport]:  # noqa: F811
 
 
 def test_merging_what_is_green_is_on_where_nothing_was_said() -> None:
-    assert DEFAULTS == {"publish_unasked": False, "merge_unasked": True, "amend_unasked": False}
+    assert DEFAULTS == {
+        "publish_unasked": False,
+        "merge_unasked": True,
+        "amend_unasked": False,
+        # Taking a run up by itself may spend on a repair: off until it is said.
+        "follow_unasked": False,
+    }
     merge, checks = TASKS["github.merge"], TASKS["github.checks"]
     assert merge.outcomes == ("ok", "changed") and checks.outcomes == ("passed", "failed", "merged")
     # The platform's own flows that open a pull request: red at the moment of merging

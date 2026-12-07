@@ -18,9 +18,10 @@ import binascii
 import dataclasses
 import functools
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Final, Protocol
+from typing import Any, ClassVar, Final, Protocol
 
 from engineering_control import argo
 from engineering_control.agent_models import flags
@@ -2369,15 +2370,34 @@ def _merge_commit(data: dict[str, Any]) -> tuple[int, str] | None:
 
 
 class Deployed:
-    """Wait until what the run merged runs on the project's staging. Argo CD is read
-    from time to time; no sandbox runs meanwhile. Where the project says the platform
-    may, Argo CD is asked to synchronize once what it would install holds the merge;
-    otherwise the platform waits, and says for what."""
+    """Bring what the run merged to the project's staging and wait until it runs there.
+    Argo CD and GitHub are read from time to time; no sandbox runs meanwhile and no
+    model is asked.
+
+    Where the project says how a merge reaches its staging, the platform does it: it
+    starts the workflow that builds what was merged and follows its run, writes the
+    version that was built to the file that deploys staging (or waits for what writes
+    it), and asks Argo CD to synchronize where the project says it may. One build
+    serves every run whose merge it holds: a run follows a build that is under way
+    before it asks for one. Where the project says nothing, the platform only waits,
+    and says for what."""
 
     POLL_SECONDS: Final = 30
     # A rollout passes through "Degraded" where a pod starts late: it is said only once
     # the application has been so for this long.
     DEGRADED_SECONDS: Final = 180
+    # How long a build that was asked for may take to show among its workflow's runs;
+    # for twice as long one asking holds for every run that waits for that commit.
+    APPEAR_SECONDS: Final = 300
+    # After the failed jobs of a build were started again GitHub still shows how it
+    # ended before, for a moment.
+    RERUN_SECONDS: Final = 60
+    # How long Argo CD may take to read a version that was written for it.
+    PIN_SECONDS: Final = 600
+    # How many of the workflow's latest runs are asked whether they hold the merge.
+    CANDIDATES: Final = 10
+    # The builds this process asked for: repository, workflow and commit, and when.
+    ASKED: ClassVar[dict[tuple[str, str, str], float]] = {}
 
     async def perform(self, ctx: Context) -> Performed:
         data = ctx.data
@@ -2427,10 +2447,29 @@ class Deployed:
         if kept.get("asked") and now - float(kept["asked"]) < self.POLL_SECONDS:
             return Performed(end=End("running", "deploying", kept.get("said"), again=True))
         kept["asked"] = now
+        # How the merge reaches staging, where the project says so. Nothing leaves a
+        # run of the evaluation lab.
+        release = None if ctx.dry else environment.get("release")
         minutes = max(
-            5, min(int(ctx.params.get("minutes") or DEPLOY_MINUTES), DEPLOY_MINUTES_CEILING)
+            5,
+            min(
+                int((release or {}).get("minutes") or ctx.params.get("minutes") or DEPLOY_MINUTES),
+                DEPLOY_MINUTES_CEILING,
+            ),
         )
         late = now - since >= minutes * 60
+
+        def stopped(outcome: str, said: str) -> Performed:
+            # Something on the way to staging that waiting does not cure.
+            return Performed(
+                end=End(
+                    "failed",
+                    outcome,
+                    f"{merged} It does not run on staging: {said} Nothing is rolled "
+                    "back; the bug's issue stands as the merge left it.",
+                    data={"deployment": {**kept, "said": said, "stands": outcome}},
+                )
+            )
 
         def waiting(said: str, stands: str) -> Performed:
             if late:
@@ -2559,6 +2598,10 @@ class Deployed:
                 "merge.",
                 "untold",
             )
+        if not would and release is not None:
+            return await self._release(
+                ctx, kept, release, number, made, target, name, runs, waiting, stopped
+            )
         if not would:
             wanted = ", ".join(target.get("tags") or []) or "no tag of its own"
             return waiting(
@@ -2591,6 +2634,245 @@ class Deployed:
             )
         kept["synced"] = tag
         return waiting(f"{ready}; Argo CD was asked to synchronize it.", "syncing")
+
+    async def _release(
+        self,
+        ctx: Context,
+        kept: dict[str, Any],
+        release: dict[str, Any],
+        number: int,
+        made: str,
+        target: dict[str, Any],
+        name: str,
+        runs: str,
+        waiting: Callable[[str, str], Performed],
+        stopped: Callable[[str, str], Performed],
+    ) -> Performed:
+        """What staging would install does not hold the merge: build what was merged,
+        then have its version written to what deploys staging."""
+        github = ctx.services.github
+        assert github is not None  # the caller ends without one
+        data = ctx.data
+        repository = str(data["repository"])
+        base = str(data.get("base_branch") or "main")
+        workflow = str(release["workflow"])
+        build = dict(kept.get("build") or {})
+        kept["build"] = build
+        try:
+            if build.get("result") != "built":
+                unbuilt = await self._build(
+                    github, build, release, repository, base, made, runs, waiting, stopped
+                )
+                if unbuilt is not None:
+                    return unbuilt
+        except GitHubAppError as error:
+            return waiting(
+                f"Staging runs {runs}. The build of what was merged ({workflow}) could "
+                f"not be asked about just now: {error}",
+                "unread",
+            )
+        return await self._pin(
+            github, kept, release, repository, base, number, target, name, waiting, stopped
+        )
+
+    async def _build(
+        self,
+        github: GitHubApp,
+        build: dict[str, Any],
+        release: dict[str, Any],
+        repository: str,
+        base: str,
+        made: str,
+        runs: str,
+        waiting: Callable[[str, str], Performed],
+        stopped: Callable[[str, str], Performed],
+    ) -> Performed | None:
+        """Find or start the run of the project's workflow that builds a commit which
+        holds the merge, and follow it. None once it is built: ``build`` then names the
+        commit."""
+        workflow = str(release["workflow"])
+        now = time.time()
+        if not build.get("run"):
+            passed = [str(sha) for sha in build.get("not") or []]
+            asked = float(build.get("asked") or 0)
+            for run in (await github.workflow_runs(repository, workflow))[: self.CANDIDATES]:
+                ours = bool(asked) and run.created_at >= asked - 60
+                if run.head_sha in passed:
+                    continue
+                if run.status == "completed" and run.conclusion != "success" and not ours:
+                    # How somebody else's build ended badly is theirs to look at.
+                    continue
+                if await github.holds(repository, made, run.head_sha):
+                    build.update(run=run.id, commit=run.head_sha, url=run.url)
+                    break
+                passed.append(run.head_sha)
+            build["not"] = passed[-20:]
+        if not build.get("run"):
+            head, asked = str(build.get("head") or ""), float(build.get("asked") or 0)
+            if not head:
+                head = await github.head_of(repository, base)
+                key = (repository, workflow, head)
+                before = self.ASKED.get(key)
+                if before is not None and now - before < self.APPEAR_SECONDS * 2:
+                    # Another run of the platform's asked for this very build.
+                    build.update(head=head, asked=before)
+                else:
+                    try:
+                        await github.start_workflow(
+                            repository, workflow, ref=base, inputs=release.get("inputs") or {}
+                        )
+                    except GitHubAppError as error:
+                        return stopped(
+                            "not_built",
+                            f"The workflow {workflow} of {repository} could not be started "
+                            f"on {base} to build what was merged: {error}.",
+                        )
+                    self.ASKED[key] = now
+                    build.update(head=head, asked=now)
+                return waiting(
+                    f"Staging runs {runs}. The workflow {workflow} was started on {base} at "
+                    f"{head[:7]} to build what was merged.",
+                    "building",
+                )
+            if now - asked >= self.APPEAR_SECONDS:
+                return stopped(
+                    "not_built",
+                    f"The workflow {workflow} was started on {base} at {head[:7]}, and "
+                    f"{self.APPEAR_SECONDS // 60} minutes later GitHub shows no run of it.",
+                )
+            return waiting(
+                f"Staging runs {runs}. The workflow {workflow} was started on {base} at "
+                f"{head[:7]}; GitHub has not listed its run yet.",
+                "building",
+            )
+        run = await github.workflow_run(repository, int(build["run"]))
+        short = run.head_sha[:7]
+        where = f" ({run.url})" if run.url else ""
+        reran = float(build.get("reran") or 0)
+        if run.status != "completed" or (reran and now - reran < self.RERUN_SECONDS):
+            return waiting(
+                f"Staging runs {runs}. {workflow} is building {short}, which holds the "
+                f"merge{where}.",
+                "building",
+            )
+        if run.conclusion == "success":
+            build.update(result="built", commit=run.head_sha)
+            return None
+        ended = run.conclusion or "not said how"
+        if reran:
+            return stopped(
+                "not_built",
+                f"{workflow} ended as {ended} on {short}, also after its failed jobs were "
+                f"started again{where}.",
+            )
+        try:
+            await github.rerun_failed(repository, [run.id])
+        except GitHubAppError as error:
+            return stopped(
+                "not_built",
+                f"{workflow} ended as {ended} on {short}{where}, and its failed jobs could "
+                f"not be started again: {error}.",
+            )
+        build["reran"] = now
+        return waiting(
+            f"Staging runs {runs}. {workflow} ended as {ended} on {short}; its failed jobs "
+            f"were started again{where}.",
+            "building",
+        )
+
+    async def _pin(
+        self,
+        github: GitHubApp,
+        kept: dict[str, Any],
+        release: dict[str, Any],
+        repository: str,
+        base: str,
+        number: int,
+        target: dict[str, Any],
+        name: str,
+        waiting: Callable[[str, str], Performed],
+        stopped: Callable[[str, str], Performed],
+    ) -> Performed:
+        """The merge is built: have the version that was built written to what deploys
+        staging. The platform writes it where the project says so, and never a version
+        from before the one that stands there."""
+        build = kept["build"]
+        commit = str(build["commit"])
+        tags = [str(tag) for tag in target.get("tags") or []]
+        stands = ", ".join(tags) or "no tag of its own"
+        if release.get("writer") != "platform":
+            return waiting(
+                f"{commit[:7]} is built and holds the merge. What {name} would install "
+                f"({stands}) does not name it yet: the project says something else than "
+                "the platform writes it there.",
+                "not_pinned",
+            )
+        file = f"{release.get('file')} of {release.get('repository')}"
+        was = argo.commit_of(tags)
+        if was is None:
+            return stopped(
+                "not_pinned",
+                f"{commit[:7]} is built and holds the merge. What {name} would install "
+                f"carries {stands}: the platform writes a version only where the project's "
+                "own images carry one tag and it names a commit.",
+            )
+        old = tags[0]
+        # As the version that stands there names its commit, or as the project says the
+        # workflow names what it built.
+        form = str(release.get("form") or "same")
+        prefix = old[: len(old) - len(was)] if form == "same" else "" if form == "plain" else form
+        tag = prefix + commit[: len(was)]
+        now = time.time()
+        pinned = kept.get("pinned") or {}
+        if pinned.get("tag") == tag:
+            wrote = f"{tag} was written to {file} ({str(pinned.get('commit') or '')[:8]})"
+            if now - float(pinned.get("at") or now) < self.PIN_SECONDS:
+                return waiting(f"{wrote}; Argo CD has not read it yet.", "pinning")
+            return stopped(
+                "not_pinned",
+                f"{wrote}, and {self.PIN_SECONDS // 60} minutes later {name} would still "
+                f"install {old}: that file is not what names its version.",
+            )
+        try:
+            if not await github.holds(repository, was, commit):
+                return stopped(
+                    "not_pinned",
+                    f"What {name} would install ({old}) is not from before {commit[:7]} on "
+                    f"{base}. Nothing is written: staging is not moved back.",
+                )
+            made, places = await github.replace_in_file(
+                str(release.get("repository")),
+                branch=str(release.get("branch")),
+                path=str(release.get("file")),
+                old=old,
+                new=tag,
+                message=f"build: staging runs {tag} ({repository}#{number})",
+            )
+        except GitHubAppError as error:
+            if " 409" in str(error):
+                # Somebody wrote the file in the same moment: it is read again.
+                return waiting(
+                    f"{commit[:7]} is built. {file} changed while {tag} was written to "
+                    "it; it is read again.",
+                    "pinning",
+                )
+            return stopped(
+                "not_pinned",
+                f"{commit[:7]} is built and holds the merge, and {tag} could not be "
+                f"written to {file}: {error}.",
+            )
+        if made is None:
+            return stopped(
+                "not_pinned",
+                f"{commit[:7]} is built and holds the merge. {file} does not name {old}, "
+                f"which {name} would install: nothing was written.",
+            )
+        kept["pinned"] = {"tag": tag, "commit": made, "at": now, "places": places}
+        return waiting(
+            f"{commit[:7]} is built. {tag} was written to {file} in "
+            f"{places} place{'s' if places != 1 else ''} ({made[:8]}).",
+            "pinning",
+        )
 
 
 class StagingResult:

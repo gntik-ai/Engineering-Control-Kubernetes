@@ -926,7 +926,7 @@ So `agreed` on live empties the three lists and changes two records; whoever wan
 
 **Not closed by it:** the proposals in the planning tables, the planning reviews, changes, and services that were replaced or carried. They are not in the two sections that were named.
 
-### Q13. From the merge to staging without a hand (proposed, 7 December)
+### Q13. From the merge to staging without a hand (built, 7 December)
 
 **What was asked.** After the platform merged pull request #2098 (bug #1676), nothing brought the merge to staging, and the run ended after 60 minutes. The administrator: the whole of it is to be automatic, for every item.
 
@@ -938,33 +938,38 @@ So `agreed` on live empties the three lists and changes two records; whoever wan
 
 What follows them exists already (Q5): the platform reads whether staging holds the merge, runs the bug's script against it, writes to the issue and closes it.
 
-**Proposed: two tasks of the platform's own between `merge` and `deployed`, deterministic, no model.**
+**Built (7 December): the release is part of the task that follows the merge.** A run carries the flow it started with, so two new tasks would have reached only runs that start after them. The release is therefore built into the task every flow already has after `merge`, "Wait for the deployment" (`deploy.argocd`): it holds for runs that are under way and for runs that are taken up again. It is deterministic; no model is asked.
 
-- **"Build what was merged"** (`staging.build`). The platform starts the workflow the project names, on the base branch, and follows that run of GitHub Actions to its end. Failed or cancelled: started again once, then the run ends and says which job failed.
-- **"Write the version to what deploys staging"** (`staging.pin`). The platform writes the new tag into the file the project names, as one commit that names the pull request, the way the image updater did. Where the project says something else writes it, the platform waits for it instead.
-- **`deployed`** stays as it is: with the project's switch on, it asks Argo CD to synchronize once what would be installed holds the merge, then the check on staging and the issue.
+Where what staging would install does not hold the merge, and the project says how a merge reaches its staging, the task goes through three stages, and the run says at each where it stands:
 
-**One release for all that wait.** A project has at most one release to staging under way. It is made of the head of the base branch, so it serves every run whose merge it holds: three bugs merged in ten minutes are one build, one commit and one synchronization. A run that arrives while a release is under way follows it if it holds its merge, and asks for the next one if not.
+- **Build** (`building`). The platform looks through the latest ten runs of the workflow the project names for one whose commit holds the merge. None: it starts the workflow on the base branch with the inputs the project gives, and reads the workflow's runs for the one GitHub started (GitHub does not say which). It follows that run to its end. Failed or cancelled: its failed jobs are started again once; a second failure ends the run as `not_built`, with the link to the build. A workflow GitHub does not take (an input it requires, a missing right) ends the run at once, in GitHub's words. No run listed five minutes after the start: said, and ended.
+- **Write the version** (`pinning`). The new tag is the old one with the commit that was built in place of the commit it names (`sha-eabbbb0` becomes `sha-<built>`), or the commit under the prefix the project says the workflow tags its builds with (`git-<built>`), written to every place of the one file the project names, as one commit "build: staging runs sha-… (owner/repo#n)". Nothing is written unless what staging would install comes before the built commit on the base branch: staging is never moved back. A file that does not name the old tag, or that GitHub does not take, ends the run as `not_pinned`. A file that changed in the same moment is read again. Ten minutes after the writing Argo CD still installs the old tag: said, the file is not what names the version. Where the project says something else writes it, the platform waits (`not_pinned`) and writes nothing.
+- **Synchronize**, as before: with the project's switch on, Argo CD is asked once what it would install holds the merge. Then the check on staging and the issue (Q5).
 
-**Set per project**, on its Staging page, so that it holds for every project and not for Falcone alone: the workflow and its inputs; the repository, file and pattern of the tag; who writes the tag; how long the three links may take together (in place of the 60 minutes of today). A project that names none of it is followed as today.
+**One build for all that wait.** A run follows a build that is under way or done if its commit holds the run's merge, before it asks for one: three merges in ten minutes are one build when the first was started after the last merge, and each run whose merge a build does not hold asks for the next. Two runs that ask in the same moment for the same commit start one workflow run.
 
-**What it needs outside the platform.**
+**Set per project**, on its Staging page under "How a merge gets here", with the password: the workflow (a file of `.github/workflows`), its inputs, who writes the version (the platform, with repository, branch, file and the form of the version; or something else), and how long the whole may take (10 to 240 minutes, 120 where nothing is said, in place of the 60 of before). An empty workflow takes it away: the platform only waits, as before. Kept in `project_environments.release` (migration 0124). A run of the Lab releases nothing.
 
-- A change of about ten lines in Falcone's `release-images.yml`: a run started without a version publishes the `sha-<commit>` tags only. The runs of the platform do not touch workflows, so it is a change for the administrator to merge.
-- The platform's GitHub App on `gntik-ai/falcone-charts` with the right to write contents, and to start workflows on `gntik-ai/falcone`.
+**The rights it uses**, each asked for one repository and one purpose and revoked after use: Actions read and write on the project's repository, contents read on it, contents write on the repository that holds the file.
+
+**What it needs outside the platform**, unchanged from the proposal:
+
+- **A workflow in Falcone that builds a commit of main for staging.** Read again while building this, `release-images.yml` cannot serve: it keeps `<version>` and `sha-<commit>` as the pair of a release and refuses a release when one of the two exists alone, so a staging build that published `sha-<commit>` would block the next release cut at that commit. The proposal of 7 December (a run of that workflow without a version) is withdrawn for it. In its place: a workflow of its own, `staging-images.yml`, that publishes the six images as `git-<commit>` to GHCR only, skips what is published already, and leaves `release-images.yml` untouched. It is written out in `docs/handover/falcone-staging-images.yml`, with the steps of the release workflow; it has not been run, because the platform's runs do not touch workflows and nothing is changed in Falcone from here. It is for the administrator to add. The project's setting then names `staging-images.yml` and the form `git-<commit>`.
+- The platform's GitHub App on `gntik-ai/falcone-charts` with the right to write contents, and the right to write Actions on `gntik-ai/falcone`.
 - The switch for the synchronization, set by the administrator with the password.
 
-### Q14. A pull request the platform opened is never left without a run (proposed, 7 December)
+### Q14. A pull request the platform opened is never left without a run (built, 7 December)
 
 **What was asked.** The run of #1056 ended at `repair` because GitHub had cancelled a check; pull request #2097 is open, nothing follows it, and after a day the run could not be taken up. The administrator: the system is to resolve it, not a hand.
 
 **What was read.** Reading a cancelled check as failed is corrected for new runs (Q11). What remains is general: a run that ends after it published leaves an open pull request behind, whatever ended it (#2094 ended on a miscount of time, #1056 on the cancelled check). A run is taken up at the step it failed at, and where that step ran in a sandbox its volume is needed, which is kept for a day. Yet nothing after the publication needs the volume: the checks, the merge and staging are the platform's own tasks, and a repair clones the pull request's branch anew, as it did for #2094 on 7 December.
 
-**Proposed.**
+**Built (7 December).**
 
-- **Taken up at the checks.** A run that failed and whose pull request is open can be taken up at `checks`, at any time and without its volume; one whose pull request is merged, at the release to staging. GitHub is read afresh, so what changed meanwhile counts.
-- **By the platform itself.** Every ten minutes the platform looks at the runs that failed and whose pull request is open. Checks green, pending or cancelled: it takes the run up (a cancelled check is started again, green is merged). Checks red: it takes the run up while repairs are left to it. Merged by somebody: it follows staging. Closed by somebody: the run stays ended. At most twice for a run by itself; after that the inbox holds "Pull request #n is open and no run follows it", with what was tried.
-- **A switch of the project**, "Runs whose pull request is open are taken up by the platform", because a repair that follows spends.
+- **Taken up at the pull request.** A run that failed after it opened a pull request can be taken up at the task that follows the pull request: `checks` while it is open, the release to staging once the platform merged it. Its volume is not needed there. Where the step that failed still has its volume, the run page offers both: "Take it up at repair" and "Take it up at its pull request (checks)". Where the volume is gone, the run is taken up at its pull request instead of being refused. Taken up there, the run keeps the repairs it used, and drops what it had read of GitHub's checks and of staging: both are read afresh, and the time each is given starts anew.
+- **By the platform itself.** Every ten minutes the platform looks at the runs that failed in the last fourteen days and opened a pull request, in the projects that say so. It reads the pull request and its checks and takes the run up where that helps: checks green, pending or cancelled (a cancelled check is started again, green is merged); checks red while the run has repairs left; merged, where the project says how a merge reaches its staging (Q13), so that the run does more than wait again. It does not take it up, and asks instead, where the branch was moved by somebody, where the checks are red and the repairs are used up, or where the run cannot be taken up (what its flow allows is used up). A merge in a project that names no way to staging stays as its run ended: the run says what staging lacks. A pull request closed without being merged is noted once and left. A run whose item has a later run is not followed: the work went on there. A paused project starts nothing.
+- **Twice, then the inbox.** The platform takes a run up twice by itself. Failed again, the inbox holds "No run follows it": the pull request, what the platform tried, and how the run ended. Taking the run up by hand removes the entry and starts the count anew.
+- **A switch of the project**, under "Without asking": "Take a run up again when its pull request is left without one", off until the administrator turns it on, because a repair that follows spends.
 
 **For #1056 as it stands:** once this is live, its run is taken up at `checks`, the cancelled `real-stack` is started again, and when it is green the pull request is merged, released to staging (Q13), checked there and the issue closed.
 

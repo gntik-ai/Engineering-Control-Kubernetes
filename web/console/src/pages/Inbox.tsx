@@ -113,6 +113,16 @@ function shown(entry: InboxEntry): Shown {
         action: 'Open the run',
         href: `${BASE}/run?id=${entry.run_id}`,
       };
+    case 'pull_request_left':
+      return {
+        icon: Bot,
+        tone: 'warning',
+        label: 'No run follows it',
+        title: `A pull request is left without a run: ${entry.run ?? ''}`,
+        detail: entry.detail ?? 'Take the run up again from its page, or close the pull request on GitHub.',
+        action: 'Open the run',
+        href: `${BASE}/run?id=${entry.run_id}`,
+      };
     case 'lane_still':
       return {
         icon: CircleAlert,

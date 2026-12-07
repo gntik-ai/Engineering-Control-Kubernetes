@@ -770,6 +770,10 @@ class ProjectEnvironment(UUIDPrimaryKey, Timestamps, Base):
     # Whether the platform may ask Argo CD to synchronize it (migration 0119), when a
     # run waits for a merge to be deployed. Otherwise the platform only waits.
     syncs: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # How a merge reaches it (migration 0124): the workflow that builds what was merged,
+    # the file that names the version it installs and who writes it, and how long the
+    # whole may take. Not set: the platform only waits for it, as before.
+    release: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     __table_args__ = (UniqueConstraint("project_id", "name", name="uq_project_environments_name"),)
 
 

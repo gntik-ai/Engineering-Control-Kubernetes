@@ -27,15 +27,24 @@ export function WithoutAskingCard({ project }: { project: string }) {
   const [publish, setPublish] = useState(false);
   const [merge, setMerge] = useState(false);
   const [amend, setAmend] = useState(false);
+  const [follow, setFollow] = useState(false);
   const [password, setPassword] = useState('');
   useEffect(() => {
     if (!stored) return;
     setPublish(stored.publish_unasked);
     setMerge(stored.merge_unasked);
     setAmend(Boolean(stored.amend_unasked));
+    setFollow(Boolean(stored.follow_unasked));
   }, [stored]);
   const save = useSubmit(
-    () => postJson(path, { publish_unasked: publish, merge_unasked: merge, amend_unasked: amend, current_password: password }),
+    () =>
+      postJson(path, {
+        publish_unasked: publish,
+        merge_unasked: merge,
+        amend_unasked: amend,
+        follow_unasked: follow,
+        current_password: password,
+      }),
     () => {
       setPassword('');
       settings.reload();
@@ -43,10 +52,15 @@ export function WithoutAskingCard({ project }: { project: string }) {
   );
   const changed =
     Boolean(stored) &&
-    (publish !== stored?.publish_unasked || merge !== stored?.merge_unasked || amend !== Boolean(stored?.amend_unasked));
-  const asks = stored && !stored.publish_unasked && !stored.merge_unasked && !stored.amend_unasked;
+    (publish !== stored?.publish_unasked ||
+      merge !== stored?.merge_unasked ||
+      amend !== Boolean(stored?.amend_unasked) ||
+      follow !== Boolean(stored?.follow_unasked));
+  const asks =
+    stored && !stored.publish_unasked && !stored.merge_unasked && !stored.amend_unasked && !stored.follow_unasked;
   // Merging what is green is what the platform does unless it is turned off: no warning.
-  const mergesOnly = stored && stored.merge_unasked && !stored.publish_unasked && !stored.amend_unasked;
+  const mergesOnly =
+    stored && stored.merge_unasked && !stored.publish_unasked && !stored.amend_unasked && !stored.follow_unasked;
   return (
     <Card>
       <CardHeader>
@@ -108,6 +122,18 @@ export function WithoutAskingCard({ project }: { project: string }) {
             Off: when the supervisor wants a step of one run passed, a task put before another or the run sent back, it
             asks you. On: it does so itself. Either way the run&rsquo;s flow with the change is checked like a flow that
             is saved, and what would let a change go unread, untested, unscanned or undecided is refused.
+          </p>
+          <Switch
+            label="Take a run up again when its pull request is left without one"
+            checked={follow}
+            onCheckedChange={setFollow}
+          />
+          <p className="-mt-2 text-[12px] text-muted-foreground">
+            Off: a run that failed after it opened a pull request stays ended until you take it up from its page.
+            On: every ten minutes the platform looks at such pull requests and takes the run up at its pull request:
+            a check GitHub cancelled is started again, what is green is merged, what is red is repaired while the run
+            has repairs left, and a pull request somebody merged is followed to staging. Twice at most for a run by
+            itself, then it is in your inbox. A repair that follows is an agent&rsquo;s work and spends.
           </p>
         </div>
         <Field className="max-w-sm">

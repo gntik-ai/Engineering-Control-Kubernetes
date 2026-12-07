@@ -856,10 +856,13 @@ function TakeUp({
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   if (!stands.can && !stands.why_not) return null;
-  const go = (held: boolean) => {
+  const go = (held: boolean, atPullRequest = false) => {
     setPending(true);
     setProblem(null);
-    postJson<unknown>(`runs/${id}/take-up`, { held, add: adding, keep: adding.length > 0 && keep })
+    postJson<unknown>(
+      `runs/${id}/take-up`,
+      atPullRequest ? { at_pull_request: true } : { held, add: adding, keep: adding.length > 0 && keep },
+    )
       .then(() => reload())
       .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'It could not be taken up.'))
       .finally(() => setPending(false));
@@ -870,6 +873,11 @@ function TakeUp({
         <h2 className="text-sm font-semibold text-foreground">Take it up again</h2>
         {stands.can ? (
           <span className="ms-auto flex flex-wrap gap-2">
+            {stands.or_at ? (
+              <Button size="sm" variant="ghost" disabled={pending} onClick={() => go(false, true)}>
+                Take it up at its pull request ({stands.or_at})
+              </Button>
+            ) : null}
             <Button size="sm" variant="ghost" disabled={pending} onClick={() => go(true)}>
               Take it up, held
             </Button>
@@ -879,7 +887,14 @@ function TakeUp({
           </span>
         ) : null}
       </div>
-      {stands.can ? (
+      {stands.can && stands.at_pull_request ? (
+        <p className="text-[13px] text-muted-foreground">
+          The run opened a pull request, and it goes on there, at <span className={mono}>{stands.at}</span>: GitHub
+          and staging are read afresh, a check GitHub cancelled is started again, what is green is merged, and what is
+          red is repaired on a fresh clone of the pull request. Nothing the run had made is needed for that.
+          {stands.times ? ` It was taken up again ${stands.times === 1 ? 'once' : `${stands.times} times`} already.` : ''}
+        </p>
+      ) : stands.can ? (
         <p className="text-[13px] text-muted-foreground">
           The run failed at <span className={mono}>{stands.at}</span>. It can go on from there with everything it had made: nothing it did is done
           again. Held, it waits before that step begins, so that a note, a change of the run or something for its

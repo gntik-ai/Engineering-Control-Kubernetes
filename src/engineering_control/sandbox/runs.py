@@ -34,6 +34,7 @@ from engineering_control.db.models import (
     KeptVolume,
     ModelBatch,
     ModelBatchRequest,
+    ProjectEnvironment,
     ProjectEpic,
     ProjectIssueStory,
     ProjectRecord,
@@ -96,6 +97,10 @@ MAX_LOG_CHARACTERS: Final = 400_000
 NOT_TAKEN_UP: Final = {
     "over_budget": "the time, the tokens or the money its flow allows are used up",
 }
+# A run that failed after it opened a pull request: for how long the platform looks at
+# its pull request, and how often it takes the run up by itself before it asks.
+LEFT_LOOKED_FOR: Final = timedelta(days=14)
+LEFT_TIMES: Final = 2
 # What a step's input holds of how the step went: not what the step is given again.
 OF_ITS_GOING: Final = ("went", "prompt", "model", "notes", "chose")
 # The most closed bugs one measurement of the reading of a fix is made on: each is two
@@ -1129,42 +1134,168 @@ class Runs:
                 .where(SandboxRun.state == "waiting")
                 .order_by(SandboxRun.created_at)
             ).all()
-            return [
-                {
-                    "kind": "run_waiting",
-                    "project": (run.data or {}).get("project"),
-                    "project_name": (run.data or {}).get("project_name"),
-                    "section": None,
-                    "count": 1,
-                    "detail": run.detail,
-                    "run_id": str(run.id),
-                    "run": run.title,
-                    "outcome": run.outcome,
-                }
-                for run in waiting
-            ] + [
-                # A run held at the end of its step waits for whoever lets it go on.
-                {
-                    "kind": "run_paused",
-                    "project": (run.data or {}).get("project"),
-                    "project_name": (run.data or {}).get("project_name"),
-                    "section": None,
-                    "count": 1,
-                    "detail": f"Paused by the {held.get('by') or 'administrator'}: {held['why']}",
-                    "run_id": str(run.id),
-                    "run": run.title,
-                    "since": held.get("at"),
-                }
-                for run in session.scalars(
-                    select(SandboxRun)
-                    .where(
-                        SandboxRun.state.in_(("queued", "running")),
-                        SandboxRun.kind.in_(WORK_KINDS),
+            return (
+                [
+                    {
+                        "kind": "run_waiting",
+                        "project": (run.data or {}).get("project"),
+                        "project_name": (run.data or {}).get("project_name"),
+                        "section": None,
+                        "count": 1,
+                        "detail": run.detail,
+                        "run_id": str(run.id),
+                        "run": run.title,
+                        "outcome": run.outcome,
+                    }
+                    for run in waiting
+                ]
+                + [
+                    # A run held at the end of its step waits for whoever lets it go on.
+                    {
+                        "kind": "run_paused",
+                        "project": (run.data or {}).get("project"),
+                        "project_name": (run.data or {}).get("project_name"),
+                        "section": None,
+                        "count": 1,
+                        "detail": f"Paused by the {held.get('by') or 'administrator'}: "
+                        f"{held['why']}",
+                        "run_id": str(run.id),
+                        "run": run.title,
+                        "since": held.get("at"),
+                    }
+                    for run in session.scalars(
+                        select(SandboxRun)
+                        .where(
+                            SandboxRun.state.in_(("queued", "running")),
+                            SandboxRun.kind.in_(WORK_KINDS),
+                        )
+                        .order_by(SandboxRun.created_at)
                     )
-                    .order_by(SandboxRun.created_at)
+                    if (held := pause_of(run.data)) is not None
+                ]
+                + [
+                    # A pull request the platform opened, open still, that no run follows
+                    # and that the platform does not take up by itself (any more).
+                    {
+                        "kind": "pull_request_left",
+                        "project": (run.data or {}).get("project"),
+                        "project_name": (run.data or {}).get("project_name"),
+                        "section": None,
+                        "count": 1,
+                        "detail": str(left.get("said") or ""),
+                        "run_id": str(run.id),
+                        "run": run.title,
+                        "pull_request": ((run.data or {}).get("pull_request") or {}).get("number"),
+                        "since": left.get("at"),
+                    }
+                    for run in session.scalars(
+                        select(SandboxRun)
+                        .where(
+                            SandboxRun.state == "failed",
+                            SandboxRun.kind.in_(WORK_KINDS),
+                            SandboxRun.finished_at >= datetime.now(UTC) - LEFT_LOOKED_FOR,
+                        )
+                        .order_by(SandboxRun.finished_at)
+                    )
+                    if (left := (run.data or {}).get("left") or {}).get("asks")
+                ]
+            )
+
+    def left_behind(self, *, at_most: int = 20) -> list[dict[str, Any]]:
+        """The runs that failed after they opened a pull request and that nothing
+        follows, in the projects that let the platform take such runs up by itself:
+        each with its repository, its pull request and what the platform noted of it
+        before. A pull request that was closed is not looked at again."""
+        found: list[dict[str, Any]] = []
+        with self.sessions() as session:
+            runs = session.scalars(
+                select(SandboxRun)
+                .where(
+                    SandboxRun.state == "failed",
+                    SandboxRun.kind.in_(WORK_KINDS),
+                    SandboxRun.finished_at >= datetime.now(UTC) - LEFT_LOOKED_FOR,
                 )
-                if (held := pause_of(run.data)) is not None
-            ]
+                .order_by(SandboxRun.finished_at)
+            ).all()
+            allowed: dict[UUID, bool] = {}
+            releases: dict[UUID, bool] = {}
+            for run in runs:
+                data = run.data or {}
+                pull = data.get("pull_request") or {}
+                left = data.get("left") or {}
+                if (
+                    not isinstance(pull.get("number"), int)
+                    or not data.get("repository")
+                    or data.get("evaluation")
+                    or left.get("state") == "closed"
+                    or run.project_id is None
+                ):
+                    continue
+                if run.project_id not in allowed:
+                    project = session.get(ProjectRecord, run.project_id)
+                    allowed[run.project_id] = bool(
+                        project is not None
+                        and paused_refusal(project) is None
+                        and (project.unasked or {}).get("follow_unasked")
+                    )
+                if not allowed[run.project_id]:
+                    continue
+                if run.item_id is not None and session.scalar(
+                    select(SandboxRun.id)
+                    .where(
+                        SandboxRun.item_id == run.item_id,
+                        SandboxRun.kind.in_(WORK_KINDS),
+                        SandboxRun.created_at > run.created_at,
+                    )
+                    .limit(1)
+                ):
+                    # The work went on in a later run: that one is followed, not this.
+                    continue
+                if run.project_id not in releases:
+                    # Whether the project says how a merge reaches its staging: only
+                    # then can the platform do more for a merge than wait again.
+                    releases[run.project_id] = any(
+                        (kept or {}).get("workflow")
+                        for kept in session.scalars(
+                            select(ProjectEnvironment.release).where(
+                                ProjectEnvironment.project_id == run.project_id
+                            )
+                        )
+                    )
+                found.append(
+                    {
+                        "run_id": run.id,
+                        "title": run.title,
+                        "detail": run.detail,
+                        "repository": str(data["repository"]),
+                        "number": int(pull["number"]),
+                        "sha": str(pull.get("sha") or ""),
+                        "merged": bool(pull.get("merged")),
+                        "releases": releases[run.project_id],
+                        "repairs": len(data.get("repairs") or []),
+                        "times": int(left.get("times") or 0),
+                        "left": dict(left),
+                    }
+                )
+                if len(found) >= at_most:
+                    break
+        return found
+
+    def note_left(self, run_id: UUID, **facts: Any) -> None:
+        """Keep what the platform found of a failed run's pull request: how it stands,
+        how often the platform took the run up by itself, and whether the administrator
+        is asked."""
+        with self.sessions.begin() as session:
+            run = session.scalar(
+                select(SandboxRun).where(SandboxRun.id == run_id).with_for_update()
+            )
+            if run is None:
+                return
+            before = dict((run.data or {}).get("left") or {})
+            after = {**before, **facts}
+            if facts.get("asks") and not before.get("asks"):
+                after["at"] = _when(datetime.now(UTC))
+            run.data = {**(run.data or {}), "left": after}
 
     def accounts_being_tried(self) -> set[str]:
         with self.sessions() as session:
@@ -2004,7 +2135,15 @@ class Runs:
     def _taking_up(self, session: Session, run: SandboxRun) -> dict[str, Any]:
         """Whether a run that failed can be taken up again where it failed: at which
         task, until when its volume is kept, and why not where it cannot."""
-        no = {"can": False, "why_not": None, "at": None, "until": None, "times": 0}
+        no = {
+            "can": False,
+            "why_not": None,
+            "at": None,
+            "until": None,
+            "times": 0,
+            "or_at": None,
+            "at_pull_request": False,
+        }
         if run.kind not in WORK_KINDS or run.state != "failed":
             return no
         data = run.data or {}
@@ -2023,6 +2162,9 @@ class Runs:
             if kept is not None and _aware(kept.kept_until) > datetime.now(UTC)
             else None
         )
+        # The task that follows the run's pull request, where it opened one: nothing
+        # there needs what the run had made, and GitHub is read afresh.
+        pulled = self._follows_pull_request(session, run)
         why_not = None
         if data.get("evaluation"):
             why_not = "A run of the Lab is tried again as a case of its evaluation."
@@ -2033,6 +2175,9 @@ class Runs:
             )
         elif where is None:
             why_not = "The run did not fail at a task it can be taken up at."
+        elif failed is not None and until is None and pulled is not None:
+            # What it had made is gone, and its pull request is not: it goes on there.
+            where, failed = pulled, None
         elif failed is not None and until is None:
             why_not = (
                 "What the run had made was let go: the volume of a run that failed is "
@@ -2044,7 +2189,31 @@ class Runs:
             "at": where,
             "until": _when(until),
             "times": int(data.get("taken_up") or 0),
+            # Where the run can be taken up at its pull request instead of at the step
+            # that failed: the task that follows the pull request.
+            "or_at": pulled if why_not is None and pulled and pulled != where else None,
+            # Whether "at" is itself that task: the run goes on at its pull request.
+            "at_pull_request": bool(why_not is None and pulled and pulled == where),
         }
+
+    def _follows_pull_request(self, session: Session, run: SandboxRun) -> str | None:
+        """The task of the run's flow that follows the pull request the run opened: the
+        one that waits for GitHub's checks, or, once the pull request is merged, the one
+        that brings the merge to staging. None where the run opened none."""
+        pull = (run.data or {}).get("pull_request") or {}
+        if not isinstance(pull.get("number"), int):
+            return None
+        started = self._started_with(session, run)
+        if started is None:
+            return None
+        try:
+            current = amend.apply(
+                started, [_note_row(row) for row in self._amendments(session, run.id)]
+            )
+        except Exception:  # noqa: BLE001 - a flow that cannot be read is followed nowhere
+            return None
+        wanted = "deploy.argocd" if pull.get("merged") else "github.checks"
+        return next((node.id for node in current.nodes if node.task == wanted), None)
 
     def taking_up(self, run_id: UUID) -> dict[str, Any]:
         with self.sessions() as session:
@@ -2061,15 +2230,23 @@ class Runs:
         held: bool = False,
         first: dict[str, Any] | None = None,
         why: str | None = None,
+        at_pull_request: bool = False,
     ) -> dict[str, Any]:
         """Take a run that failed up again at the task it failed at, with everything it
         had: its volume, what its steps left, what was changed for it. The step that
         failed is taken again as it was given; a task of the platform's own is carried
-        out again from where the run stood. ``held``: the run is paused as it is taken
-        up, so that a note, a change or something for its sandbox can be given it before
-        the step begins; it goes on when it is let go on. ``first``: what is added to
-        the run's sandbox before the step that failed (the settings of the task "Add to
-        the sandbox"): the task that adds it runs first, then the step."""
+        out again from where the run stood, and reads GitHub and staging afresh.
+        ``held``: the run is paused as it is taken up, so that a note, a change or
+        something for its sandbox can be given it before the step begins; it goes on
+        when it is let go on. ``first``: what is added to the run's sandbox before the
+        step that failed (the settings of the task "Add to the sandbox"): the task that
+        adds it runs first, then the step. ``at_pull_request``: the run is taken up at
+        the task that follows its pull request, whatever step failed after it."""
+        if first and at_pull_request:
+            raise ProjectInvalid(
+                "Something is added to a sandbox before a step that runs in one; at its "
+                "pull request the run begins with a task of the platform's own"
+            )
         if first:
             try:
                 provide.wanted(first)
@@ -2088,6 +2265,11 @@ class Runs:
             stands = self._taking_up(session, run)
             if not stands["can"]:
                 raise ProjectConflict(str(stands["why_not"]))
+            pulled = self._follows_pull_request(session, run)
+            if at_pull_request:
+                if pulled is None:
+                    raise ProjectConflict("The run opened no pull request to be taken up at")
+                stands = {**stands, "at": pulled}
             project = session.get(ProjectRecord, run.project_id) if run.project_id else None
             if project is not None and (refusal := paused_refusal(project)):
                 raise ProjectConflict(refusal)
@@ -2098,6 +2280,9 @@ class Runs:
                 .limit(1)
             )
             begins = last.name if last is not None and last.state == "failed" else None
+            if pulled is not None and stands["at"] == pulled:
+                # At its pull request: no step is taken again, the platform's task is.
+                begins = None
             if first and begins is None:
                 raise ProjectInvalid(
                     "Something is added to a sandbox before a step that runs in one; this "
@@ -2156,6 +2341,18 @@ class Runs:
             if first:
                 said += f" {begins} adds to its sandbox first."
             data = {key: value for key, value in (run.data or {}).items() if key != "pause"}
+            if begins is None:
+                # A task of the platform's own: what it kept of GitHub and of staging is
+                # read anew, and the time it is given starts anew.
+                if stands["at"] == pulled:
+                    data["at"] = pulled
+                data.pop("checks", None)
+                deployment = data.get("deployment") or {}
+                if deployment and deployment.get("result") != "deployed":
+                    data.pop("deployment", None)
+            if by != "platform":
+                # Whoever takes it up by hand starts the platform's own count anew.
+                data.pop("left", None)
             if held:
                 said += " It is held until it is let go on."
                 data["pause"] = {

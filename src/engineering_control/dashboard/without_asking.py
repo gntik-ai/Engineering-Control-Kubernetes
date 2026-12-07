@@ -18,6 +18,13 @@ turns it off; the other two are off until they turn them on:
   word. Whatever is set, such a change is checked like a flow that is saved, and what
   breaks a rule of every flow is refused.
 
+- ``follow_unasked``: a run that failed after it opened a pull request is taken up again
+  by the platform at that pull request, without the administrator's word: GitHub's checks
+  are read afresh, what was cancelled is started again, what is green is merged, and what
+  is red is repaired while the run has repairs left. Twice at most for a run; after that
+  the administrator is asked. Off until the administrator turns it on, because a repair
+  that follows spends.
+
 Nothing here reaches GitHub: the flows read it where they would wait.
 """
 
@@ -30,11 +37,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_control.dashboard.project_records import active_project
 
-SETTINGS: Final = ("publish_unasked", "merge_unasked", "amend_unasked")
+SETTINGS: Final = ("publish_unasked", "merge_unasked", "amend_unasked", "follow_unasked")
 
 
 # What holds where the administrator never said: the platform merges what is green.
-DEFAULTS: Final = {"publish_unasked": False, "merge_unasked": True, "amend_unasked": False}
+DEFAULTS: Final = {
+    "publish_unasked": False,
+    "merge_unasked": True,
+    "amend_unasked": False,
+    "follow_unasked": False,
+}
 
 
 def _read(kept: dict[str, Any] | None) -> dict[str, Any]:
@@ -69,17 +81,21 @@ class WithoutAsking:
         publish_unasked: bool,
         merge_unasked: bool | None,
         amend_unasked: bool = False,
+        follow_unasked: bool | None = None,
     ) -> dict[str, Any]:
-        """Keep what the administrator said. ``merge_unasked`` left unsaid stays as it
-        stands."""
+        """Keep what the administrator said. ``merge_unasked`` and ``follow_unasked``
+        left unsaid stay as they stand."""
         with self.sessions() as db:
             project = active_project(db, name)
             if merge_unasked is None:
                 merge_unasked = _read(project.unasked)["merge_unasked"]
+            if follow_unasked is None:
+                follow_unasked = _read(project.unasked)["follow_unasked"]
             project.unasked = {
                 "publish_unasked": bool(publish_unasked),
                 "merge_unasked": bool(merge_unasked),
                 "amend_unasked": bool(amend_unasked),
+                "follow_unasked": bool(follow_unasked),
                 "changed_at": datetime.now(UTC).isoformat(),
             }
             db.commit()
