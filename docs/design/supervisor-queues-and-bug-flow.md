@@ -926,6 +926,50 @@ So `agreed` on live empties the three lists and changes two records; whoever wan
 
 **Not closed by it:** the proposals in the planning tables, the planning reviews, changes, and services that were replaced or carried. They are not in the two sections that were named.
 
+### Q13. From the merge to staging without a hand (proposed, 7 December)
+
+**What was asked.** After the platform merged pull request #2098 (bug #1676), nothing brought the merge to staging, and the run ended after 60 minutes. The administrator: the whole of it is to be automatic, for every item.
+
+**What was read.** Three links stand between a merge and Falcone's staging, and none of them moves by itself today:
+
+1. **The images.** `release-images.yml` in `gntik-ai/falcone` runs on a version tag, on a published release, or by hand with a strict `X.Y.Z` version. Nothing builds a commit of main. (Read at main `1ff28191`, the merge of #2098.)
+2. **The tag.** `falcone-staging` installs `charts/in-falcone` of `gntik-ai/falcone-charts` at `main`, with the six image tags in `values/staging-argocd.yaml`. An image updater wrote them in November ("build: automatic update of falcone-staging"); whether it still runs cannot be read from here. Staging stands at `sha-eabbbb0`, synchronized on 20 November.
+3. **The synchronization.** The application is not synchronized automatically, and the project's switch "the platform may ask Argo CD to synchronize" is off.
+
+What follows them exists already (Q5): the platform reads whether staging holds the merge, runs the bug's script against it, writes to the issue and closes it.
+
+**Proposed: two tasks of the platform's own between `merge` and `deployed`, deterministic, no model.**
+
+- **"Build what was merged"** (`staging.build`). The platform starts the workflow the project names, on the base branch, and follows that run of GitHub Actions to its end. Failed or cancelled: started again once, then the run ends and says which job failed.
+- **"Write the version to what deploys staging"** (`staging.pin`). The platform writes the new tag into the file the project names, as one commit that names the pull request, the way the image updater did. Where the project says something else writes it, the platform waits for it instead.
+- **`deployed`** stays as it is: with the project's switch on, it asks Argo CD to synchronize once what would be installed holds the merge, then the check on staging and the issue.
+
+**One release for all that wait.** A project has at most one release to staging under way. It is made of the head of the base branch, so it serves every run whose merge it holds: three bugs merged in ten minutes are one build, one commit and one synchronization. A run that arrives while a release is under way follows it if it holds its merge, and asks for the next one if not.
+
+**Set per project**, on its Staging page, so that it holds for every project and not for Falcone alone: the workflow and its inputs; the repository, file and pattern of the tag; who writes the tag; how long the three links may take together (in place of the 60 minutes of today). A project that names none of it is followed as today.
+
+**What it needs outside the platform.**
+
+- A change of about ten lines in Falcone's `release-images.yml`: a run started without a version publishes the `sha-<commit>` tags only. The runs of the platform do not touch workflows, so it is a change for the administrator to merge.
+- The platform's GitHub App on `gntik-ai/falcone-charts` with the right to write contents, and to start workflows on `gntik-ai/falcone`.
+- The switch for the synchronization, set by the administrator with the password.
+
+### Q14. A pull request the platform opened is never left without a run (proposed, 7 December)
+
+**What was asked.** The run of #1056 ended at `repair` because GitHub had cancelled a check; pull request #2097 is open, nothing follows it, and after a day the run could not be taken up. The administrator: the system is to resolve it, not a hand.
+
+**What was read.** Reading a cancelled check as failed is corrected for new runs (Q11). What remains is general: a run that ends after it published leaves an open pull request behind, whatever ended it (#2094 ended on a miscount of time, #1056 on the cancelled check). A run is taken up at the step it failed at, and where that step ran in a sandbox its volume is needed, which is kept for a day. Yet nothing after the publication needs the volume: the checks, the merge and staging are the platform's own tasks, and a repair clones the pull request's branch anew, as it did for #2094 on 7 December.
+
+**Proposed.**
+
+- **Taken up at the checks.** A run that failed and whose pull request is open can be taken up at `checks`, at any time and without its volume; one whose pull request is merged, at the release to staging. GitHub is read afresh, so what changed meanwhile counts.
+- **By the platform itself.** Every ten minutes the platform looks at the runs that failed and whose pull request is open. Checks green, pending or cancelled: it takes the run up (a cancelled check is started again, green is merged). Checks red: it takes the run up while repairs are left to it. Merged by somebody: it follows staging. Closed by somebody: the run stays ended. At most twice for a run by itself; after that the inbox holds "Pull request #n is open and no run follows it", with what was tried.
+- **A switch of the project**, "Runs whose pull request is open are taken up by the platform", because a repair that follows spends.
+
+**For #1056 as it stands:** once this is live, its run is taken up at `checks`, the cancelled `real-stack` is started again, and when it is green the pull request is merged, released to staging (Q13), checked there and the issue closed.
+
+**Beside it.** The cancellation itself comes from Falcone's `real-stack` job, which lets one run wait and cancels the one that waited when another arrives. `queue: max` on that job, as Falcone's release workflow already has, ends it; without it the platform heals each case with one more run of the job.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
