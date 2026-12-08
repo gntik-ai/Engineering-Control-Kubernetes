@@ -2553,6 +2553,21 @@ class Deployed:
                         data={"deployment": done, "staging": {**staged, "said": argo.said(read)}},
                     ),
                 )
+            if kept.get("pinned") and not would and release is not None:
+                # It runs what was merged, and what deploys staging names something else
+                # again: the next synchronization would take it back.
+                gone = await self._replaced(github, release, kept["pinned"], target)
+                if gone is not None:
+                    return Performed(
+                        end=End(
+                            "failed",
+                            "not_pinned",
+                            f"{merged} {name} runs {read.get('version')}, which holds it, "
+                            f"and it will not stay there: {gone} Nothing is rolled back; "
+                            "the bug's issue stands as the merge left it.",
+                            data={"deployment": {**kept, "said": gone, "stands": "not_pinned"}},
+                        )
+                    )
             if health == "Degraded":
                 first = float(kept.setdefault("degraded", now))
                 parts = "; ".join(read.get("unhealthy") or []) or "Argo CD names no part"
@@ -2579,6 +2594,14 @@ class Deployed:
                     f"{name} runs {read.get('version')}, which holds the merge, and is "
                     f"not healthy yet: {parts}.",
                     "not_healthy",
+                )
+            if busy and health == "Healthy":
+                # Everything of it is up, and Argo CD is not done: it says what it waits for.
+                what = str(read.get("operation_said") or "").rstrip(". ")
+                return waiting(
+                    f"{name} runs {read.get('version')}, which holds the merge, and Argo CD "
+                    f"has not finished synchronizing it{': ' + what if what else ''}.",
+                    "syncing",
                 )
             return waiting(
                 f"{name} runs {read.get('version')}, which holds the merge; it is "
@@ -2825,6 +2848,9 @@ class Deployed:
         now = time.time()
         pinned = kept.get("pinned") or {}
         if pinned.get("tag") == tag:
+            gone = await self._replaced(github, release, pinned, target)
+            if gone is not None:
+                return stopped("not_pinned", gone)
             wrote = f"{tag} was written to {file} ({str(pinned.get('commit') or '')[:8]})"
             if now - float(pinned.get("at") or now) < self.PIN_SECONDS:
                 return waiting(f"{wrote}; Argo CD has not read it yet.", "pinning")
@@ -2872,6 +2898,46 @@ class Deployed:
             f"{commit[:7]} is built. {tag} was written to {file} in "
             f"{places} place{'s' if places != 1 else ''} ({made[:8]}).",
             "pinning",
+        )
+
+    async def _replaced(
+        self,
+        github: GitHubApp,
+        release: dict[str, Any],
+        pinned: dict[str, Any],
+        target: dict[str, Any],
+    ) -> str | None:
+        """The version the platform wrote no longer stands in the file that deploys
+        staging: who replaced it and with what, in a sentence. None while it stands
+        there, and where GitHub could not be asked."""
+        tag = str(pinned.get("tag") or "")
+        try:
+            holds, change = await github.file_names(
+                str(release.get("repository")),
+                branch=str(release.get("branch")),
+                path=str(release.get("file")),
+                text=tag,
+            )
+        except GitHubAppError:
+            return None
+        if holds or change is None or change.commit == pinned.get("commit"):
+            return None
+        after = change.at - float(pinned.get("at") or 0)
+        when = (
+            ""
+            if not change.at or after < 0
+            else f" {round(after)} seconds later"
+            if after < 120
+            else f" {round(after / 60)} minutes later"
+        )
+        stands = ", ".join(str(one) for one in target.get("tags") or []) or "another version"
+        file = f"{release.get('file')} of {release.get('repository')}"
+        return (
+            f"{tag} was written to {file} ({str(pinned.get('commit') or '')[:8]}), and "
+            f"{change.author or 'somebody'} replaced it{when} with {stands} "
+            f"({change.commit[:8]}). Two things write that version, and the next "
+            "synchronization takes staging back. Let the other one accept the versions "
+            f"{release.get('workflow')} publishes, or let only one of them write."
         )
 
 

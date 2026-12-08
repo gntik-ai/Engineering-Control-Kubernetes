@@ -637,6 +637,87 @@ async def test_a_version_argo_cd_never_reads_is_said_and_not_written_twice(
     await world.github.aclose()
 
 
+def _written_over(hub: Any, *, after: float = 85) -> None:
+    """Something else that writes the version put the old one back."""
+    key = f"{CHARTS}:{FILE}"
+    hub.files[key] = VALUES
+    hub.file_changes[key] = {
+        "sha": "9bb54de3" + "0" * 32,
+        "commit": {
+            "author": {
+                "name": "argocd-image-updater",
+                "date": datetime.fromtimestamp(time.time() + after, UTC).isoformat(),
+            },
+            "message": "build: automatic update of shop-staging\n\nupdates image shop-api",
+        },
+    }
+
+
+REPLACED = (
+    f"sha-fffffff was written to {WHERE} (99999999), and argocd-image-updater replaced it "
+    "85 seconds later with sha-eabbbb0 (9bb54de3). Two things write that version, and the "
+    "next synchronization takes staging back. Let the other one accept the versions "
+    "release-images.yml publishes, or let only one of them write."
+)
+
+
+@pytest.mark.asyncio
+async def test_a_version_something_else_writes_over_ends_the_run_and_says_who(world: Any) -> None:
+    fake = await _releasing(world)
+    hub = world.hub
+    hub.workflow_runs = [_built("completed", "success")]
+    run = await _merged(world, _bug_flow())
+    assert _deployment(world, run)["stands"] == "pinning" and len(hub.file_writes) == 1
+    # While the file still names what was written, the platform waits for Argo CD.
+    await world.launcher.tick()
+    assert world.run(run["id"])["detail"].endswith("Argo CD has not read it yet.")
+    # Before Argo CD was asked, the other writer put the old version back.
+    _written_over(hub)
+    await world.launcher.tick()
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("failed", "not_pinned")
+    assert ended["detail"] == (
+        f"Pull request #77 is merged into main. It does not run on staging: {REPLACED} "
+        "Nothing is rolled back; the bug's issue stands as the merge left it."
+    )
+    # Nothing was written again, and Argo CD was not asked.
+    assert len(hub.file_writes) == 1 and fake.synced == []
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_version_written_over_after_it_was_synchronized_is_said_too(world: Any) -> None:
+    fake = await _releasing(world)
+    hub = world.hub
+    hub.workflow_runs = [_built("completed", "success")]
+    run = await _merged(world, _bug_flow())
+    fake.would = AFTER
+    await world.launcher.tick()
+    assert fake.synced == [{"prune": False, "dryRun": False}] and fake.runs == AFTER
+    # Staging runs the merge; Argo CD has not finished, and says what it waits for.
+    fake.said = "waiting for completion of hook ExternalSecret/token and 1 more hooks"
+    await world.launcher.tick()
+    waiting = world.run(run["id"])
+    assert (waiting["state"], _deployment(world, run)["stands"]) == ("running", "syncing")
+    assert waiting["detail"] == (
+        "shop-staging runs sha-fffffff, which holds the merge, and Argo CD has not finished "
+        "synchronizing it: waiting for completion of hook ExternalSecret/token and 1 more hooks."
+    )
+    # The other writer put the old version back: what runs will not stay.
+    _written_over(hub)
+    fake.would, fake.sync = BEFORE, "OutOfSync"
+    await world.launcher.tick()
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("failed", "not_pinned")
+    assert ended["detail"] == (
+        "Pull request #77 is merged into main. shop-staging runs sha-fffffff, which holds "
+        f"it, and it will not stay there: {REPLACED} Nothing is rolled back; the bug's issue "
+        "stands as the merge left it."
+    )
+    assert len(hub.file_writes) == 1 and len(fake.synced) == 1
+    await world.github.aclose()
+
+
 @pytest.mark.asyncio
 async def test_a_merge_that_did_not_reach_staging_is_taken_up_where_the_project_releases(
     world: Any,

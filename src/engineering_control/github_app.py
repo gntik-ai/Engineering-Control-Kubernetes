@@ -233,6 +233,17 @@ class WorkflowRun:
 
 
 @dataclass(frozen=True)
+class FileChange:
+    """The commit that last changed one file of a branch: who made it, what it says in
+    its first line, and when."""
+
+    commit: str
+    author: str
+    said: str
+    at: float
+
+
+@dataclass(frozen=True)
 class PullState:
     """How a pull request stands on GitHub right now. ``state`` is "open", "merged" or
     "closed" (closed without being merged)."""
@@ -1291,6 +1302,64 @@ class GitHubApp:
         if found is None:
             raise GitHubAppError("GitHub did not say how the workflow run stands")
         return found
+
+    async def file_names(
+        self, full_name: str, *, branch: str, path: str, text: str
+    ) -> tuple[bool, FileChange | None]:
+        """Whether one file of a branch holds a text, and the commit that last changed
+        the file. Read with a token that may read contents of that repository and
+        nothing else; nothing is written."""
+        if (
+            not BRANCH.fullmatch(branch)
+            or not FILE_PATH.fullmatch(path)
+            or ".." in path.split("/")
+            or not text
+        ):
+            raise GitHubAppError("That is not a file of a branch")
+        token = await self.repository_token(full_name, {"contents": "read"})
+        try:
+            body = await self._request(
+                "GET",
+                f"/repos/{full_name}/contents/{path}",
+                token=token,
+                not_found=f"{full_name} has no file {path} on {branch}",
+                params={"ref": branch},
+            )
+            if not isinstance(body, dict) or body.get("type") != "file":
+                raise GitHubAppError(f"{path} of {full_name} is not a file")
+            try:
+                holds = text in base64.b64decode(str(body.get("content") or "")).decode("utf-8")
+            except ValueError as error:
+                raise GitHubAppError(f"{path} of {full_name} is not a text") from error
+            listed = await self._request(
+                "GET",
+                f"/repos/{full_name}/commits",
+                token=token,
+                not_found=f"{full_name} has no branch {branch}",
+                params={"sha": branch, "path": path, "per_page": 1},
+            )
+        finally:
+            await self.revoke(token)
+        entry = listed[0] if isinstance(listed, list) and listed else None
+        if not isinstance(entry, dict) or not COMMIT.fullmatch(str(entry.get("sha") or "")):
+            return holds, None
+        made: Any = entry.get("commit")
+        commit: dict[str, Any] = made if isinstance(made, dict) else {}
+        by: Any = commit.get("author")
+        author: dict[str, Any] = by if isinstance(by, dict) else {}
+        try:
+            at = datetime.fromisoformat(
+                str(author.get("date") or "").replace("Z", "+00:00")
+            ).timestamp()
+        except ValueError:
+            at = 0.0
+        first = (str(commit.get("message") or "").splitlines() or [""])[0]
+        return holds, FileChange(
+            commit=str(entry["sha"]),
+            author=" ".join(str(author.get("name") or "").split())[:80],
+            said=" ".join(first.split())[:160],
+            at=at,
+        )
 
     async def replace_in_file(
         self,

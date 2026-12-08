@@ -980,6 +980,26 @@ The run of #2094 (pull request #2096) is not part of this: it is under way, all 
 
 **What the release still needs from the administrator, in this order.** (1) Add `docs/handover/falcone-staging-images.yml` to Falcone as `.github/workflows/staging-images.yml`: done on 7 December at the administrator's word, as pull request gntik-ai/falcone#2099, merged into main as `0c437725` once all 46 checks were green. It has not run yet; its first run on main is its test. (2) Give the platform's GitHub App "Actions: read and write" on `gntik-ai/falcone` and install it on `gntik-ai/falcone-charts` with "Contents: read and write": done by the administrator on 7 December. (3) In Falcone's workspace, Project settings → General (where the project's page is since 7 December), under Staging, "How a merge gets here": workflow `staging-images.yml`, the platform writes the version, repository `gntik-ai/falcone-charts`, branch `main`, file `charts/in-falcone/values/staging-argocd.yaml`, written as `git-<commit>`. (4) Turn on "The platform may ask Argo CD to synchronize it", or synchronize by hand. Steps 3 and 4 are the administrator's: each is confirmed with the password and changes what runs on staging.
 
+**The first release on live (8 December).** The administrator saved Falcone's release settings at 08:58 UTC and had turned the synchronization on. The keeper took the run of #1676 up at 09:03 by itself ("because pull request #2098 is merged, and the run did not see it on staging").
+
+| When (UTC) | What the platform did | How it went |
+| --- | --- | --- |
+| 09:03:44 | Started `staging-images.yml` on `main` at `0c43772` | Its first run ever (gntik-ai/falcone, Actions run 48025540104): six images built and published as `git-0c43772`, green in two and a half minutes |
+| 09:06:21 | Wrote `git-0c43772` to `charts/in-falcone/values/staging-argocd.yaml` of `gntik-ai/falcone-charts` | One commit, `fd80bfae`, six places |
+| 09:06:51 | Asked Argo CD to synchronize `falcone-staging` | By 09:11 staging ran `git-0c43772` and was healthy |
+
+Two things then kept it from being "deployed", neither of them in the platform:
+
+- **A second writer.** At 09:07:46, 85 seconds after the platform's commit, argocd-image-updater wrote `sha-eabbbb0` back (`9bb54de3`, "build: automatic update of falcone-staging"). Its resource `ImageUpdater/falcone-staging` (namespace `argocd`; `deploy/argocd/falcone-staging.yaml` in `falcone-charts`) accepts only tags that match `^sha-[a-f0-9]{7,40}$` and writes the newest build among them to the same file. So Argo CD shows the application OutOfSync, and the next synchronization would take staging back to `sha-eabbbb0`. *What ends it:* let the updater accept what the staging workflow publishes, `allowTags: regexp:^(sha|git)-[a-f0-9]{7,40}$` in the three places of that resource. With "newest build" it then names the same version the platform writes, and the two agree. That resource is applied to the cluster by hand and is the administrator's to change.
+- **A synchronization that does not end.** Argo CD's operation has been "Running" since 09:06:51: "waiting for completion of hook external-secrets.io/ExternalSecret/flows-execution-token and 1 more hooks". The two hooks, `flows-execution-token` and `platform-function-invocation`, were made again at 09:11:56 and have no status at all an hour later: nothing reconciles them, so the External Secrets operator of the cluster is not doing its work for them. While that operation runs, Argo CD takes no other synchronization of `falcone-staging`. This is the cluster's and the chart's, not the platform's; the earlier synchronizations of 19 and 20 November ended.
+
+**What was changed for it (8 December).** The run said only "it is OutOfSync and Healthy" and would have waited its two hours. Now:
+
+- **A version written over is said at once, with who did it.** Where the platform wrote the version and what staging would install does not hold the merge, the file is read again. If it no longer names what was written, the run ends as `not_pinned` with the writer, how long after, what stands there now and the commit, and what ends it (`GitHubApp.file_names`: the file's text and the commit that last changed it, read with a token for contents of that repository only). This holds before the synchronization (in place of "Argo CD has not read it yet") and after it, where staging already runs the merge: "…runs git-0c43772, which holds it, and it will not stay there: …".
+- **A synchronization Argo CD has not finished is said in Argo CD's words.** Where staging runs the merge and is healthy while the operation still runs: "…and Argo CD has not finished synchronizing it: waiting for completion of hook … and 1 more hooks".
+
+Two tests in `tests/test_release.py` hold both, with a file written over 85 seconds after the platform's commit.
+
 **Beside it.** The cancellation itself comes from Falcone's `real-stack` job, which lets one run wait and cancels the one that waited when another arrives. `queue: max` on that job, as Falcone's release workflow already has, ends it; without it the platform heals each case with one more run of the job.
 
 ## Order, and what each phase needs from the administrator

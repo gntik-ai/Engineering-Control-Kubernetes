@@ -66,6 +66,8 @@ class Rolling:
         self.runs = BEFORE
         self.would = BEFORE
         self.sync, self.health, self.phase = "Synced", "Healthy", "Succeeded"
+        # What Argo CD says of the synchronization it is at.
+        self.said = ""
         self.automated = False
         self.parts: list[dict[str, Any]] = []
         self.synced: list[dict[str, Any]] = []
@@ -109,6 +111,8 @@ class Rolling:
         found["status"]["sync"]["status"] = self.sync
         found["status"]["health"]["status"] = self.health
         found["status"]["operationState"]["phase"] = self.phase
+        if self.said:
+            found["status"]["operationState"]["message"] = self.said
         found["status"]["resources"] = self.parts
         return httpx.Response(200, json=found)
 
@@ -501,9 +505,11 @@ async def test_a_bug_that_still_shows_is_opened_again_and_its_queue_is_held(worl
     )
     await world.launcher.tick()
     assert len(fake.synced) == 1, "asked once, not at every pass"
-    assert world.run(run["id"])["detail"].endswith("and Argo CD is synchronizing it.") or (
-        world.run(run["id"])["data"]["deployment"]["stands"] == "not_healthy"
+    assert world.run(run["id"])["detail"] == (
+        "shop-staging runs sha-1234567, which holds the merge, and Argo CD has not finished "
+        "synchronizing it."
     )
+    assert world.run(run["id"])["data"]["deployment"]["stands"] == "syncing"
     fake.phase = "Succeeded"
     world.hub.issue_state = "closed"
     with world.sessions.begin() as db:

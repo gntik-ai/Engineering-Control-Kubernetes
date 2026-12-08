@@ -148,6 +148,8 @@ class FakeGitHub:
         # Files of other repositories by "owner/name:path", and what was written to them.
         self.files: dict[str, str] = {}
         self.file_writes: list[dict[str, Any]] = []
+        # The commit that last changed a file, where somebody else than the platform did.
+        self.file_changes: dict[str, dict[str, Any]] = {}
         self.file_refused: tuple[int, str] | None = None
         # Where main is once a pull request is merged; None: where it was.
         self.after_merge: str | None = None
@@ -183,6 +185,12 @@ class FakeGitHub:
             wanted = int(path.rsplit("/", 1)[1])
             found = next((run for run in self.workflow_runs if run["id"] == wanted), None)
             return httpx.Response(200 if found else 404, json=found or {})
+        if path.endswith("/commits") and request.url.params.get("path"):
+            key = f"{path.removeprefix('/repos/').removesuffix('/commits')}:"
+            key += request.url.params["path"]
+            return httpx.Response(
+                200, json=[self.file_changes[key]] if key in self.file_changes else []
+            )
         if "/contents/" in path:
             repository, file = path.removeprefix("/repos/").split("/contents/", 1)
             key = f"{repository}:{file}"
