@@ -316,7 +316,7 @@ def test_a_run_whose_project_has_no_room_is_held_with_what_the_rest_needs_and_le
 def test_what_a_stopped_run_has_waiting_is_taken_away_and_what_is_out_comes_back(
     line: Line,
 ) -> None:
-    line.provider.seconds = 0.5
+    line.provider.seconds = 2.0
     with line.sessions.begin() as db:
         db.get_one(ProviderAccount, line.account).questions_at_once = 1
     run = uuid4()
@@ -332,7 +332,11 @@ def test_what_a_stopped_run_has_waiting_is_taken_away_and_what_is_out_comes_back
 
     async def stopped() -> list[str]:
         async def stop() -> None:
-            await asyncio.sleep(0.25)
+            # Not a fixed moment: a slow machine joins the line late, so wait for both.
+            for _try in range(90):
+                await asyncio.sleep(0.02)
+                if sum(t.state == "waiting" for t in line.tickets()) == 2:
+                    break
             with line.sessions.begin() as db:
                 assert calls.take_away(db, run) == 2
 
