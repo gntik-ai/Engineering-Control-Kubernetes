@@ -2297,6 +2297,7 @@ class Runs:
             )
             # From here on the run is under way again; what is refused below undoes it.
             run.state, run.finished_at, run.cancel_requested = "running", None, False
+            anew = self._flow_anew(session, run, str(begins or stands["at"] or ""))
             if first and last is not None:
                 started = self._started_with(session, run)
                 if started is None:
@@ -2340,6 +2341,10 @@ class Runs:
             said = f"Taken up again at {stands['at']} by the {by[:16]}."
             if first:
                 said += f" {begins} adds to its sandbox first."
+            if anew:
+                said += (
+                    " It follows its flow as the platform has it now, with what was changed for it."
+                )
             data = {key: value for key, value in (run.data or {}).items() if key != "pause"}
             if begins is None:
                 # A task of the platform's own: what it kept of GitHub and of staging is
@@ -2545,6 +2550,39 @@ class Runs:
         if data.get("flow_unamended"):
             data["flow_document"] = data["flow_unamended"]
         return stages.flow_document(run.kind, data, documents)
+
+    def _flow_anew(self, session: Session, run: SandboxRun, at: str) -> bool:
+        """A run that was changed carries its flow with the changes made. Where it
+        started with the platform's own flow, what it carries is the platform's own as
+        it was when the run was changed: a run that is taken up again would go on by a
+        flow the platform has changed since, and miss what it was changed for. So the
+        run carries the platform's own as it is now, with the same changes made to it.
+        Not where the changes cannot be made to it, or the task the run is taken up at
+        is not in it: the run goes on as it was. A version of a flow of the
+        administrator's own is what it was, and a run that carried a flow before it
+        was changed keeps that one."""
+        data = dict(run.data or {})
+        unamended = data.get("flow_unamended")
+        said = data.get("flow") or {}
+        if not unamended or data.get("flow_carried") or int(said.get("version") or 0):
+            return False
+        bare = {
+            key: value
+            for key, value in data.items()
+            if key not in ("flow_document", "flow_unamended")
+        }
+        now = stages.flow_document(run.kind, bare, None)
+        if now is None or now.as_dict() == unamended:
+            return False
+        try:
+            after = amend.apply(now, [_note_row(row) for row in self._amendments(session, run.id)])
+            amend.check(now, after)
+        except amend.Refused:
+            return False
+        if at and after.node(at) is None:
+            return False
+        run.data = {**data, "flow_unamended": now.as_dict(), "flow_document": after.as_dict()}
+        return True
 
     @staticmethod
     def _amendments(session: Session, run_id: UUID) -> list[RunAmendment]:

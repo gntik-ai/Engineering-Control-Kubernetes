@@ -756,3 +756,70 @@ async def test_the_console_takes_a_run_up_and_sets_what_a_project_keeps(world: A
         assert again["followed"]["paused"]["by"] == "administrator"
         assert post(take).status_code == 409
     await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_changed_run_taken_up_follows_the_platforms_flow_as_it_is_now(world: Any) -> None:  # noqa: F811
+    # A run that was changed carries its flow. On 9 December two runs carried the bug
+    # flow as it was before a pull request in conflict was brought up to date: taken
+    # up again after that was deployed, they were refused the merge as before.
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    world.runs.take_up(run_id, by="administrator", first={"add": "postgres"})
+    await world.launcher.tick()
+    world.fake.finish(_log([_ran("provide folder")]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    world.fake.finish(_implemented("chatgpt", STUCK))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert world.run(failed["id"])["state"] == "failed"
+
+    # What the run carries is the platform's own flow as it was before the change.
+    def earlier(raw: dict[str, Any]) -> dict[str, Any]:
+        ids = [task["id"] for task in raw["tasks"]]
+        gone = ids[ids.index("behind") : ids.index("add_update") + 1]
+        raw = {**raw, "tasks": [dict(task) for task in raw["tasks"] if task["id"] not in gone]}
+        for task in raw["tasks"]:
+            if task["id"] in ("checks", "merge"):
+                task["next"] = {k: v for k, v in task["next"].items() if k != "conflicts"}
+        return raw
+
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        data = dict(run.data)
+        assert not data["flow_carried"] and data["flow"]["version"] == 0
+        carried = [task["id"] for task in data["flow_document"]["tasks"]]
+        assert "provide-1" in carried and "behind" in carried
+        run.data = {
+            **data,
+            "flow_unamended": earlier(data["flow_unamended"]),
+            "flow_document": earlier(data["flow_document"]),
+        }
+    with world.sessions() as session:
+        stale = session.get(SandboxRun, run_id).data["flow_document"]
+        assert "behind" not in [task["id"] for task in stale["tasks"]]
+
+    taken = world.runs.take_up(run_id, by="administrator")
+    assert (taken["state"], taken["at"]) == ("running", "implement")
+    assert world.run(failed["id"])["detail"] == (
+        "Taken up again at implement by the administrator. It follows its flow as the "
+        "platform has it now, with what was changed for it."
+    )
+    with world.sessions() as session:
+        data = session.get(SandboxRun, run_id).data
+    tasks = {task["id"]: task for task in data["flow_document"]["tasks"]}
+    # The platform's own as it is now, and what was changed for the run is still made.
+    assert tasks["checks"]["next"]["conflicts"] == "behind" and "add_update" in tasks
+    assert tasks["provide-1"]["task"] == provide.TASK
+    assert "provide-1" not in [task["id"] for task in data["flow_unamended"]["tasks"]]
+    assert "behind" in [task["id"] for task in data["flow_unamended"]["tasks"]]
+    # Taken up once more with nothing changed since, it is not said again.
+    await world.launcher.tick()
+    world.fake.finish(_implemented("chatgpt", STUCK))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert world.run(failed["id"])["state"] == "failed"
+    world.runs.take_up(run_id, by="administrator")
+    assert world.run(failed["id"])["detail"] == "Taken up again at implement by the administrator."
+    await world.github.aclose()
