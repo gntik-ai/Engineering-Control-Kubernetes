@@ -3080,8 +3080,9 @@ class Runs:
     def minutes_running(self, run_id: UUID) -> int:
         """How long the run has been under way, in whole minutes. The time it waited for
         a batch at a provider is left out: the run did nothing then, and a batch may
-        take hours. So is the time it lay failed, and the time it waited for the
-        administrator."""
+        take hours. So is the time it lay failed, the time it waited for the
+        administrator, and the time it waited for GitHub or Argo CD at a task of the
+        platform's own."""
         with self.sessions() as session:
             run = session.get(SandboxRun, run_id)
             return self._minutes(session, run, datetime.now(UTC)) if run is not None else 0
@@ -3103,22 +3104,38 @@ class Runs:
         waited += float((run.data or {}).get("lay_failed") or 0)
         # Nor the time it waited for the administrator's word: a change that waits a
         # night to be published has not been at work for a night.
+        # Nor the time it waited for something outside, at a task of the platform's own:
+        # the checks of its pull request on GitHub, a merge that Argo CD brings to
+        # staging. Each of those waits has a limit of its own, and nothing is at work
+        # meanwhile. Such a wait begins where the run says so and ends with whatever
+        # happens to the run next.
         asked: datetime | None = None
+        outside: datetime | None = None
         for kind, at in session.execute(
             select(RunEvent.kind, RunEvent.created_at)
             .where(
                 RunEvent.run_id == run.id,
-                RunEvent.kind.in_(("waits", "decided", "finished")),
+                RunEvent.kind.in_(
+                    ("waits", "decided", "finished", "progress", "began", "taken_up")
+                ),
             )
             .order_by(RunEvent.created_at, RunEvent.id)
         ):
+            if kind == "progress":
+                outside = outside or _aware(at)
+                continue
+            if outside is not None:
+                waited += max(0.0, (_aware(at) - outside).total_seconds())
+                outside = None
             if kind == "waits":
                 asked = asked or _aware(at)
-            elif asked is not None:
+            elif kind in ("decided", "finished") and asked is not None:
                 waited += max(0.0, (_aware(at) - asked).total_seconds())
                 asked = None
         if asked is not None and run.state == "waiting":
             waited += max(0.0, (now - asked).total_seconds())
+        if outside is not None and run.state == "running":
+            waited += max(0.0, (now - outside).total_seconds())
         took = (now - _aware(run.started_at)).total_seconds() - waited
         return int(max(0.0, took) // 60)
 

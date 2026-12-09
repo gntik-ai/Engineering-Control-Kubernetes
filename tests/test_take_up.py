@@ -121,6 +121,52 @@ async def test_the_time_a_run_waits_for_the_administrator_is_not_time_under_way(
     assert world.runs.minutes_running(run_id) in (179, 180)
 
 
+@pytest.mark.asyncio
+async def test_the_time_a_run_waits_for_something_outside_is_not_time_under_way(
+    world: Any,  # noqa: F811
+) -> None:
+    from engineering_control.db.models import RunEvent
+
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run_id = UUID(world.runs.start_delivery(world.item_id, toolchain=world.toolchain)["id"])
+    await world.step("prepare", _prepared())
+
+    def newest(kind: str, **ago: int) -> None:
+        with world.sessions.begin() as session:
+            event = session.scalars(
+                select(RunEvent)
+                .where(RunEvent.run_id == run_id, RunEvent.kind == kind)
+                .order_by(RunEvent.created_at.desc(), RunEvent.id.desc())
+            ).first()
+            assert event is not None
+            event.created_at = datetime.now(UTC) - timedelta(**ago)
+
+    # Under way for ten hours. For the last seven it waits for its pull request's
+    # checks and then for Argo CD: three hours count, and go on counting three.
+    newest("began", hours=10)
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.started_at = datetime.now(UTC) - timedelta(hours=10)
+    assert world.runs.minutes_running(run_id) in (599, 600)
+    world.runs.run_progress(run_id, outcome="checking", detail="2 of 4 checks are running.")
+    newest("progress", hours=7)
+    world.runs.run_progress(run_id, outcome="checking", detail="3 of 4 checks are running.")
+    assert world.runs.minutes_running(run_id) in (179, 180)
+    world.runs.run_progress(run_id, outcome="deploying", detail="Argo CD synchronizes it.")
+    newest("progress", hours=2)
+    assert world.runs.minutes_running(run_id) in (179, 180)
+    # A step that began an hour ago ends the wait: that hour counts again.
+    with world.sessions.begin() as session:
+        session.add(RunEvent(run_id=run_id, kind="began", step="staging", position=2))
+    newest("began", hours=1)
+    assert world.runs.minutes_running(run_id) in (239, 240)
+    # A wait that is under way now is left out as it goes.
+    world.runs.run_progress(run_id, outcome="deploying", detail="Argo CD synchronizes it.")
+    newest("progress", minutes=30)
+    assert world.runs.minutes_running(run_id) in (209, 210)
+
+
 # --- a run that failed is taken up again ---------------------------------------------------
 
 
