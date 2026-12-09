@@ -7,10 +7,11 @@ export const ACCOUNTS = `${BASE}/settings/accounts`;
 export const accountsUrl = (project?: string | null) =>
   project ? ACCOUNTS + '?' + new URLSearchParams({ project }).toString() : ACCOUNTS;
 export const WORKSPACE = `${BASE}/workspace`;
-/** For all projects together, in the workspace's global group: what waits, and the runs. */
+/** For all projects together, in the workspace's global group: what waits, the runs, and the backlog. */
 export const INBOX = `${BASE}/inbox`;
 export const RUNS = `${BASE}/runs`;
 export const RUN = `${BASE}/run`;
+export const BACKLOG = `${BASE}/backlog`;
 export const inboxUrl = (project?: string | null) =>
   project ? INBOX + '?' + new URLSearchParams({ project }).toString() : INBOX;
 const LAST_PROJECT = 'engineering-console-project';

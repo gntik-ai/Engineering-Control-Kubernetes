@@ -7,6 +7,8 @@
 
 > **Since 7 December 2026 what is set for one project is in its workspace**, under **Project settings → General** (`/console/workspace/<project>/settings/project`): how its application is started, its staging and how a merge gets there, the summaries of its code, its pause, and bringing its work over. It was the page of a project in the Administrator Console; that address (`/console/project?name=…`) leads to the new one, and so does the name of a project in the Administrator Console's list of projects. In the inbox, a paused project leads there, and a section without a flow leads to the project's flow assignment.
 
+> **Since 9 December 2026 the Backlog is there too**, after the Runs in the same group, and no longer in the Administrator Console, which keeps Dashboard, Projects, Budgets, Calls and Supervisor. Its address did not change (`/console/backlog`, with `project`, `section`, `state`, `search` and `item` as before), so the links to it from the Inbox, a run and a queue still lead to it. Like the Runs it is of all projects; the project filter on the page, or choosing a project in the switcher while on it, narrows it to one.
+
 The Project is the workspace for a single repository. The Superadmin signs in to the global default Project. The project sidebar provides **Global settings → Accounts** for the subscriptions and API keys shared across projects. Global settings also houses the shared Flows, Operations, Agents and Commands. Each project has its own automation library and flow assignments. The **Administrator Console** houses operational tools such as execution budgets.
 
 | Phase | Deliverable | Acceptance criteria |

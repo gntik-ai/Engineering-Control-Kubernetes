@@ -3,7 +3,6 @@ import {
   FolderKanban,
   LayoutDashboard,
   ListOrdered,
-  ListTodo,
   LogOut,
   PhoneCall,
   Sparkles,
@@ -12,17 +11,16 @@ import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { signOut } from './api';
 import { DashboardPage } from './pages/Dashboard';
 import { NotFoundPage } from './pages/NotFound';
-import { BacklogPage } from './pages/Backlog';
 import { ProjectsPage } from './pages/Projects';
 import { CallsPage } from './pages/Calls';
 import { BudgetsPage, LegacyQueue } from './pages/Queues';
 import { SupervisorPage } from './pages/Supervisor';
 import { ProjectWorkspace } from './pages/Workspace';
 import { usePageTitle } from './parts';
-import { ACCOUNTS, ADMIN, BASE, INBOX, PROJECT_NAME, RUN, RUNS, WORKSPACE, lastProject, projectSettingsUrl, isAutomation, isFormerReview, isReviewView, navigate, placeUrl, useLocation } from './router';
+import { ACCOUNTS, ADMIN, BACKLOG, BASE, INBOX, PROJECT_NAME, RUN, RUNS, WORKSPACE, lastProject, projectSettingsUrl, isAutomation, isFormerReview, isReviewView, navigate, placeUrl, useLocation } from './router';
 import { SupervisorPanel } from './supervisor';
 
-/** The navigation. The inbox and the runs are in the project workspace, under its global group. */
+/** The navigation. The inbox, the runs and the backlog are in the project workspace, under its global group. */
 const navigation: NavGroup[] = [
   {
     id: 'administration',
@@ -30,7 +28,6 @@ const navigation: NavGroup[] = [
     items: [
       { label: 'Dashboard', href: ADMIN, icon: LayoutDashboard },
       { label: 'Projects', href: `${BASE}/projects`, icon: FolderKanban },
-      { label: 'Backlog', href: `${BASE}/backlog`, icon: ListTodo },
       { label: 'Budgets', href: `${BASE}/budgets`, icon: ListOrdered },
       { label: 'Calls', href: `${BASE}/calls`, icon: PhoneCall },
       { label: 'Supervisor', href: `${BASE}/supervisor`, icon: Sparkles },
@@ -41,7 +38,6 @@ const navigation: NavGroup[] = [
 const ADMIN_VIEWS: Record<string, { title: string; Page: ComponentType }> = {
   [ADMIN]: { title: 'Administrator Console', Page: DashboardPage },
   [`${BASE}/projects`]: { title: 'Projects', Page: ProjectsPage },
-  [`${BASE}/backlog`]: { title: 'Backlog', Page: BacklogPage },
   [`${BASE}/budgets`]: { title: 'Budgets', Page: BudgetsPage },
   [`${BASE}/calls`]: { title: 'Calls', Page: CallsPage },
   [`${BASE}/supervisor`]: { title: 'Supervisor', Page: SupervisorPage },
@@ -148,8 +144,8 @@ export default function App() {
   if (current === ACCOUNTS) {
     return <ProjectWorkspace name={beside} view="accounts" global actions={actions} notice={notice} />;
   }
-  if (current === INBOX || current === RUNS || current === RUN) {
-    const view = current === INBOX ? 'inbox' : current === RUNS ? 'runs' : 'run';
+  if (current === INBOX || current === RUNS || current === RUN || current === BACKLOG) {
+    const view = current === INBOX ? 'inbox' : current === RUNS ? 'runs' : current === RUN ? 'run' : 'backlog';
     return <ProjectWorkspace name={beside} view={view} global actions={actions} notice={notice} />;
   }
   if (current === WORKSPACE || current.startsWith(`${WORKSPACE}/`)) {
