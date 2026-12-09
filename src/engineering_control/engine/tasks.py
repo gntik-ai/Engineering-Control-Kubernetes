@@ -40,6 +40,8 @@ from engineering_control.engine.catalogue import (
     REPAIR_ROUNDS,
     REPAIR_ROUNDS_CEILING,
     TASKS,
+    UPDATE_ROUNDS,
+    UPDATE_ROUNDS_CEILING,
     VERIFYING,
     TaskType,
 )
@@ -517,7 +519,8 @@ class Clone:
                 f"({base_sha[:12]}): the run goes on from there.",
                 output={"base_sha": base_sha, "branch": ctx.data.get("branch"), "history": None},
                 # What is collected next is what changed since the pull request as it is.
-                data={"base_sha": base_sha},
+                # An update that was begun and never added to it is begun again.
+                data={"base_sha": base_sha, "update": None},
             )
         said = f"Cloned {ctx.data['repository']} at {base} ({base_sha[:12]})."
         if ctx.data.get("with_parent"):
@@ -590,6 +593,106 @@ class Install:
             + (" of the flow's own." if own else " of the project's."),
             output={"commands": lines, "own": own},
             data=data,
+        )
+
+
+class Update:
+    """Bring the run's pull request up to date with the branch it is for: clone at the
+    pull request, fetch that branch as it is now and merge it in. No agent takes part.
+    Where files conflict they are left with both sides marked, for an agent to resolve."""
+
+    async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
+        data = ctx.data
+        if ctx.services.github is None:
+            raise GitHubAppError("The GitHub App is not configured, so nothing can be checked out")
+        opened = _pull_request(data)
+        if opened is None:
+            raise ValueError("The run opened no pull request to bring up to date.")
+        word = _BRANCH_WORDS.get(ctx.document.key, ctx.document.key)
+        branch = data.get("branch") or f"engineering-control/{word}-{ctx.item.run_id.hex[:8]}"
+        return await ctx.services.checkouts.plan(
+            ctx.item,
+            branch=branch,
+            toolchain=deliver.Toolchain(),
+            commit=opened[1],
+            base_branch=str(data["base_branch"]),
+            update=True,
+        )
+
+    async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
+        data = ctx.data
+        at, failure = Checkouts.read(commands)
+        if failure is not None or at is None:
+            verdict = failure.verdict if failure is not None else None
+            return Failed(
+                verdict.outcome if verdict else "checkout_failed",
+                (verdict.detail if verdict else None) or "The checkout gave no commit.",
+            )
+        opened = _pull_request(data)
+        number = opened[0] if opened else 0
+        base = str(data.get("base_branch") or "")
+        stays = f" Pull request #{number} stays open; nothing is merged."
+        read = deliver.update_read(commands)
+        if read is None:
+            ran = next((c for c in commands if c.get("name") == "update"), commands[-1])
+            return Failed(
+                "update_failed",
+                f"{base} could not be merged into pull request #{number}: {_tail(ran)}." + stays,
+            )
+        if read["state"] == "unrelated":
+            return Failed(
+                "update_failed",
+                f"{base} and pull request #{number} share no history: there is nothing to "
+                "merge them at." + stays,
+            )
+        onto = str(read["onto"])
+        if read["state"] == "current":
+            return Failed(
+                "not_behind",
+                f"Pull request #{number} already holds {base} as it is now ({onto[:12]}): "
+                "there is nothing to bring up to date, and GitHub does not merge it for "
+                "another reason." + stays,
+            )
+        conflicts = [str(path) for path in read["conflicts"]]
+        count = int(read["count"])
+        updates = [entry for entry in data.get("updates") or [] if isinstance(entry, dict)]
+        last = updates[-1] if updates else {}
+        entry = {**last, "sha": at, "onto": onto, "conflicts": count}
+        left: dict[str, Any] = {
+            # What is tested, scanned and collected next is what the pull request
+            # changes on top of the branch as it is now.
+            "base_sha": onto,
+            "head": str(read["head"]),
+            "update": {"from": at, "onto": onto, "conflicts": conflicts, "count": count},
+            "updates": [*updates[:-1], entry] if updates else [entry],
+        }
+        if read["state"] == "clean":
+            return Done(
+                "clean",
+                "merged_in",
+                f"{base} as it is now ({onto[:12]}) is merged into pull request #{number} "
+                f"({at[:12]}) in the run's sandbox; nothing conflicted.",
+                output={"onto": onto, "from": at, "conflicts": []},
+                data=left,
+            )
+        named = ", ".join(conflicts[:8]) + (f" and {count - 8} more" if count > 8 else "")
+        note = (
+            f"Pull request #{number} could not be merged: {base} has moved on, and both "
+            f"changed the same files. {base} as it is now ({onto[:12]}) was merged into "
+            f"this checkout, and git left {count} file{'s' if count != 1 else ''} with "
+            "both sides marked (<<<<<<<, =======, >>>>>>>):\n"
+            + "\n".join(f"- {path}" for path in conflicts)
+            + (f"\n- and {count - len(conflicts)} more" if count > len(conflicts) else "")
+            + "\nThe merge is not concluded: the platform commits what is left here."
+        )
+        return Done(
+            "conflicts",
+            "conflicts",
+            f"{base} as it is now ({onto[:12]}) and pull request #{number} both changed "
+            f"{count} file{'s' if count != 1 else ''}: {named}. They are left with both "
+            "sides marked, for an agent to resolve.",
+            output={"onto": onto, "from": at, "conflicts": conflicts},
+            data={**left, "notes": _noted(ctx, note)},
         )
 
 
@@ -799,7 +902,11 @@ class ScanSecrets:
 
     async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
         return Plan(
-            deliver.secrets_job(ctx.data["base_sha"]),
+            # A pull request being brought up to date holds a merge: what an agent wrote
+            # while resolving it is scanned with the rest.
+            deliver.secrets_job(
+                ctx.data["base_sha"], whole=isinstance(ctx.data.get("update"), dict)
+            ),
             egress="none",
             workspace=True,
             deadline_seconds=900,
@@ -1462,6 +1569,34 @@ def _changed_files(bundle: dict[str, Any]) -> list[ChangedFile] | None:
         return None
 
 
+async def _collected(ctx: Context) -> dict[str, Any] | None:
+    """The run's change as it was last collected. A flow may collect at more than one
+    task (the change, a repair, an update): the one that is the change as it stands is
+    the one whose commit the run names, and no other task's older collection."""
+    bundles = await ctx.outputs("change.collect")
+    head = (ctx.data.get("change") or {}).get("head")
+    mine = [bundle for bundle in bundles if head and bundle.get("head") == head]
+    if mine:
+        return mine[-1]
+    return bundles[-1] if bundles else None
+
+
+# How a line begins that git wrote where two sides of a merge met and nobody resolved it.
+_MARKERS: Final = (b"<<<<<<< ", b">>>>>>> ")
+
+
+def _still_marked(files: list[ChangedFile], conflicted: list[str]) -> list[str]:
+    """The files that were in conflict and still carry git's marks of it."""
+    wanted = set(conflicted)
+    return [
+        file.path
+        for file in files
+        if file.path in wanted
+        and file.content is not None
+        and any(line.startswith(_MARKERS) for line in file.content.splitlines())
+    ]
+
+
 async def without_asking_of(services: Services, data: dict[str, Any]) -> dict[str, Any]:
     """What the run's project lets the platform do without asking."""
     project = str(data.get("project") or "")
@@ -1735,6 +1870,10 @@ class Checks:
         gone = await _outside(ctx, number, sha, stands, outcome="merged")
         if gone is not None:
             return gone
+        if stands is not None and stands.conflicts and ctx.node.next.get("conflicts"):
+            # GitHub does not run a pull request's workflows while it conflicts, and
+            # what it checked could not be merged: there is nothing to wait for.
+            return _in_conflict(number, str(data.get("base_branch") or ""))
         try:
             checks = await github.checks(str(data["repository"]), sha)
         except GitHubAppError as error:
@@ -2107,8 +2246,7 @@ class Push:
         data = ctx.data
         found = _pull_request(data)
         github = ctx.services.github
-        bundles = await ctx.outputs("change.collect")
-        bundle = bundles[-1] if bundles else None
+        bundle = await _collected(ctx)
         if found is None or github is None or bundle is None:
             return Performed(
                 end=End("failed", "no_pull_request", "There is no repair to add to a pull request.")
@@ -2180,6 +2318,196 @@ class Push:
         )
 
 
+def _in_conflict(number: int, base: str) -> Performed:
+    """The run's pull request conflicts with the branch it is for. Where the flow leads
+    on from that, the run brings it up to date; where it does not, the run ends here."""
+    return Performed(
+        outcome="conflicts",
+        end=End(
+            "failed",
+            "conflicts",
+            f"Pull request #{number} conflicts with {base}: GitHub cannot merge it as it "
+            "stands. It is not merged and stays open.",
+        ),
+    )
+
+
+class Conflicts:
+    """Read how far the branch has moved on that the run's pull request conflicts with,
+    and count the update: a run brings its pull request up to date so many times and no
+    more. No model is asked."""
+
+    async def perform(self, ctx: Context) -> Performed:
+        data = ctx.data
+        found = _pull_request(data)
+        github = ctx.services.github
+        if found is None or github is None:
+            return Performed(
+                end=End("failed", "no_pull_request", "The run opened no pull request to update.")
+            )
+        number, sha = found
+        repository = str(data["repository"])
+        base = str(data.get("base_branch") or "")
+        stays = f" Pull request #{number} stays open; nothing is merged."
+        updates = [entry for entry in data.get("updates") or [] if isinstance(entry, dict)]
+        try:
+            rounds = max(
+                0, min(int(ctx.params.get("rounds", UPDATE_ROUNDS)), UPDATE_ROUNDS_CEILING)
+            )
+        except (TypeError, ValueError):
+            rounds = UPDATE_ROUNDS
+        if len(updates) >= rounds:
+            tried = (
+                f" It was brought up to date {len(updates)} "
+                f"time{'s' if len(updates) != 1 else ''}, which is as often as the flow "
+                "allows."
+                if updates
+                else ""
+            )
+            return Performed(
+                end=End(
+                    "failed",
+                    "conflicts",
+                    f"Pull request #{number} conflicts with {base}.{tried}{stays}",
+                )
+            )
+        try:
+            onto = await github.head_of(repository, base)
+            behind = await github.ahead(repository, sha, onto)
+        except GitHubAppError as error:
+            return Performed(
+                end=End(
+                    "failed",
+                    "conflicts",
+                    f"Pull request #{number} conflicts with {base}, and how far {base} "
+                    f"has moved on could not be read: {error}.{stays}",
+                )
+            )
+        commits = f"{behind} commit{'s' if behind != 1 else ''}"
+        return Performed(
+            outcome="read",
+            end=End(
+                "succeeded",
+                "behind",
+                f"Pull request #{number} conflicts with {base}, which has moved on by "
+                f"{commits} since ({onto[:12]}). It is brought up to date: update "
+                f"{len(updates) + 1} of at most {rounds}.",
+                data={
+                    "conflicts": {"sha": sha, "onto": onto, "behind": behind},
+                    "updates": [*updates, {"sha": sha, "onto": onto}],
+                },
+            ),
+        )
+
+
+class PushUpdate:
+    """Add the update to the pull request the run opened: one commit that merges the
+    branch it is for into it, as the run's sandbox merged it."""
+
+    async def perform(self, ctx: Context) -> Performed:
+        data = ctx.data
+        found = _pull_request(data)
+        github = ctx.services.github
+        bundle = await _collected(ctx)
+        update = data.get("update") if isinstance(data.get("update"), dict) else None
+        if found is None or github is None or bundle is None or update is None:
+            return Performed(
+                end=End("failed", "no_pull_request", "There is no update to add to a pull request.")
+            )
+        number, sha = found
+        base = str(data.get("base_branch") or "")
+        onto = str(update.get("onto") or "")
+        stays = f" Pull request #{number} stays open; nothing is merged."
+        if update.get("from") != sha or data.get("base_sha") != onto or bundle.get("base") != onto:
+            # It has to be the pull request as it stands, merged with the branch as it
+            # was fetched: anything else is not put on top of it.
+            return Performed(
+                end=End(
+                    "failed",
+                    "push_failed",
+                    "The update was not made on the pull request as it stands." + stays,
+                )
+            )
+        files = _changed_files(bundle)
+        if not files:
+            return Performed(
+                end=End("failed", "push_failed", "The collected update could not be read." + stays)
+            )
+        conflicted = [str(path) for path in update.get("conflicts") or []]
+        marked = _still_marked(files, conflicted)
+        if marked:
+            return Performed(
+                end=End(
+                    "failed",
+                    "push_failed",
+                    f"{', '.join(marked[:8])} still "
+                    f"{'carries' if len(marked) == 1 else 'carry'} the marks git left "
+                    f"where {base} and the pull request met: the conflict is not "
+                    "resolved, and nothing is added." + stays,
+                )
+            )
+        count = int(update.get("count") or len(conflicted))
+        branch = str(data["branch"])
+        resolved = (
+            f"Both had changed {count} file{'s' if count != 1 else ''}; the conflicts "
+            "are resolved in this commit:\n" + "\n".join(f"- {path}" for path in conflicted[:50])
+            if count
+            else "Nothing conflicted."
+        )
+        message = (
+            f"Merge {base} into {branch}\n\nPull request #{number} is brought up to date "
+            f"with {base} ({onto[:12]}). {resolved}"
+        )
+        try:
+            made = await github.push(
+                str(data["repository"]),
+                branch=branch,
+                parent=sha,
+                message=message,
+                files=files,
+                merged=onto,
+            )
+        except GitHubAppError as error:
+            return Performed(
+                end=End(
+                    "failed",
+                    "push_failed",
+                    f"The update could not be added to pull request #{number}: {error}." + stays,
+                )
+            )
+        opened = {**(data.get("pull_request") or {}), "sha": made}
+        item_id = await asyncio.to_thread(ctx.services.runs.item_of, ctx.item.run_id)
+        if ctx.services.backlog is not None and item_id is not None:
+            await asyncio.to_thread(
+                functools.partial(
+                    ctx.services.backlog.note_facts, item_id, {"pull_request": opened}
+                )
+            )
+        updates = [entry for entry in data.get("updates") or [] if isinstance(entry, dict)]
+        last = updates[-1] if updates else {}
+        how = (
+            f"with the conflicts in {count} file{'s' if count != 1 else ''} resolved"
+            if count
+            else "nothing conflicted"
+        )
+        return Performed(
+            outcome="ok",
+            end=End(
+                "succeeded",
+                "up_to_date",
+                f"Pull request #{number} holds {base} as it is now ({onto[:12]}), {how} "
+                f"({made[:12]}). GitHub's checks are waited for again.",
+                data={
+                    "pull_request": opened,
+                    # The checks of the new commit are waited for afresh.
+                    "checks": {"sha": made},
+                    "update": None,
+                    "updates": [*updates[:-1], {**last, "commit": made}] if updates else [],
+                },
+            ),
+        )
+
+
 class Merge:
     """Merge the pull request the run opened, as it stood when GitHub's checks passed it.
     Where the flow says so, it waits for the administrator's word first, unless the
@@ -2223,6 +2551,9 @@ class Merge:
                     "is not merged and stays open.",
                 )
             )
+        if stands is not None and stands.conflicts and ctx.node.next.get("conflicts"):
+            # The flow brings it up to date: nobody is asked about what cannot be merged.
+            return _in_conflict(number, str(base or ""))
         by_itself = (await without_asking_of(ctx.services, data)).get("merge_unasked")
         # What is not in order is never merged without a word, whatever the project
         # says: what nothing checked, what a person asked to be changed, what GitHub
@@ -2314,6 +2645,9 @@ class Merge:
         try:
             made = await github.merge(str(data["repository"]), number, sha=sha, method=method)
         except GitHubAppError as error:
+            if "conflict" in str(error).lower() and ctx.node.next.get("conflicts"):
+                # GitHub had not said so when the pull request was read: it says so now.
+                return _in_conflict(number, str(base or ""))
             return Performed(
                 end=End(
                     "failed",
@@ -3764,6 +4098,7 @@ class ProposeEnhancements:
 SANDBOX: Final[dict[str, SandboxTask]] = {
     "workspace.clone": Clone(),
     "workspace.install": Install(),
+    "workspace.update": Update(),
     "workspace.provide": Provide(),
     "check.tests": RunTests(),
     "check.secrets": ScanSecrets(),
@@ -3797,6 +4132,8 @@ PLATFORM: Final[dict[str, PlatformTask]] = {
     "github.rerun": Rerun(),
     "github.failed_check": FailedCheck(),
     "github.push": Push(),
+    "github.conflicts": Conflicts(),
+    "github.update": PushUpdate(),
     "github.merge": Merge(),
     "deploy.argocd": Deployed(),
     "staging.result": StagingResult(),

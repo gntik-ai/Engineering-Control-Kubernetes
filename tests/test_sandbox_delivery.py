@@ -153,6 +153,8 @@ class FakeGitHub:
         self.file_refused: tuple[int, str] | None = None
         # Where main is once a pull request is merged; None: where it was.
         self.after_merge: str | None = None
+        # How many commits the second of two compared commits has that the first lacks.
+        self.ahead_by = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -227,7 +229,7 @@ class FakeGitHub:
             # ``base...head``: the head holds the base where the test says it does.
             _base, head = path.rsplit("/", 1)[1].split("...")
             status = "ahead" if head in self.holding else "behind"
-            return httpx.Response(200, json={"status": status})
+            return httpx.Response(200, json={"status": status, "ahead_by": self.ahead_by})
         if path == f"/repos/{REPOSITORY}/issues/11":
             return httpx.Response(
                 200,

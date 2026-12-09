@@ -36,6 +36,25 @@ REPAIR: Final = (
     "and what you changed."
 )
 
+# What the agent is told that resolves what the run's pull request and the branch it is
+# for both changed. An instruction of the flow, like the others.
+RESOLVE: Final = (
+    "This run's pull request could not be merged: the branch it is for has moved on. "
+    "That branch as it is now was merged into the checkout. This run's notes name the "
+    "files both had changed; they carry both sides, as git marks a conflict.\n"
+    "- Resolve every conflict so that the file holds what the branch changed and what "
+    "this run's change is for. Read both sides and what each was for; do not simply "
+    "take one of them.\n"
+    "- Leave no conflict marker behind. Where a lock file or another generated file "
+    "conflicts, make it anew with the project's own tool instead of editing it.\n"
+    "- Do not run git merge, git rebase, git reset, git stash or git commit: the "
+    "platform commits what you leave, as the merge.\n"
+    "- Where you were handed tests that fail after the merge instead, make this run's "
+    "change work on the branch as it is now. Do not skip, disable or delete a test.\n"
+    "- Change what that needs and nothing else. Say in your summary how you resolved "
+    "each file."
+)
+
 
 def _published(*, bug: bool) -> list[dict[str, Any]]:
     """What follows the decision in the flows that fix or deliver: the pull request,
@@ -48,7 +67,12 @@ def _published(*, bug: bool) -> list[dict[str, Any]]:
     was no failure of the change. Still red: what failed is read, the run goes on from
     its pull request in a sandbox, an agent repairs it, an agent of the other
     subscription reads the repair, the tests and the scan run as before any change is
-    published, and the repair is added to the pull request as a commit of its own."""
+    published, and the repair is added to the pull request as a commit of its own.
+
+    In conflict with the branch it is for: that branch is merged into the pull request
+    in a sandbox. What both changed an agent resolves and an agent of the other
+    subscription reads; the tests and the scan run, and the merge is added to the pull
+    request as one commit. Its checks are then waited for again."""
     after: list[dict[str, Any]] = [
         {
             # Once the fix runs there: the script that showed the bug before, twice
@@ -69,7 +93,12 @@ def _published(*, bug: bool) -> list[dict[str, Any]]:
             "id": "checks",
             "task": "github.checks",
             "with": {"minutes": 60, "allow_none": True},
-            "next": {"passed": "merge", "failed": "rerun", "merged": "deployed"},
+            "next": {
+                "passed": "merge",
+                "failed": "rerun",
+                "merged": "deployed",
+                "conflicts": "behind",
+            },
         },
         {
             "id": "rerun",
@@ -104,6 +133,38 @@ def _published(*, bug: bool) -> list[dict[str, Any]]:
         {"id": "rescan", "task": "check.secrets", "next": {"ok": "rebundle"}},
         {"id": "rebundle", "task": "change.collect", "next": {"ok": "push"}},
         {"id": "push", "task": "github.push", "next": {"ok": "checks"}},
+        # In conflict with the branch it is for: brought up to date, as often as the
+        # flow allows. Nothing conflicted: installed, tested, scanned and added. Both
+        # changed the same files: an agent resolves them first and the other
+        # subscription reads it.
+        {"id": "behind", "task": "github.conflicts", "next": {"read": "update"}},
+        {
+            "id": "update",
+            "task": "workspace.update",
+            "next": {"clean": "install_updated", "conflicts": "resolve"},
+        },
+        {
+            "id": "resolve",
+            "task": "agent.change",
+            "with": {"instruction": RESOLVE, "providers": _PROVIDERS},
+            "next": {"done": "install_resolved"},
+        },
+        {"id": "install_resolved", "task": "workspace.install", "next": {"ok": "read_resolved"}},
+        {
+            "id": "read_resolved",
+            "task": "agent.review",
+            "with": {"other_than": "resolve"},
+            "next": {"pass": "verify_updated", "changes": "resolve"},
+        },
+        {"id": "install_updated", "task": "workspace.install", "next": {"ok": "verify_updated"}},
+        {
+            "id": "verify_updated",
+            "task": "check.tests",
+            "next": {"passed": "scan_updated", "failed": "scan_updated", "regression": "resolve"},
+        },
+        {"id": "scan_updated", "task": "check.secrets", "next": {"ok": "collect_updated"}},
+        {"id": "collect_updated", "task": "change.collect", "next": {"ok": "add_update"}},
+        {"id": "add_update", "task": "github.update", "next": {"ok": "checks"}},
         # Green: merged by the platform, by itself unless the project is set to ask or
         # something is not in order. What is no longer green at that moment goes back
         # to the checks.
@@ -111,7 +172,7 @@ def _published(*, bug: bool) -> list[dict[str, Any]]:
             "id": "merge",
             "task": "github.merge",
             "with": {"word": True},
-            "next": {"ok": "deployed", "changed": "checks"},
+            "next": {"ok": "deployed", "changed": "checks", "conflicts": "behind"},
         },
         {
             # Followed until it runs on staging. A project with no staging ends here, at

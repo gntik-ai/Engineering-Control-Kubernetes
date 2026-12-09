@@ -46,6 +46,10 @@ DEPLOY_MINUTES_CEILING: Final = 240
 # at most.
 REPAIR_ROUNDS: Final = 3
 REPAIR_ROUNDS_CEILING: Final = 5
+# How often a run brings its pull request up to date with the branch it is for, where
+# the two conflict: usually, and at most.
+UPDATE_ROUNDS: Final = 3
+UPDATE_ROUNDS_CEILING: Final = 5
 # What an item a flow produces can be, for the backlog to show and to sort by.
 ITEM_KINDS: Final = ("finding", "clean-up", "ui-finding", "ux-finding")
 # The tasks that report candidate findings, and the tasks that verify them.
@@ -120,6 +124,11 @@ class TaskType:
     # tested, scanned and collected as any change, and is covered by the decision that
     # opened the pull request.
     adds: bool = False
+    # It merges the branch the run's pull request is for into the checkout, without an
+    # agent: what is published after it is tested, scanned and collected again, and its
+    # pull request checked again. Where files conflict, what it leaves is not a change
+    # anyone has read.
+    updates: bool = False
     # The platform carries it out and tasks in a sandbox may follow it: the run goes on
     # in a sandbox from there.
     returns: bool = False
@@ -159,6 +168,7 @@ class TaskType:
             },
             "merges": self.merges,
             "adds": self.adds,
+            "updates": self.updates,
             "returns": self.returns,
             "loops": self.loops,
             "approval": self.approval,
@@ -451,6 +461,22 @@ _TASKS: Final = (
                 "repository's folder. None: the project's own, from the project's page.",
             ),
         ),
+    ),
+    TaskType(
+        "workspace.update",
+        "Workspace",
+        "Bring the pull request up to date",
+        "Clone the repository at the pull request the run opened, fetch the branch it "
+        "is for as it is now, and merge that branch in. Where nothing conflicts the "
+        "merge is done and goes by “clean”. Where both changed the same files they "
+        "are left with both sides marked and named in the run's notes, and it goes by "
+        "“conflicts”: an agent resolves them next. No agent takes part here, and "
+        "nothing reaches GitHub.",
+        "sandbox",
+        updates=True,
+        needs=("pull_request", "conflicts"),
+        produces=("checkout", "update"),
+        outcomes=("clean", "conflicts"),
     ),
     TaskType(
         "workspace.provide",
@@ -1224,12 +1250,14 @@ _TASKS: Final = (
         "opened (the repository's GitHub Actions, and what other services report), and "
         "go on by how they ended. No sandbox runs meanwhile and no agent takes part. A "
         "pull request somebody merged on GitHub meanwhile goes by “merged”, and the "
-        "run says how its checks stood; one that was closed ends the run.",
+        "run says how its checks stood; one that was closed ends the run. One that "
+        "conflicts with the branch it is for goes by “conflicts” where the flow leads "
+        "on from there: GitHub runs no workflows on it while it does.",
         "platform",
         checked=("passed",),
         needs=("pull_request",),
         produces=("checks",),
-        outcomes=("passed", "failed", "merged"),
+        outcomes=("passed", "failed", "merged", "conflicts"),
         params=(
             Param(
                 "minutes",
@@ -1298,20 +1326,61 @@ _TASKS: Final = (
         needs=("bundle", "pull_request", "failed_check"),
     ),
     TaskType(
+        "github.conflicts",
+        "GitHub",
+        "Read what it conflicts with",
+        "Where the run's pull request conflicts with the branch it is for: read how far "
+        "that branch has moved on, and count the update. The run then brings the pull "
+        "request up to date in a sandbox. No model is asked. When the updates are used "
+        "up the run ends and the pull request stays open.",
+        "platform",
+        returns=True,
+        needs=("pull_request",),
+        produces=("conflicts",),
+        outcomes=("read",),
+        params=(
+            Param(
+                "rounds",
+                "int",
+                UPDATE_ROUNDS,
+                "How often the run brings its pull request up to date before it ends "
+                "and leaves the pull request open.",
+                low=0,
+                high=UPDATE_ROUNDS_CEILING,
+            ),
+        ),
+    ),
+    TaskType(
+        "github.update",
+        "GitHub",
+        "Add the update to the pull request",
+        "The platform writes what the sandbox merged as one commit on the pull request "
+        "the run opened: a merge of the branch it is for into it, with the conflicts "
+        "resolved as the agent left them. A file that still carries git's marks of a "
+        "conflict stops it. No other branch is moved and nothing is merged into the "
+        "branch itself.",
+        "platform",
+        publishes=True,
+        adds=True,
+        needs=("bundle", "pull_request", "update"),
+    ),
+    TaskType(
         "github.merge",
         "GitHub",
         "Merge the pull request",
         "The platform merges the pull request the run opened into the branch it was "
         "opened against, as it stood when GitHub's checks passed it. The checks are read "
         "again at that moment: what is no longer green is not merged, and goes by "
-        "“changed” (back to Wait for GitHub's checks, where the flow leads there). A "
-        "pull request GitHub refuses to merge stays open and the run says why.",
+        "“changed” (back to Wait for GitHub's checks, where the flow leads there). "
+        "One that conflicts with that branch goes by “conflicts” where the flow leads "
+        "on from there, and is brought up to date. A pull request GitHub refuses to "
+        "merge for another reason stays open and the run says why.",
         "platform",
         publishes=True,
         merges=True,
         needs=("pull_request", "checks"),
         produces=("merge",),
-        outcomes=("ok", "changed"),
+        outcomes=("ok", "changed", "conflicts"),
         params=(
             Param(
                 "method",

@@ -605,6 +605,104 @@ def prepare_job(
     return _with_leftovers(commands)
 
 
+# How far back the two lines of history are fetched to find where they parted, before
+# everything is: most pull requests parted from their branch within the first.
+UPDATE_DEPTHS: Final = (50, 400, 3000)
+# How many of the files in conflict are named.
+CONFLICTS_KEPT: Final = 100
+
+_UPDATE: Final = r"""
+git config core.hooksPath /dev/null
+fetch() {
+  git -c core.hooksPath=/dev/null -c "http.extraHeader=Authorization: $AUTHORIZATION" fetch --quiet --no-tags "$@"
+}
+AT=$(git rev-parse HEAD) || exit 2
+REF="+refs/heads/$BASE:refs/remotes/origin/$BASE"
+parted=
+for depth in $DEPTHS; do
+  fetch --depth "$depth" origin "$REF" "$AT" || exit 2
+  if git merge-base HEAD "origin/$BASE" >/dev/null 2>&1; then parted=yes; break; fi
+done
+if [ -z "$parted" ]; then
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    fetch --unshallow origin "$REF" "$AT" || exit 2
+  fi
+  if ! git merge-base HEAD "origin/$BASE" >/dev/null 2>&1; then
+    echo "state unrelated"; exit 0
+  fi
+fi
+ONTO=$(git rev-parse "origin/$BASE") || exit 2
+echo "onto $ONTO"
+if git merge-base --is-ancestor "$ONTO" HEAD; then echo "state current"; exit 0; fi
+git merge --no-ff --no-commit "origin/$BASE" >"$RUN_DIR/update.log" 2>&1
+merged=$?
+unmerged=$(git -c core.quotePath=false diff --name-only --diff-filter=U)
+if [ -n "$unmerged" ]; then
+  echo "state conflicts"
+  echo "count $(printf '%s\n' "$unmerged" | grep -c .)"
+  printf '%s\n' "$unmerged" | sed -n "1,${KEPT}p" | sed 's/^/conflict /'
+elif [ "$merged" != 0 ]; then
+  echo "state failed"; tail -c 600 "$RUN_DIR/update.log"; exit 3
+else
+  git commit --quiet --no-edit -m "Merge $BASE into the pull request" || exit 3
+  echo "state clean"
+fi
+echo "head $(git rev-parse HEAD)"
+"""  # noqa: E501
+
+
+def update_job(prepared: dict[str, Any], *, base_branch: str, authorization: str) -> dict[str, Any]:
+    """Bring the pull request the checkout stands at up to date with the branch it is
+    for: after the checkout, both lines of history are fetched back to where they
+    parted, and the branch is merged in. Where nothing conflicts the merge is committed;
+    where files conflict they are left as git leaves them, with both sides marked, for
+    an agent to resolve. No agent takes part here and nothing is pushed."""
+    update = {
+        "name": "update",
+        "argv": ["bash", "-uc", _UPDATE],
+        "cwd": REPO,
+        "env": {
+            **IDENTITY,
+            "AUTHORIZATION": authorization,
+            "BASE": base_branch,
+            "RUN_DIR": RUN_DIR,
+            "DEPTHS": " ".join(str(depth) for depth in UPDATE_DEPTHS),
+            "KEPT": str(CONFLICTS_KEPT),
+            "GIT_TERMINAL_PROMPT": "0",
+        },
+        "timeout": 1200,
+        "echo": 20_000,
+    }
+    return {**prepared, "commands": [*prepared["commands"], update]}
+
+
+def update_read(commands: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What bringing the pull request up to date came to, as its sandbox said it: the
+    commit of the branch that was merged in, how it went, and the files in conflict.
+    None where it did not say."""
+    ran = next((c for c in commands if c.get("name") == "update"), None)
+    if ran is None or ran.get("exit_code") != 0:
+        return None
+    read: dict[str, Any] = {"state": "", "onto": "", "head": "", "count": 0, "conflicts": []}
+    for line in str(ran.get("stdout") or "").splitlines():
+        word, _, rest = line.partition(" ")
+        rest = rest.strip()
+        if word in ("state", "onto", "head") and rest:
+            read[word] = rest
+        elif word == "count" and rest.isdigit():
+            read["count"] = int(rest)
+        elif word == "conflict" and rest:
+            read["conflicts"].append(rest[:400])
+    if read["state"] not in ("clean", "conflicts", "current", "unrelated"):
+        return None
+    if read["state"] in ("clean", "conflicts") and (
+        not COMMIT.fullmatch(read["onto"]) or not COMMIT.fullmatch(read["head"])
+    ):
+        return None
+    read["count"] = max(read["count"], len(read["conflicts"]))
+    return read
+
+
 _NOTHING: Final = {"name": "nothing", "argv": ["true"], "cwd": WORKSPACE, "timeout": 30}
 
 
@@ -625,8 +723,30 @@ def tests_job(commands: tuple[Command, ...], *, after: bool = False) -> dict[str
     return _with_leftovers(_around_tests(listed, after=after) or [dict(_NOTHING)])
 
 
-def _secrets(base_sha: str) -> dict[str, Any]:
-    """The scan of what a change added for anything that looks like a credential."""
+# A merge is not shown by the log the scan reads: what was written while two sides were
+# brought together would pass unread. So where the checkout holds a merge of the branch,
+# what is scanned is everything it changes on top of that branch, as one commit that
+# exists for the scan alone.
+_SECRETS_OF_THE_WHOLE: Final = (
+    'WHOLE=$(git commit-tree "HEAD^{tree}" -p "$BASE" -m "What the change holds") || exit 2; '
+    "exec gitleaks git --no-banner --redact=100 --exit-code 23 "
+    '--log-opts "$BASE..$WHOLE" .'
+)
+
+
+def _secrets(base_sha: str, *, whole: bool = False) -> dict[str, Any]:
+    """The scan of what a change added for anything that looks like a credential. With
+    ``whole``, of everything the checkout changes on top of ``base_sha`` at once, a
+    merge included."""
+    if whole:
+        return {
+            "name": "secrets",
+            "argv": ["bash", "-uc", _SECRETS_OF_THE_WHOLE],
+            "cwd": REPO,
+            "env": {**IDENTITY, "BASE": base_sha},
+            "timeout": 600,
+            "allow_failure": True,
+        }
     return {
         "name": "secrets",
         "argv": [
@@ -646,8 +766,8 @@ def _secrets(base_sha: str) -> dict[str, Any]:
     }
 
 
-def secrets_job(base_sha: str) -> dict[str, Any]:
-    return {"commands": [_secrets(base_sha)]}
+def secrets_job(base_sha: str, *, whole: bool = False) -> dict[str, Any]:
+    return {"commands": [_secrets(base_sha, whole=whole)]}
 
 
 def _agent(provider: str, generation: int, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:

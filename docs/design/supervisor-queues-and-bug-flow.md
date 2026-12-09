@@ -1013,6 +1013,33 @@ Two tests in `tests/test_release.py` hold both, with a file written over 85 seco
 
 **Beside it.** The cancellation itself comes from Falcone's `real-stack` job, which lets one run wait and cancels the one that waited when another arrives. `queue: max` on that job, as Falcone's release workflow already has, ends it; without it the platform heals each case with one more run of the job.
 
+### Q15. A pull request in conflict is brought up to date by its run (built, 9 December)
+
+**What was asked.** Pull requests #2096 (#2094) and #2097 (#1056) were green and could not be merged: "GitHub answered 405: Pull Request has merge conflicts". Both runs ended there, and the pull requests stayed open. Asked on 9 December whether the flow should bring such a pull request up to date with `main`, the administrator said yes.
+
+**What was read.** Three bug fixes were opened within a minute on 5 December, and each merge moves `main` under the others; the more runs a queue merges, the more often this happens. Two things made it worse than it looked. GitHub does not run a pull request's workflows while it conflicts: both pull requests showed "All 4 checks passed" where the same pull request has 45 checks when it can be merged, so what was read as green had mostly not run. And GitHub works out whether a pull request can be merged only when it is asked: the run read "can be merged" and was refused a moment later.
+
+**Built (9 December).** Three tasks, in the flows that fix a bug or deliver an issue (`fix-bug`, `fix-bug-weighed`, `deliver-issue`):
+
+- **Read what it conflicts with** (`github.conflicts`, the platform's own). Reads how far the branch has moved on since the pull request, and counts the update: a run brings its pull request up to date three times (a setting of the task, at most five) and then ends with the pull request open. No model is asked.
+- **Bring the pull request up to date** (`workspace.update`, in a sandbox, no agent). Clones at the pull request, fetches both lines of history back to where they parted (50 commits, then 400, then 3,000, then everything), and merges the branch in. Nothing conflicts: the merge is done, "clean". Both changed the same files: they are left as git leaves them, with both sides marked, named in the run's notes, "conflicts".
+- **Add the update to the pull request** (`github.update`, the platform's own). One commit on the pull request whose parents are the pull request as it stood and the branch as it was fetched: a merge, made through GitHub's API from the files' contents like every commit of the platform's. Its files are what the pull request changes on top of the branch as it is now, so nothing of the branch's own is rewritten and nothing a sandbox produced is pushed. A file that was in conflict and still carries git's marks stops it.
+
+Between them, as before any change is published:
+
+- **Where files conflict** an agent resolves them (`resolve`, with an instruction of the flow: keep what the branch changed and what the change is for, make a lock file anew instead of editing it, no `git merge` or `git commit` of its own), the project is installed again, and an agent of the other subscription reads the result (`read_resolved`). Then the tests, the scan and the collection.
+- **Where nothing conflicts** no agent is asked: installed, tested, scanned, collected, added. A merge git made by itself is nobody's change; that it still works is what the tests say.
+- **Tests that fail after the merge and did not before** lead to the same agent, which is told to make the change work on the branch as it is now.
+- **Afterwards** GitHub's checks are waited for again on the new commit, and what is green is merged as ever.
+
+**Where it starts.** At the merge, where GitHub says the pull request conflicts or refuses it for that; and already at the checks, since nothing GitHub would run on a pull request in conflict is worth waiting for. Both lead on only in a flow that says where to: a flow of the administrator's own that names nothing for "conflicts" asks about the pull request or ends as it did before.
+
+**The rules of a flow.** What "Bring the pull request up to date" leaves is tested, scanned and collected again before anything adds it to a pull request, and what it leaves in conflict has to be read by the other subscription as well: a flow that leads "conflicts" straight to the tests is refused (`publish_reviewed`). Where a flow collects at more than one task, what is added is the collection of the change as it stands, not the last task's older one.
+
+**What it does not do.** It does not rebase and never rewrites the pull request's branch: one commit is added, and GitHub refuses it if the branch moved meanwhile. It does not touch a pull request somebody else's commits are on (the run ends at "moved", as before). It does not bring a pull request up to date that only lags behind without conflicting: GitHub merges that as it is.
+
+**Tests.** `tests/test_update_job.py` runs the sandbox's job against repositories made for it, as shallow as a run's checkout: a clean merge, a conflict resolved and committed as the platform commits an agent's work, history fetched further back until the two lines meet, a pull request that holds the branch already. `tests/test_pull_request_update.py` follows a run from the conflict to the merge, with and without an agent, and what stops it.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |

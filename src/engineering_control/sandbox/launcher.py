@@ -421,10 +421,12 @@ class Launcher:
                             item.run_id, outcome=end.outcome, detail=end.detail
                         )
                     )
-                    if item.run_data.get("repairs") and item.run_id not in self._let_go:
-                        # A run that repaired its pull request cloned it anew. While it
-                        # waits for GitHub it needs nothing of that: its volume is let
-                        # go, once, and a later repair clones again.
+                    again = item.run_data.get("repairs") or item.run_data.get("updates")
+                    if again and item.run_id not in self._let_go:
+                        # A run that repaired its pull request, or brought it up to
+                        # date, cloned it anew. While it waits for GitHub it needs
+                        # nothing of that: its volume is let go, once, and a later
+                        # repair clones again.
                         self._let_go.add(item.run_id)
                         await self._release_workspace(item)
             elif end.wait is not None:

@@ -205,27 +205,33 @@ class Checkouts:
         base_branch: str | None = None,
         history: int = 0,
         parent: bool = False,
+        update: bool = False,
     ) -> Plan:
+        """With ``update``, the branch the checkout is for is then fetched as it is now
+        and merged into it, with the same token."""
         if self.github is None:
             raise GitHubAppError("The GitHub App is not configured, so nothing can be checked out")
         data = item.run_data
         token = await self.github.repository_token(data["repository"], {"contents": "read"})
         self._tokens[item.step_id] = token
         basic = base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii")
-        return Plan(
-            deliver.prepare_job(
-                repository=data["repository"],
-                base_branch=base_branch or data["base_branch"],
-                branch=branch,
-                authorization=f"Basic {basic}",
-                toolchain=toolchain,
-                commit=commit if commit and len(commit) == 40 else None,
-                history=history,
-                parent=parent,
-            ),
-            workspace=True,
-            deadline_seconds=3600,
+        job = deliver.prepare_job(
+            repository=data["repository"],
+            base_branch=base_branch or data["base_branch"],
+            branch=branch,
+            authorization=f"Basic {basic}",
+            toolchain=toolchain,
+            commit=commit if commit and len(commit) == 40 else None,
+            history=history,
+            parent=parent,
         )
+        if update:
+            job = deliver.update_job(
+                job,
+                base_branch=base_branch or data["base_branch"],
+                authorization=f"Basic {basic}",
+            )
+        return Plan(job, workspace=True, deadline_seconds=3600)
 
     async def ended(self, item: StepWork) -> None:
         token = self._tokens.pop(item.step_id, None)

@@ -266,6 +266,10 @@ def _publishing(document: Document, nodes: dict[str, Node], found: list[Problem]
             continue
         if task.writes:
             unreviewed = untested = unscanned = uncollected = undecided = unchecked = True
+        if task.updates:
+            # The branch was merged in: what was read stays read, and the whole is
+            # tested, scanned and collected again before it is added.
+            untested = unscanned = uncollected = unchecked = True
         if task.merges and unchecked:
             say(
                 "merge_checked",
@@ -336,7 +340,9 @@ def _publishing(document: Document, nodes: dict[str, Node], found: list[Problem]
                 todo.append(
                     (
                         target,
-                        unreviewed and outcome not in task.reviewed,
+                        # Files left in conflict are a change nobody has read.
+                        (unreviewed or (task.updates and outcome == "conflicts"))
+                        and outcome not in task.reviewed,
                         untested and outcome not in task.tested,
                         unscanned and outcome not in task.scanned,
                         uncollected,

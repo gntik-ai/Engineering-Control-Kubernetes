@@ -167,6 +167,9 @@ STAGE_OF_OUTCOME: Final = {
     "rerun": "C",
     "pushed": "C",
     "push_failed": "C",
+    "conflicts": "C",
+    "behind": "C",
+    "up_to_date": "C",
     "publish_failed": "C",
     "merged": "C",
     "not_merged": "C",
@@ -193,6 +196,9 @@ NOT_AS_HOPED: Final = frozenset(
         "checks_unreadable",
         "push_failed",
         "publish_failed",
+        # The run brings it up to date where its flow says so; it is still not what
+        # was hoped for.
+        "conflicts",
         "not_merged",
         "merge_refused",
         # Somebody merged the pull request on GitHub, or it holds commits of theirs, or

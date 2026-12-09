@@ -132,6 +132,7 @@ def simulate(
         return ends("invalid", f"The flow starts at {node.id}, which only chooses a way.")
     last = "The flow ends."
     repaired = 0
+    updated = 0
     while True:
         while node is not None:
             if len(steps) >= MAX_STEPS:
@@ -250,6 +251,8 @@ def simulate(
                 )
             elif task.merges:
                 last = "The pull request is merged."
+            elif node.task == "github.update":
+                last = "The pull request is brought up to date with the branch it is for."
             elif task.adds:
                 last = "The repair is added to the pull request."
             elif task.publishes:
@@ -266,6 +269,8 @@ def simulate(
                 last = (
                     "GitHub's checks pass on the pull request."
                     if outcome == "passed"
+                    else "The pull request conflicts with the branch it is for."
+                    if outcome == "conflicts"
                     else "GitHub's checks fail on the pull request."
                 )
             elif node.task == "github.rerun":
@@ -287,6 +292,19 @@ def simulate(
                 repaired += 1
                 note = "The failing jobs' logs are read and left for the agent that repairs."
                 last = "What failed on the pull request is read."
+            elif node.task == "github.conflicts":
+                allowed = int(node.params.get("rounds", task.defaults().get("rounds") or 0))
+                if updated >= allowed:
+                    step(node, outcome, assumed, note="The updates the flow allows are used up.")
+                    return ends(
+                        "failed",
+                        f"The pull request conflicts again after {updated} "
+                        f"update{'s' if updated != 1 else ''}: the run stops, and the pull "
+                        "request stays open.",
+                    )
+                updated += 1
+                note = "How far the branch has moved on is read; no model is asked."
+                last = "The pull request is to be brought up to date."
             elif node.task == "findings.propose":
                 last = "Confirmed findings are proposed to the backlog."
             elif node.task == "proposals.propose":

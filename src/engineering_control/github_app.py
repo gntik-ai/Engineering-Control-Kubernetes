@@ -901,14 +901,25 @@ class GitHubApp:
             page += 1
 
     async def _commit(
-        self, full_name: str, token: str, parent: str, message: str, files: list[ChangedFile]
+        self,
+        full_name: str,
+        token: str,
+        parent: str,
+        message: str,
+        files: list[ChangedFile],
+        *,
+        merged: str | None = None,
     ) -> dict[str, Any]:
         """Make one commit of the files on top of ``parent``, through GitHub's API from
-        the files' contents. No branch is moved by it."""
+        the files' contents. No branch is moved by it.
+
+        With ``merged``, the commit merges that commit into ``parent``: it has both as
+        its parents, and the files are what differs from ``merged``, so that everything
+        else is as ``merged`` has it."""
         repository = f"/repos/{full_name}"
         missing = f"{full_name} no longer has what the change was made on"
         base = await self._request(
-            "GET", f"{repository}/git/commits/{parent}", token=token, not_found=missing
+            "GET", f"{repository}/git/commits/{merged or parent}", token=token, not_found=missing
         )
         entries: list[dict[str, Any]] = []
         for file in files:
@@ -940,23 +951,40 @@ class GitHubApp:
             f"{repository}/git/commits",
             token=token,
             not_found=missing,
-            json={"message": message, "tree": tree["sha"], "parents": [parent]},
+            json={
+                "message": message,
+                "tree": tree["sha"],
+                "parents": [parent, merged] if merged else [parent],
+            },
         )
         if not isinstance(made, dict) or not COMMIT.fullmatch(str(made.get("sha") or "")):
             raise GitHubAppError("GitHub did not say which commit it made")
         return made
 
     async def push(
-        self, full_name: str, *, branch: str, parent: str, message: str, files: list[ChangedFile]
+        self,
+        full_name: str,
+        *,
+        branch: str,
+        parent: str,
+        message: str,
+        files: list[ChangedFile],
+        merged: str | None = None,
     ) -> str:
         """Add one commit to a branch the platform made, on top of ``parent``, and move
         the branch to it. GitHub refuses when the branch is no longer at ``parent``:
-        nothing anyone else pushed is overwritten. Returns the commit."""
+        nothing anyone else pushed is overwritten. Returns the commit.
+
+        With ``merged``, the commit brings the branch up to date with that commit: a
+        merge of it into ``parent``, whose files are what the branch changes on top of
+        it."""
         if not files or not COMMIT.fullmatch(parent) or not BRANCH.fullmatch(branch):
             raise GitHubAppError("There is no change to push")
+        if merged is not None and (not COMMIT.fullmatch(merged) or merged == parent):
+            raise GitHubAppError("That is not a commit the branch can be brought up to")
         token = await self.repository_token(full_name, {"contents": "write"})
         try:
-            commit = await self._commit(full_name, token, parent, message, files)
+            commit = await self._commit(full_name, token, parent, message, files, merged=merged)
             await self._request(
                 "PATCH",
                 f"/repos/{full_name}/git/refs/heads/{branch}",
@@ -1519,6 +1547,29 @@ class GitHubApp:
         if not isinstance(merged, dict) or merged.get("merged") is not True:
             raise GitHubAppError("GitHub did not say that the pull request is merged")
         return str(made or "")
+
+    async def ahead(self, full_name: str, of: str, commit: str) -> int:
+        """How many commits ``commit`` has that ``of`` does not: how far a branch has
+        moved on since a pull request for it was last brought up to it."""
+        if not COMMIT.fullmatch(of) or not COMMIT.fullmatch(commit):
+            raise GitHubAppError("That is not a commit")
+        if of == commit:
+            return 0
+        token = await self.repository_token(full_name, {"contents": "read"})
+        try:
+            compared = await self._request(
+                "GET",
+                f"/repos/{full_name}/compare/{of}...{commit}",
+                token=token,
+                not_found=f"{full_name} does not have both commits {of[:8]} and {commit[:8]}",
+                params={"per_page": 1},
+            )
+        finally:
+            await self.revoke(token)
+        try:
+            return max(0, int(compared.get("ahead_by") or 0)) if isinstance(compared, dict) else 0
+        except (TypeError, ValueError):
+            return 0
 
     async def holds(self, full_name: str, commit: str, within: str) -> bool:
         """Whether ``within`` holds ``commit``: it is that commit, or comes after it on
