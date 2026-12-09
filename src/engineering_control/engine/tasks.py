@@ -2553,21 +2553,32 @@ class Deployed:
                         data={"deployment": done, "staging": {**staged, "said": argo.said(read)}},
                     ),
                 )
-            if kept.get("pinned") and not would and release is not None:
-                # It runs what was merged, and what deploys staging names something else
-                # again: the next synchronization would take it back.
-                gone = await self._replaced(github, release, kept["pinned"], target)
-                if gone is not None:
+            if not would and release is not None:
+                # It runs what was merged, and what deploys staging does not name it:
+                # the next synchronization would take it back.
+
+                def unkept(outcome: str, said: str) -> Performed:
                     return Performed(
                         end=End(
                             "failed",
-                            "not_pinned",
+                            outcome,
                             f"{merged} {name} runs {read.get('version')}, which holds it, "
-                            f"and it will not stay there: {gone} Nothing is rolled back; "
+                            f"and it will not stay there: {said} Nothing is rolled back; "
                             "the bug's issue stands as the merge left it.",
-                            data={"deployment": {**kept, "said": gone, "stands": "not_pinned"}},
+                            data={"deployment": {**kept, "said": said, "stands": outcome}},
                         )
                     )
+
+                if not kept.get("pinned"):
+                    # Its version is written there as after a merge. The build that made
+                    # it is found among the workflow's runs before one is asked for.
+                    return await self._release(
+                        ctx, kept, release, number, made, target, name, runs, waiting, unkept
+                    )
+                # What the platform wrote there is gone again.
+                gone = await self._replaced(github, release, kept["pinned"], target)
+                if gone is not None:
+                    return unkept("not_pinned", gone)
             if health == "Degraded":
                 first = float(kept.setdefault("degraded", now))
                 parts = "; ".join(read.get("unhealthy") or []) or "Argo CD names no part"

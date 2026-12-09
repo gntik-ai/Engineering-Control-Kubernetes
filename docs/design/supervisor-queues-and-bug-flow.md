@@ -1000,6 +1000,11 @@ Two things then kept it from being "deployed", neither of them in the platform:
 
 Two tests in `tests/test_release.py` hold both, with a file written over 85 seconds after the platform's commit.
 
+**The day after (9 December).** The keeper had taken the run up a second time on the 8th: staging ran the merge, Argo CD's operation still ran, and the run waited its two hours and ended as `not_deployed`; the inbox asks since. Two things were read from it:
+
+- **Why the synchronization does not end.** The External Secrets operator's pod is "Running" (24 days), and every ExternalSecret of the namespace, each with an interval of one hour, was last refreshed on 23 November at 12:27: the operator reconciles nothing. The two hook ExternalSecrets made on the 8th therefore never get a status. Restarting the operator's deployment is the administrator's; they also let the image updater accept `git-` tags on the 9th.
+- **A gap of the platform's.** Taken up again, the run had no record of a written version, saw that staging runs the merge, and only waited: it never looked whether what deploys staging names that version. *Closed:* where staging runs the merge and what it would install does not hold it, the version is written there as after a merge. The build that made it is found among the workflow's runs before one is asked for, and nothing is synchronized where what runs is already what is named. What cannot be written then ends the run with "…runs X, which holds it, and it will not stay there: …" (`test_what_runs_the_merge_unnamed_where_staging_deploys_from_is_written_there`).
+
 **Beside it.** The cancellation itself comes from Falcone's `real-stack` job, which lets one run wait and cancels the one that waited when another arrives. `queue: max` on that job, as Falcone's release workflow already has, ends it; without it the platform heals each case with one more run of the job.
 
 ## Order, and what each phase needs from the administrator

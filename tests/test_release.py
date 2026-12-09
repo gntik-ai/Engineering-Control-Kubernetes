@@ -719,6 +719,34 @@ async def test_a_version_written_over_after_it_was_synchronized_is_said_too(worl
 
 
 @pytest.mark.asyncio
+async def test_what_runs_the_merge_unnamed_where_staging_deploys_from_is_written_there(
+    world: Any,
+) -> None:
+    fake = await _releasing(world)
+    hub = world.hub
+    hub.workflow_runs = [_built("completed", "success")]
+    # Staging runs the merge already, and what deploys it names the version from before:
+    # so a run stands that is taken up after another writer put the old version back.
+    fake.runs, fake.sync = AFTER, "OutOfSync"
+    run = await _merged(world, _bug_flow())
+    written = world.run(run["id"])
+    assert (written["state"], _deployment(world, run)["stands"]) == ("running", "pinning")
+    assert written["detail"] == (
+        f"fffffff is built. sha-fffffff was written to {WHERE} in 2 places (99999999)."
+    )
+    # The build that made it was found among the workflow's runs: none was asked for.
+    assert hub.dispatched == [] and len(hub.file_writes) == 1
+    assert hub.files[f"{CHARTS}:{FILE}"] == VALUES.replace(BEFORE, AFTER)
+    # Argo CD reads it: what runs is what it would install, and nothing is left to do.
+    fake.would, fake.sync = AFTER, "Synced"
+    await world.launcher.tick()
+    there = _deployment(world, run)
+    assert there["result"] == "deployed" and there["version"] == AFTER
+    assert fake.synced == [] and len(hub.file_writes) == 1
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
 async def test_a_merge_that_did_not_reach_staging_is_taken_up_where_the_project_releases(
     world: Any,
 ) -> None:
