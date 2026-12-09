@@ -149,9 +149,10 @@ def test_three_tasks_of_the_platforms_own_follow_a_red_check() -> None:
     # Since then a merge followed to staging is left for a sandbox as well, by a bug's flow.
     assert [task.key for task in TASKS.values() if task.returns] == [
         "github.failed_check",
+        "github.conflicts",
         "deploy.argocd",
     ]
-    assert [task.key for task in TASKS.values() if task.adds] == ["github.push"]
+    assert [task.key for task in TASKS.values() if task.adds] == ["github.push", "github.update"]
     clone = TASKS["workspace.clone"]
     assert clone.params[-1].name == "at" and clone.params[-1].choices == ("branch", "pull_request")
     merge = TASKS["github.merge"]
@@ -167,7 +168,12 @@ def test_the_flows_that_fix_or_deliver_repair_what_is_red_and_others_may() -> No
         assert validate.problems(flow) == [], key
         by_id = {node.id: node for node in flow.nodes}
         assert by_id["publish"].next == {"ok": "checks"}
-        assert by_id["checks"].next == {"passed": "merge", "failed": "rerun", "merged": "deployed"}
+        assert by_id["checks"].next == {
+            "passed": "merge",
+            "failed": "rerun",
+            "merged": "deployed",
+            "conflicts": "behind",
+        }
         assert by_id["checks"].params == {"minutes": 60, "allow_none": True}
         assert by_id["rerun"].next == {"again": "checks", "no": "failed_check"}
         assert by_id["failed_check"].next == {"read": "restore"}

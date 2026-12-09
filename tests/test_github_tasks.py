@@ -117,7 +117,7 @@ def test_two_tasks_of_the_platforms_own_wait_for_the_checks_and_merge() -> None:
         assert task.where == "platform" and task.group == "GitHub"
         assert not (task.account or task.writes or task.approval) and task.prompt is None
     assert (checks.outcomes, checks.checked, checks.publishes) == (
-        ("passed", "failed", "merged"),
+        ("passed", "failed", "merged", "conflicts"),
         ("passed",),
         False,
     )

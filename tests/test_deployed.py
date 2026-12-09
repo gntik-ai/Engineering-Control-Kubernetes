@@ -235,7 +235,7 @@ def test_three_tasks_follow_the_merge() -> None:
         flow = BUILTIN[key]
         assert validate.problems(flow) == [], key
         nodes = {node.id: node for node in flow.nodes}
-        assert nodes["merge"].next == {"ok": "deployed", "changed": "checks"}
+        assert nodes["merge"].next == {"ok": "deployed", "changed": "checks", "conflicts": "behind"}
         if key == "deliver-issue":
             # An enhancement ends at its deployment: nothing is checked on staging yet.
             assert nodes["deployed"].next == {} and "recheck" not in nodes

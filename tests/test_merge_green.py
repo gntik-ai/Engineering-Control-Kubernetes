@@ -20,6 +20,7 @@ from engineering_control.dashboard.without_asking import DEFAULTS, WithoutAsking
 from engineering_control.engine import validate
 from engineering_control.engine.builtin import BUILTIN
 from engineering_control.engine.document import parse
+from engineering_control.engine.records import FlowRecords
 from engineering_control.engine.tasks import FOLLOWED, TASKS
 from engineering_control.sandbox.queues import Budgets, Queues
 from engineering_control.supervisor.service import toolbox_from
@@ -72,14 +73,19 @@ def test_merging_what_is_green_is_on_where_nothing_was_said() -> None:
         "follow_unasked": False,
     }
     merge, checks = TASKS["github.merge"], TASKS["github.checks"]
-    assert merge.outcomes == ("ok", "changed") and checks.outcomes == ("passed", "failed", "merged")
+    assert merge.outcomes == ("ok", "changed", "conflicts")
+    assert checks.outcomes == ("passed", "failed", "merged", "conflicts")
     # The platform's own flows that open a pull request: red at the moment of merging
     # leads back to the checks, and a pull request merged meanwhile goes on to staging.
     for key in ("deliver-issue", "fix-bug", "fix-bug-weighed"):
         nodes = {node.id: node for node in BUILTIN[key].nodes}
         assert nodes["publish"].next == {"ok": "checks"}, key
         assert nodes["checks"].next["merged"] == "deployed", key
-        assert nodes["merge"].next == {"ok": "deployed", "changed": "checks"}, key
+        assert nodes["merge"].next == {
+            "ok": "deployed",
+            "changed": "checks",
+            "conflicts": "behind",
+        }, key
         assert nodes["merge"].params.get("word") is True, key
 
 
@@ -190,7 +196,6 @@ async def test_checks_that_run_again_at_the_moment_of_merging_are_waited_for(wor
     ("stands", "reviews", "why"),
     [
         ({"draft": True}, [], "it is a draft"),
-        ({"mergeable": False}, [], "it conflicts with main"),
         (
             {},
             [
@@ -217,6 +222,33 @@ async def test_what_is_not_in_order_waits_for_a_word_though_it_is_green(
         f"{why}. Merge it into main, or leave it open."
     )
     assert hub.merged == []
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_conflict_waits_for_a_word_where_the_flow_names_no_way_on(world: Any) -> None:  # noqa: F811
+    # The platform's own flows bring a pull request in conflict up to date (see
+    # ``test_pull_request_update``). A flow that names nothing for it asks, as before.
+    raw = copy.deepcopy(BUILTIN["deliver-issue"].as_dict())
+    ids = [task["id"] for task in raw["tasks"]]
+    update = ids[ids.index("behind") : ids.index("add_update") + 1]
+    raw["tasks"] = [task for task in raw["tasks"] if task["id"] not in update]
+    for task in raw["tasks"]:
+        if task["id"] in ("checks", "merge"):
+            del task["next"]["conflicts"]
+    assert validate.problems(parse(raw)) == []
+    flows = FlowRecords(world.sessions)
+    flows.save_draft("deliver-issue", raw)
+    flows.publish("deliver-issue")
+    hub = world.hub
+    hub.check_runs, hub.pull_state = GREEN, {"mergeable": False}
+    run = await _published(world)
+    assert (run["state"], run["outcome"]) == ("waiting", "checks_passed")
+    assert run["detail"] == (
+        "All 2 checks of GitHub's passed on pull request #77. It is not merged by itself: "
+        "it conflicts with main. Merge it into main, or leave it open."
+    )
+    assert hub.merged == [] and hub.pushed == []
     await world.github.aclose()
 
 

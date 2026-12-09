@@ -1038,7 +1038,7 @@ Between them, as before any change is published:
 
 **What it does not do.** It does not rebase and never rewrites the pull request's branch: one commit is added, and GitHub refuses it if the branch moved meanwhile. It does not touch a pull request somebody else's commits are on (the run ends at "moved", as before). It does not bring a pull request up to date that only lags behind without conflicting: GitHub merges that as it is.
 
-**Tests.** `tests/test_update_job.py` runs the sandbox's job against repositories made for it, as shallow as a run's checkout: a clean merge, a conflict resolved and committed as the platform commits an agent's work, history fetched further back until the two lines meet, a pull request that holds the branch already. `tests/test_pull_request_update.py` follows a run from the conflict to the merge, with and without an agent, and what stops it.
+**Tests.** `tests/test_update_job.py` runs the sandbox's job against repositories made for it, as shallow as a run's checkout: a clean merge, a conflict resolved and committed as the platform commits an agent's work, history fetched further back until the two lines meet, a pull request that holds the branch already. `tests/test_pull_request_update.py` follows a run from the conflict to the merge, with and without an agent, and what stops it. `tests/test_merge_green.py` keeps a flow that names nothing for "conflicts": its run asks about the pull request, as before.
 
 ## Order, and what each phase needs from the administrator
 
