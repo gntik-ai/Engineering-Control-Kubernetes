@@ -27,6 +27,7 @@ from engineering_control.dashboard.project_records import ProjectConflict, Proje
 from engineering_control.db.models import (
     ProjectConnection,
     ProjectRecord,
+    ReviewEvidenceJob,
     ReviewFlowRun,
     SandboxRun,
     SandboxStep,
@@ -257,6 +258,20 @@ class Operations:
             .order_by(rows.c.at.desc(), rows.c.id)
             .limit(30)
         )
+        found = session.execute(query).all()
+        # A review of related work says itself why it stands: the inbox says it too.
+        why = {
+            run_id: " ".join(str(said or "").split())
+            for run_id, said in session.execute(
+                select(
+                    ReviewEvidenceJob.run_id, ReviewEvidenceJob.result["detail"].as_string()
+                ).where(
+                    ReviewEvidenceJob.run_id.in_(
+                        [key for _pid, key, source, *_rest in found if source == "review"]
+                    )
+                )
+            )
+        }
         return [
             SupervisorIncident(
                 kind=kind,
@@ -271,11 +286,10 @@ class Operations:
                     "status": status,
                     "url": destination(project, action),
                     "needs": "administrator",
+                    **({"why": why[key][:600]} if why.get(key) else {}),
                 },
             )
-            for pid, key, source, action, title, status, reference, project in session.execute(
-                query
-            )
+            for pid, key, source, action, title, status, reference, project in found
         ]
 
     @staticmethod
@@ -690,6 +704,11 @@ class Operations:
                         "run_id": str(incident.run_id) if incident.run_id else None,
                         "queue_id": (incident.facts or {}).get("queue_id"),
                         "diagnosis": incident.diagnosis,
+                        # A review that needs a look: where it is, and why it stands.
+                        "url": (incident.facts or {}).get("url")
+                        if incident.kind == "review_attention"
+                        else None,
+                        "reason": (incident.facts or {}).get("why"),
                     }
                 )
             return entries

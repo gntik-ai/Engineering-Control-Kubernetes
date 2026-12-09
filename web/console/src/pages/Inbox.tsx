@@ -144,6 +144,18 @@ function shown(entry: InboxEntry): Shown {
         href: entry.project ? projectSettingsUrl(entry.project) : `${BASE}/projects`,
       };
     case 'incident':
+      if (entry.url) {
+        // A review that stands: it says why itself, and leaves the list by itself.
+        return {
+          icon: CircleAlert,
+          tone: 'warning',
+          label: 'Stands still',
+          title: entry.detail ?? 'A review stands still',
+          detail: `${entry.reason ?? 'The review does not go on as it stands.'} It leaves this list by itself when the review goes on or ends.`,
+          action: 'Open the review',
+          href: entry.url,
+        };
+      }
       return {
         icon: CircleAlert,
         tone: 'destructive',

@@ -758,6 +758,8 @@ export interface InboxEntry {
   /** For trouble with the work that is left to the administrator. */
   incident_id?: string;
   diagnosis?: string | null;
+  /** For a review that stands still: its page in the console. Why is in `reason`. */
+  url?: string | null;
   /** For something the supervisor proposed: what it is, why, and why it waits. */
   action_id?: string;
   arguments?: Record<string, unknown>;

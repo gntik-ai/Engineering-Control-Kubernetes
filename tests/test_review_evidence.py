@@ -29,6 +29,7 @@ from engineering_control.engine.builtin import BUILTIN
 from engineering_control.engine.document import parse
 from engineering_control.engine.validate import errors
 from engineering_control.models.service import ModelError, Question, Reply
+from engineering_control.supervisor.operations import Operations
 from tests.test_automatic_planning import post
 from tests.test_dashboard_web import _authenticated_client
 from tests.test_project_coverage import seed
@@ -307,11 +308,41 @@ def test_project_hold_and_interrupted_provider_do_not_retry(tmp_path: Path) -> N
         with repo.sessions.begin() as db:
             j = db.get_one(ReviewEvidenceJob, run)
             assert j.state == "held" and not j.reserved
+            # It says which limit, how much is short, and that it goes on by itself.
+            needs = j.result["held_needs"]
+            assert j.result["held_for"] == "project" and needs > 1
+            assert j.result["detail"] == (
+                "The project's review tokens are used up: 1 are left and the next question "
+                f"holds {needs:,}. Raise the limit under Reviews, Settings: the review goes "
+                "on by itself then."
+            )
             b = db.get_one(ProjectReviewBudget, data["project"])
             assert b.required is None
-            b.token_limit = 30000
+        # Told to the administrator with the reason, and where the review is.
+        with repo.sessions.begin() as db:
+            for incident in Operations._reviews(db, datetime.now(UTC)):  # noqa: SLF001
+                db.add(incident)
+        (entry,) = [e for e in repo.operations.inbox() if e["kind"] == "incident"]
+        assert entry["detail"] == "Review related work in falcone: held"
+        assert entry["url"] == "/console/workspace/falcone/reviews/related-work"
+        assert entry["reason"].startswith("The project's review tokens are used up: 1 are left")
+        # Nothing is tried while the project has no room, also where it is resumed by hand.
+        assert review_evidence.next_job(repo.sessions) is None
         review_evidence.control(repo.sessions, "falcone", run, "resume")
+        assert review_evidence.advance(repo.sessions, run) is None
+        with repo.sessions.begin() as db:
+            assert db.get_one(ReviewEvidenceJob, run).state == "held"
+            db.get_one(ProjectReviewBudget, data["project"]).token_limit = 30000
+        # The limit is raised: the review goes on by itself, and leaves the inbox.
+        assert review_evidence.next_job(repo.sessions) == run
+        with repo.sessions.begin() as db:
+            j = db.get_one(ReviewEvidenceJob, run)
+            assert j.state == "queued" and j.result["detail"] == ""
+            assert Operations._reviews(db, datetime.now(UTC)) == []  # noqa: SLF001
+        assert [e for e in repo.operations.inbox() if e["kind"] == "incident"] == []
         assert review_evidence.advance(repo.sessions, run)
+        with repo.sessions() as db:
+            assert "held_for" not in db.get_one(ReviewEvidenceJob, run).result
         with repo.sessions.begin() as db:
             db.get_one(ReviewEvidenceJob, run).claimed_at = datetime.now(UTC) - timedelta(hours=1)
         assert review_evidence.next_job(repo.sessions) is None
@@ -320,6 +351,60 @@ def test_project_hold_and_interrupted_provider_do_not_retry(tmp_path: Path) -> N
             assert j.state == "uncertain" and j.reserved > 0
             assert db.get_one(ProjectReviewBudget, data["project"]).reserved == j.reserved
         assert post(client, "evidence/control", run_id=str(run), action="resume").status_code == 409
+    finally:
+        client.close()
+
+
+def test_a_review_held_at_a_limit_ends_or_goes_on_and_none_stays_held_unsaid(
+    tmp_path: Path,
+) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        data = seed(repo)
+        with repo.sessions.begin() as db:
+            db.add(
+                ProjectReviewBudget(
+                    project_id=data["project"], token_limit=30000, used=0, reserved=0
+                )
+            )
+        # What one run may use is set when it begins. A question it has no room for
+        # will never be asked in it: the run ends, says the numbers, and another can start.
+        short = uuid4()
+        review_evidence.start(repo.sessions, "falcone", short, "fixture", "analysis", 12000)
+        with repo.sessions.begin() as db:
+            db.get_one(ReviewEvidenceJob, short).spent = 11990
+        for _ in range(5):
+            assert review_evidence.advance(repo.sessions, short) is None
+        with repo.sessions() as db:
+            j = db.get_one(ReviewEvidenceJob, short)
+            assert j.state == "failed" and not j.reserved
+            assert j.result["detail"].startswith("The next question holds ")
+            assert j.result["detail"].endswith(
+                "This review has used 11,990, and one run of Review evidence may use 12,000. "
+                'Raise "The most one run of Review evidence uses" under Reviews, Settings, '
+                "and start the review again."
+            )
+            assert db.get_one(ReviewFlowRun, short).finished_at is not None
+            assert db.get_one(ProjectReviewBudget, data["project"]).reserved == 0
+        # A review held before it was written down what for is tried once more by
+        # itself, and from then on it says what it waits for or goes on.
+        old = uuid4()
+        review_evidence.start(repo.sessions, "falcone", old, "fixture", "analysis", 12000)
+        with repo.sessions.begin() as db:
+            j = db.get_one(ReviewEvidenceJob, old)
+            j.state = "held"
+            j.result = {**j.result, "detail": review_evidence.HELD_UNSAID}
+        assert review_evidence.next_job(repo.sessions) == old
+        with repo.sessions.begin() as db:
+            j = db.get_one(ReviewEvidenceJob, old)
+            assert j.state == "queued"
+            # One the administrator stopped, or that is held for something else, waits.
+            j.state = "held"
+            j.result = {**j.result, "detail": "The selected Accounts model is unavailable."}
+        assert review_evidence.next_job(repo.sessions) is None
+        with repo.sessions.begin() as db:
+            db.get_one(ReviewEvidenceJob, old).state = "paused"
+        assert review_evidence.next_job(repo.sessions) is None
     finally:
         client.close()
 

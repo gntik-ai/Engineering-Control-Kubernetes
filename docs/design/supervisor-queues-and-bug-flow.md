@@ -1046,6 +1046,8 @@ Between them, as before any change is published:
 
 **Corrected the same day.** A run that is taken up again and carries the platform's own flow with changes made carries it anew: the platform's own as it is now, with the same changes made to it, and the run says so ("It follows its flow as the platform has it now, with what was changed for it."). It keeps what it carried where a change cannot be made to the flow as it is now, or the task it is taken up at is not in it. A version of a flow of the administrator's own is what it was, and a run of the lab keeps the flow it tries. `tests/test_take_up.py` holds the case.
 
+**Deployed at 12:43 UTC, and the runs wait again.** Between the administrator's taking up and that deployment the platform took each run up twice more by itself (taking a run up by hand starts its count anew), the last time at 12:34, and each ended at the refused merge. So the platform has taken them up as often as it does, and the inbox asks again: taking them up is the administrator's.
+
 **Not known until it is tried.** `main` has moved on by two commits since both pull requests, and one of them changes `.github/workflows/staging-images.yml`. The commit that brings a pull request up to date holds that file as `main` has it. GitHub may refuse a commit that changes a workflow from an App that lacks the permission "Workflows"; if it does, the run ends at "push_failed" with GitHub's words, nothing is changed on the pull request, and the permission is the administrator's to give.
 
 ## Order, and what each phase needs from the administrator

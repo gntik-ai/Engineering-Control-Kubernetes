@@ -40,6 +40,7 @@ from engineering_control.db.models import (
     ProjectConnection,
     ProjectFlow,
     ProjectRecord,
+    ProjectReviewBudget,
     ReviewEvidenceJob,
     ReviewFlowRun,
     WorkspaceImport,
@@ -965,16 +966,39 @@ def reserve_call(
 ) -> Call | None:
     needed = review_budget.reservation_size(q)
     budget = review_budget.locked_budget(db, j.project_id)
-    if j.spent + j.reserved + needed > j.token_cap or (
-        budget
-        and (
-            budget.required is not None
-            or budget.used + budget.reserved + needed > budget.token_limit
+    if j.spent + j.reserved + needed > j.token_cap:
+        # What one run may use is set when it begins: no later moment brings room for
+        # this question, so the run ends and says what a new one needs.
+        j.result = result
+        finish(
+            j,
+            db.get_one(ReviewFlowRun, j.run_id),
+            "failed",
+            f"The next question holds {needed:,} tokens. This review has used {j.spent:,}, "
+            f'and one run of Review evidence may use {j.token_cap:,}. Raise "The most one '
+            'run of Review evidence uses" under Reviews, Settings, and start the review '
+            "again.",
         )
-    ):
-        j.state = "held"
-        j.result = {**result, "detail": "Paused at the pilot or project token limit."}
         return None
+    if budget and (
+        budget.required is not None or budget.used + budget.reserved + needed > budget.token_limit
+    ):
+        room = max(budget.token_limit - budget.used - budget.reserved, 0)
+        j.state = "held"
+        j.result = {
+            **result,
+            # What it waits for, so that it goes on by itself once the project has it.
+            "held_for": "project",
+            "held_needs": needed,
+            "detail": (
+                f"The project's review tokens are used up: {room:,} are left and the next "
+                f"question holds {needed:,}. Raise the limit under Reviews, Settings: the "
+                "review goes on by itself then."
+            ),
+        }
+        return None
+    result.pop("held_for", None)
+    result.pop("held_needs", None)
     if budget:
         budget.reserved += needed
     result.pop("failed_request", None)
@@ -1191,6 +1215,28 @@ def settle(
         j.state = "paused" if stopped else "queued"
 
 
+# What a review held at a token limit said before it said which limit and how much.
+HELD_UNSAID = "Paused at the pilot or project token limit."
+
+
+def room_again(db: Session, job: ReviewEvidenceJob) -> bool:
+    """Whether a held review can be tried again: what it waits for is there. Only a
+    review held for the project's tokens is; one held for anything else, or stopped by
+    the administrator, waits for the administrator. A review held before it was written
+    down what for is tried once, and says it then."""
+    result = job.result or {}
+    if result.get("held_for") != "project":
+        return "held_for" not in result and result.get("detail") == HELD_UNSAID
+    project = db.get(ProjectRecord, job.project_id)
+    if project is None or project.archived_at or project.paused_at:
+        return False
+    budget = db.get(ProjectReviewBudget, job.project_id)
+    if budget is None:
+        return True
+    needed = int(result.get("held_needs") or 0)
+    return budget.required is None and budget.token_limit - budget.used - budget.reserved >= needed
+
+
 def next_job(sessions: sessionmaker[Session]) -> UUID | None:
     with sessions.begin() as db:
         stale = datetime.now(UTC) - timedelta(minutes=8)
@@ -1218,6 +1264,18 @@ def next_job(sessions: sessionmaker[Session]) -> UUID | None:
                     "Interrupted provider call. Reservation retained for reconciliation.",
                 )
                 item.lease = lease
+        # A review held for the project's tokens goes on once the project has them.
+        for key in list(
+            db.scalars(
+                select(ReviewEvidenceJob.run_id).where(
+                    ReviewEvidenceJob.state == "held", ReviewEvidenceJob.lease.is_(None)
+                )
+            )
+        ):
+            item = lock_job(db, key)
+            if item and item.state == "held" and not item.lease and room_again(db, item):
+                item.state = "queued"
+                item.result = {**item.result, "detail": ""}
         return db.scalar(
             select(ReviewEvidenceJob.run_id)
             .join(ReviewFlowRun, ReviewFlowRun.id == ReviewEvidenceJob.run_id)
