@@ -386,10 +386,21 @@ def test_a_review_held_at_a_limit_ends_or_goes_on_and_none_stays_held_unsaid(
             )
             assert db.get_one(ReviewFlowRun, short).finished_at is not None
             assert db.get_one(ProjectReviewBudget, data["project"]).reserved == 0
+        # The inbox says that it ended and why, until the review is started again.
+        with repo.sessions.begin() as db:
+            for incident in Operations._reviews(db, datetime.now(UTC)):  # noqa: SLF001
+                db.add(incident)
+        (entry,) = [e for e in repo.operations.inbox() if e["kind"] == "incident"]
+        assert entry["detail"] == "Review related work in falcone: failed"
+        assert entry["status"] == "failed" and entry["reason"].startswith("The next question")
         # A review held before it was written down what for is tried once more by
         # itself, and from then on it says what it waits for or goes on.
         old = uuid4()
         review_evidence.start(repo.sessions, "falcone", old, "fixture", "analysis", 12000)
+        # Started again: the run that failed is history, and leaves the inbox.
+        with repo.sessions.begin() as db:
+            assert Operations._reviews(db, datetime.now(UTC)) == []  # noqa: SLF001
+        assert [e for e in repo.operations.inbox() if e["kind"] == "incident"] == []
         with repo.sessions.begin() as db:
             j = db.get_one(ReviewEvidenceJob, old)
             j.state = "held"

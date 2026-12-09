@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from '@gntik-ai/icons';
 import type { ComponentType } from 'react';
-import { apiUrl, useResource, type Inbox, type InboxEntry } from '../api';
+import { apiUrl, postJson, useResource, type Inbox, type InboxEntry } from '../api';
 import { LoadError, RefreshButton } from '../parts';
 import { BASE, RouterLink, accountsUrl, automationUrl, connectionsUrl, projectSettingsUrl, queueUrl, reviewUrl } from '../router';
 import { Proposal } from '../supervisor';
@@ -145,13 +145,17 @@ function shown(entry: InboxEntry): Shown {
       };
     case 'incident':
       if (entry.url) {
-        // A review that stands: it says why itself, and leaves the list by itself.
+        // A review: it says why itself. One that stands leaves the list when it goes
+        // on; one that ended leaves it when it is started again, or dismissed.
+        const ended = ['failed', 'interrupted', 'cancelled'].includes(entry.status ?? '');
         return {
           icon: CircleAlert,
-          tone: 'warning',
-          label: 'Stands still',
-          title: entry.detail ?? 'A review stands still',
-          detail: `${entry.reason ?? 'The review does not go on as it stands.'} It leaves this list by itself when the review goes on or ends.`,
+          tone: ended ? 'destructive' : 'warning',
+          label: ended ? 'Ended' : 'Stands still',
+          title: entry.detail ?? 'A review needs a look',
+          detail: ended
+            ? `${entry.reason ?? 'The review ended without its result.'} This leaves the list when the review is started again, or when you dismiss it.`
+            : `${entry.reason ?? 'The review does not go on as it stands.'} This leaves the list by itself when the review goes on.`,
           action: 'Open the review',
           href: entry.url,
         };
@@ -163,7 +167,7 @@ function shown(entry: InboxEntry): Shown {
         title: entry.detail ?? 'Something went wrong with the work',
         detail:
           entry.diagnosis ??
-          'The supervisor does not look at trouble by itself, so this is yours to look at. Dismiss it on the supervisor page once you have.',
+          'The supervisor does not look at trouble by itself, so this is yours to look at. Dismiss it once you have.',
         action: entry.run_id ? 'Open the run' : 'Open the supervisor',
         href: entry.run_id ? `${BASE}/run?id=${entry.run_id}` : `${BASE}/supervisor`,
       };
@@ -252,6 +256,17 @@ function Entry({ entry, onDecided }: { entry: InboxEntry; onDecided: () => void 
         <Button variant="secondary" size="sm" render={<RouterLink href={view.href} />}>
           {view.action}
         </Button>
+        {entry.kind === 'incident' && entry.incident_id ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              postJson(`supervisor/incidents/${entry.incident_id}/dismiss`).then(onDecided, onDecided);
+            }}
+          >
+            Dismiss
+          </Button>
+        ) : null}
       </CardBody>
     </Card>
   );

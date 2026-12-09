@@ -21,7 +21,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from sqlalchemy import String, cast, func, or_, select, tuple_, update
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from engineering_control.dashboard.project_records import ProjectConflict, ProjectNotFound
 from engineering_control.db.models import (
@@ -214,8 +214,27 @@ class Operations:
             .where(ProjectConnection.review_run_id == rows.c.id)
             .exists()
         )
+        # A run of Review evidence that failed and was started again is history: the run
+        # that came after it says how the review stands.
+        later = aliased(ReviewFlowRun)
+        again = (
+            (rows.c.source == "review")
+            & (rows.c.action == "evidence")
+            & (state == "failed")
+            & select(later.id)
+            .where(
+                later.project_id == rows.c.pid,
+                later.action == "evidence",
+                later.started_at > rows.c.at,
+            )
+            .exists()
+        )
         eligible = (
-            (rows.c.source != "sandbox") & rows.c.operational & state.in_(attention) & ~replaced
+            (rows.c.source != "sandbox")
+            & rows.c.operational
+            & state.in_(attention)
+            & ~replaced
+            & ~again
         )
         current = select(ref).where(eligible)
         session.execute(
@@ -709,6 +728,9 @@ class Operations:
                         if incident.kind == "review_attention"
                         else None,
                         "reason": (incident.facts or {}).get("why"),
+                        "status": (incident.facts or {}).get("status")
+                        if incident.kind == "review_attention"
+                        else None,
                     }
                 )
             return entries
