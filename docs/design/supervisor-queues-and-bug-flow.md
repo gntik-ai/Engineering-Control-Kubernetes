@@ -1040,6 +1040,10 @@ Between them, as before any change is published:
 
 **Tests.** `tests/test_update_job.py` runs the sandbox's job against repositories made for it, as shallow as a run's checkout: a clean merge, a conflict resolved and committed as the platform commits an agent's work, history fetched further back until the two lines meet, a pull request that holds the branch already. `tests/test_pull_request_update.py` follows a run from the conflict to the merge, with and without an agent, and what stops it. `tests/test_merge_green.py` keeps a flow that names nothing for "conflicts": its run asks about the pull request, as before.
 
+**Carried out on live (9 December).** Deployed at 12:15 UTC with the line of calls empty and no sandbox working (image `91a61208`). Read from the console afterwards: the three tasks are in the catalogue, and `fix-bug`, `fix-bug-weighed` and `deliver-issue` are in force with the ten steps of the update and "conflicts" leading from the checks to them, no problem found by the rules. The runs of #2096 and #2097 stand as they ended (`merge_refused`, at the checks); they were started with the platform's own flow, so they follow it as it is now. The platform took each up twice by itself before the step existed, which is as often as it does: the inbox holds both ("Pull request #2096 is open and no run follows it"), and taking them up again is the administrator's, since a conflict that has to be resolved asks a subscription.
+
+**Not known until it is tried.** `main` has moved on by two commits since both pull requests, and one of them changes `.github/workflows/staging-images.yml`. The commit that brings a pull request up to date holds that file as `main` has it. GitHub may refuse a commit that changes a workflow from an App that lacks the permission "Workflows"; if it does, the run ends at "push_failed" with GitHub's words, nothing is changed on the pull request, and the permission is the administrator's to give.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
