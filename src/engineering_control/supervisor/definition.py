@@ -1424,6 +1424,28 @@ RENAMED: Final = {"propose_queue": "make_queue"}
 # it follows the platform's, so that it does not name a tool that is gone.
 FORMER_BODIES: Final[dict[str, tuple[str, ...]]] = {
     "handle-trouble": (
+        # Until 4 December, before a failed run could be taken up where it failed.
+        (
+            "When a run failed or makes no progress:\n"
+            "1. Read it (get_run): which step failed, its outcome and detail; the end of "
+            "that step's output only when those do not explain it.\n"
+            "2. Name the cause and where it lies: with the account or the sandbox (it "
+            "passes), with the item (it will fail again as written), or with the project "
+            "(every item will fail until it is fixed).\n"
+            "3. Try again (retry_run) only for causes that pass. Never try again what "
+            "failed for the same reason twice.\n"
+            "4. Skip an item (skip_item) only when it cannot be worked on as written, and "
+            "say in the reason what would have to change.\n"
+            "5. When the cause is in the project, pause the queue that would repeat the "
+            "failure, or the project itself when several of its runs failed for it "
+            "(pause_project), and tell the administrator what to fix; do not skip the "
+            "items.\n"
+            "5a. When a delivery ran out of rounds while each round was getting closer, "
+            "grant it more (extend_correction) instead of trying the same again.\n"
+            "6. Give your confidence honestly. A wrong automatic action costs more than a "
+            "question."
+        ),
+        # Until 10 December, before what a sandbox lacks was the supervisor's to install.
         (
             "When a run failed or makes no progress:\n"
             "1. Read it (get_run): which step failed, its outcome and detail; the end of "

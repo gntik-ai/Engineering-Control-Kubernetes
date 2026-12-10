@@ -248,3 +248,18 @@ def test_a_project_the_supervisor_paused_itself_is_put_before_it_again(world: An
         theirs = standing.survey(session, project, now)
         assert "the project it paused stands" not in standing.calls_for(theirs, now)
         assert standing.Standing().due(session, now) == []
+
+
+def test_a_stored_skill_for_trouble_that_was_never_changed_reads_as_the_present_one() -> None:
+    from engineering_control.supervisor import definition
+
+    present = next(s for s in definition.DEFAULT_SKILLS if s["key"] == "handle-trouble")
+    assert "What a sandbox lacks is yours to install" in present["body"]
+    formers = definition.FORMER_BODIES["handle-trouble"]
+    assert len(formers) == 2 and present["body"] not in formers
+    for former in formers:
+        (read,) = definition.current_skills([{"key": "handle-trouble", "body": former}])
+        assert read["body"] == present["body"]
+    # One the administrator wrote stays as written.
+    (own,) = definition.current_skills([{"key": "handle-trouble", "body": "Ask me first."}])
+    assert own["body"] == "Ask me first."
