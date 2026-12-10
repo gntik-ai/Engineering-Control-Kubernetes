@@ -1116,6 +1116,22 @@ Epics and stories are records of the platform; nothing is written to GitHub by t
 
 **Tests.** `tests/test_standing.py`: the switches are kept apart and off unless said; a stored prompt and skill follow the new wording; a start waits with the switch off and is carried out with it on; a severity is recorded and its label written once; a bug that reads like another still waits; the standing turn (opened once an hour, its facts, no inbox entry, not again for the same facts within a day); connected work; the rules and what they record; the digest lines.
 
+**Carried out on live (10 December).** Deployed at 10:30 UTC with the line empty and both of Falcone's runs paused (image `d822ff94`). The supervisor's definition in force (version 5) reads the new wording without having been saved. At the administrator's word the nine switches were turned on for Falcone at 10:32 UTC, and its four reviews that started only by a button (the two of Organize, Coverage, and the carrying out of a connection's changed plan) were set to start in the night; every other review setting was sent back as read.
+
+**The launcher was ended for memory, four times in two minutes.** The rules ran once (672 issues accepted, 548 enhancements put in Issues, one Epic closed: "Deliver tenant-level data residency across platform services"). Then the launcher's container was killed at its limit of 256Mi, four seconds after each start. To learn each issue's type and the day it was opened, the survey and the rules read what was kept of every one of Falcone's two thousand issues whole, text and all; the console does the same with six times the memory. "Works without being asked" and "What is finished is closed" were turned off at 10:34 UTC and the launcher stayed up from then. Nothing was running: both runs were paused and the line was empty.
+
+**Corrected the same hour.** The type of an issue reads only the two entries that say it, a few hundred issues at a time, and nothing for an issue whose type is confirmed; the day an issue was opened reads only that entry (the console's pages gain by both); the survey reads the runs of the open bugs instead of every run of the project, and an issue without its long texts. The launcher's limit is 512Mi. `tests/test_standing.py` reads 1,200 issues with 30,000 characters each and holds the survey and the rule together under 24 MiB; on the code as first deployed that test fails. Deployed at 10:59 UTC (image `75179958`), the switches turned on again at 11:00 UTC; the launcher has not restarted since.
+
+**The supervisor's first turn of its own (11:00 to 11:06 UTC).** The platform found: two runs it had paused, six bugs that can be fixed and are in no queue, 95 issues in no section. In six minutes the supervisor:
+
+- **let both paused runs go on.** The driver upgrade that made it pause them on 9 December has a bug of its own since (#2100) and all checks of #2097 green. The platform merged #2097 at 11:03 UTC; issue #1056 is closed and its run went on to staging. The run of #2094 went on and its tests failed again.
+- **gave three bugs a severity**: #2100 high, #2101 medium, #1646 low. The labels were on the issues within the minute. For #2102 it proposed medium and was not sure: that one is in the inbox.
+- **took up the queue that had stood since 5 December**: #2095 set aside (its advisories no longer show on `main`), #1007 and #1646 returned to it, the queue resumed.
+- **made and started a queue** of the bugs of 9 December, #2101 and #2102; #2100 it set aside as fixed by the merge of #2097.
+- **said the type of five issues** by their own text. It routed none: two sections could claim them, so it left them; the platform's rule put the five in Issues at its next pass.
+
+It started no enhancement, bugs waiting first. What it left: the severity of #2102, and that #2100 and #2095 are fixed on `main` but open on GitHub. A pull request closes the issue it resolves; nothing closes a bug that another bug's pull request fixed.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
