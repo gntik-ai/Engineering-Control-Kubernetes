@@ -18,7 +18,9 @@ What the supervisor may then do is not decided here: its tools decide it, call b
 by the project's other settings (``dashboard/without_asking.py``) and by the limits that
 hold for everything. The brakes of the standing order itself are few and fixed: one turn
 an hour for a project at most, the same state of things not put before it again within
-a day, and no turn for starting work while the budgets leave no room.
+a day, and no turn for starting work while the budgets leave no room. Sorting is the one
+thing that goes on sooner: while issues stand in no section and the last turn left fewer
+of them than it found, the next thirty are given ten minutes later.
 """
 
 from __future__ import annotations
@@ -66,10 +68,15 @@ LOOK_EVERY: Final = timedelta(minutes=5)
 # when it has stood this long.
 PAUSED_FOR: Final = timedelta(minutes=10)
 LISTED: Final = 12
+# Issues in no section that one turn is given to sort, and how soon the next turn may
+# follow while sorting gets somewhere: it starts nothing and spends on no run.
+SORTED_A_TURN: Final = 30
+SORT_EVERY: Final = timedelta(minutes=10)
 # An issue is read without its long texts: the survey reads every open one, in a
 # process that has little memory.
 LIGHT: Final = (defer(BacklogItem.description), defer(BacklogItem.classification_reason))
 BUG_FLOW: Final = "fix-bug"
+IN_NO_SECTION: Final = "are in no section"
 NO_ANSWER: Final = "The supervisor's turn for this ended without an answer."
 
 INSTRUCTIONS: Final = """\
@@ -97,9 +104,18 @@ paused, with the reason. A draft you made that still stands: start it (start_que
 in the order they are given (most severe first, the oldest first within a severity), and \
 start it. A bug with no severity ("bugs_unrated") whose report says plainly what it breaks \
 and for whom: give it one (rate_bug).
-4. Issues in no section ("unrouted"): route up to twenty of them (route_item), by the \
-project's routing brief (get_project). Issues nobody typed ("untyped"): say bug or \
-enhancement (classify_issue) only where the issue's own text leaves no doubt.
+4. Issues in no section ("unrouted"): sort every one that is listed. Read the project's \
+routing brief once (get_project) and each issue's own text (get_item), and put it in the \
+section whose guide fits it best (route_item). Choose: an issue is not left where it is \
+because two sections could take it. Say which fits better and why, with confidence \
+"medium"; in this project that holds at once and can be changed at any time. Issues and \
+Enhancement run the same delivery, so between those two nothing is lost by choosing: work \
+of the plan with a clear end (a change request, a task of a plan, a chore) is Issues' even \
+when it builds something new, and Enhancement is for what is asked for beside the plan. \
+Give "low" only where the text does not say what the issue is about; that one waits for the \
+administrator. Say its type as well, bug or enhancement (classify_issue), where its text \
+leaves no doubt: an issue with no type cannot be queued. When more are in no section than \
+are listed, the platform gives you the next ones in a turn that follows this one.
 5. Enhancements that are ready ("enhancements_ready"), when no queue of enhancements runs \
 and no bug waits for its fix: make a queue of at most five and start it. Put first what \
 other work depends on, and what a connection ties to work of another project ("connected": \
@@ -335,7 +351,10 @@ def _issues(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, A
         if runs[key]:
             ready.append(item)
     return {
-        "unrouted": [_named(item) for item in unrouted[:LISTED]],
+        "unrouted": [
+            {**_named(item), **({"type": types[item.id][0]} if types[item.id][0] else {})}
+            for item in unrouted[:SORTED_A_TURN]
+        ],
         "unrouted_count": len(unrouted),
         "untyped": [_named(item) for item in untyped[:LISTED]],
         "untyped_count": len(untyped),
@@ -465,7 +484,7 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
     if found.get("bugs_ready_count") and room:
         reasons.append(f"{found['bugs_ready_count']} bug(s) can be fixed and are in no queue")
     if found.get("unrouted_count"):
-        reasons.append(f"{found['unrouted_count']} issue(s) are in no section")
+        reasons.append(f"{found['unrouted_count']} issue(s) {IN_NO_SECTION}")
     enhancements_run = any(
         queue["kind"] == "enhancements" and queue["state"] in ("draft", "running", "paused")
         for queue in found["queues"]
@@ -517,13 +536,22 @@ class Standing:
                 .order_by(SupervisorIncident.created_at.desc())
                 .limit(1)
             )
-            if last is not None and (
-                last.state in ("open", "looking") or now - _aware(last.created_at) < EVERY
-            ):
+            if last is not None and last.state in ("open", "looking"):
+                continue
+            since = now - _aware(last.created_at) if last is not None else None
+            if since is not None and since < SORT_EVERY:
                 continue
             self._looked[project.id] = now
             read = survey(db, project, now)
             reasons = calls_for(read, now)
+            unsorted = int(read.get("unrouted_count") or 0)
+            if since is not None and since < EVERY:
+                # Within the hour only sorting goes on, and only while it gets somewhere:
+                # fewer issues stand in no section than when the last turn was given.
+                before = (last.facts or {}).get("unsorted") if last is not None else None
+                if not (isinstance(before, int) and 0 < unsorted < before):
+                    continue
+                reasons = [reason for reason in reasons if reason.endswith(IN_NO_SECTION)]
             if not reasons:
                 continue
             mark = signature(read)
@@ -544,7 +572,12 @@ class Standing:
                         + "; ".join(reasons),
                         600,
                     ),
-                    facts={"signature": mark, "reasons": reasons, "project": project.name},
+                    facts={
+                        "signature": mark,
+                        "reasons": reasons,
+                        "project": project.name,
+                        "unsorted": unsorted,
+                    },
                 )
             )
         return found

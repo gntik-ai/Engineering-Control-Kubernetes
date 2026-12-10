@@ -44,6 +44,10 @@ from engineering_control.table_sort import Direction, sql_order
 # administrator does not. done: finished, or its issue was closed on GitHub.
 STATES: Final = ("proposed", "accepted", "skipped", "done")
 OPEN_STATES: Final = ("proposed", "accepted")
+# Why a closed issue stands where it does when a rule of the platform put it there
+# (``supervisor/by_rule.sort_closed``): where it is kept, not where it was judged to belong.
+KEPT_AS_CLOSED_BUG: Final = "A closed bug: kept under Bugs by rule."
+KEPT_AS_CLOSED_ISSUE: Final = "A closed issue that is no bug: kept under Issues by rule."
 TITLE_MAX = 300
 MAX_PAGE_SIZE = 200
 MAX_BULK = 5000
@@ -786,6 +790,13 @@ class BacklogItems:
                         # says that it came back.
                         item.state = "proposed"
                         counts["reopened"] += 1
+                        if item.routed_by == "platform" and item.routing_reason in (
+                            KEPT_AS_CLOSED_BUG,
+                            KEPT_AS_CLOSED_ISSUE,
+                        ):
+                            # Where it was kept while closed says nothing of where its
+                            # work belongs: it is sorted again like any open issue.
+                            item.section_id, item.routed_by, item.routing_reason = None, None, None
                         try:
                             before = int((item.facts or {}).get("reopened") or 0)
                         except (TypeError, ValueError):

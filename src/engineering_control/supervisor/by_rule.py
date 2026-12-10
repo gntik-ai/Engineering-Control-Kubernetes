@@ -13,6 +13,9 @@ is made: the supervisor's record and the day's digest show it.
   administrator says so) and stands in no section is put in the section Issues, as a bug
   is put in the section Bugs when its fix is queued. What nobody typed stays where it is,
   for the supervisor to look at.
+  A closed issue in no section is given one as well: the one its labels belong to,
+  else Bugs for a bug and Issues for every other. Nothing runs on it; the section says
+  where it is kept, and the backlog no longer lists it as sorted nowhere.
 - ``close_unasked``: a User Story that stands as delivered (every issue of it closed as
   done, and an issue that shows it) is closed, and an Epic whose User Stories are all
   closed is closed. Both are records here: nothing is written to GitHub. Either is left
@@ -33,7 +36,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, defer, sessionmaker
 
 from engineering_control.dashboard import issue_types
-from engineering_control.dashboard.backlog_items import OPEN_STATES
+from engineering_control.dashboard.backlog_items import (
+    KEPT_AS_CLOSED_BUG,
+    KEPT_AS_CLOSED_ISSUE,
+    OPEN_STATES,
+    route_by_labels,
+)
 from engineering_control.dashboard.planning_lifecycle import ARCHIVED_DRAFT, PlanningLifecycle
 from engineering_control.dashboard.project_records import (
     ProjectConflict,
@@ -63,6 +71,9 @@ EVERY: Final = timedelta(minutes=5)
 # How many records one pass closes in a project at most.
 CLOSES_A_PASS: Final = 20
 ISSUES: Final = "issues"
+BUGS: Final = "bugs"
+# How many closed issues one pass sorts in a project at most.
+SORTED_A_PASS: Final = 1000
 ROUTED_BECAUSE: Final = (
     "An enhancement in no section: put in the section Issues by rule, as the project lets "
     "the platform do."
@@ -136,6 +147,58 @@ def route(db: Session, project: ProjectRecord) -> int:
         item.routing_reason = ROUTED_BECAUSE
         routed += 1
     return routed
+
+
+def sort_closed(db: Session, project: ProjectRecord) -> int:
+    """Give every closed issue that stands in no section the one its record calls for.
+
+    Nothing runs on a closed issue: its section only says where it is kept. So no model
+    reads it. A label that belongs to one section decides, as it does for an issue that
+    arrives (``route_by_labels``); otherwise a bug is kept under Bugs, and every other
+    issue of the repository under Issues, which is what that section is for."""
+    sections = list(
+        db.scalars(select(ProjectSection).where(ProjectSection.project_id == project.id))
+    )
+    by_key = {section.key: section for section in sections}
+    if ISSUES not in by_key:
+        return 0
+    items = list(
+        db.scalars(
+            select(BacklogItem)
+            .options(defer(BacklogItem.description), defer(BacklogItem.classification_reason))
+            .where(
+                BacklogItem.project_id == project.id,
+                BacklogItem.section_id.is_(None),
+                BacklogItem.state.not_in(OPEN_STATES),
+                BacklogItem.issue_state == "closed",
+                BacklogItem.source == "github",
+                BacklogItem.issue_number.is_not(None),
+                BacklogItem.routed_by.is_distinct_from("administrator"),
+                BacklogItem.workspace_review.is_distinct_from("planning"),
+                BacklogItem.workspace_review.is_distinct_from(ARCHIVED_DRAFT),
+            )
+            .order_by(BacklogItem.created_at, BacklogItem.id)
+            .limit(SORTED_A_PASS)
+        )
+    )
+    if not items:
+        return 0
+    types = issue_types.said(db, project.id, items)
+    for item in items:
+        names = [
+            str(entry.get("name") if isinstance(entry, dict) else entry)
+            for entry in (item.issue_labels if isinstance(item.issue_labels, list) else [])
+        ]
+        section, reason = route_by_labels(sections, names)
+        if section is None:
+            bug = types.get(item.id, (None, None))[0] == "bug"
+            section = by_key.get(BUGS) if bug else None
+            section = section or by_key[ISSUES]
+            reason = KEPT_AS_CLOSED_BUG if section.key == BUGS else KEPT_AS_CLOSED_ISSUE
+        item.section_id = section.id
+        item.routed_by = "platform"
+        item.routing_reason = reason
+    return len(items)
 
 
 def _delivered(db: Session, project: ProjectRecord) -> list[tuple[UUID, str]]:
@@ -256,6 +319,11 @@ def _said(did: dict[str, Any]) -> str:
         parts.append(
             _some(did["routed"], "enhancement", "enhancements") + " put in the section Issues"
         )
+    if did.get("sorted"):
+        parts.append(
+            _some(did["sorted"], "closed issue", "closed issues")
+            + " given the section its labels or its type call for"
+        )
     if did.get("stories"):
         parts.append(
             _some(len(did["stories"]), "delivered User Story", "delivered User Stories")
@@ -308,6 +376,7 @@ class Rules:
                         did["accepted"] = accept(db, project)
                     if lets["work_unasked"]:
                         did["routed"] = route(db, project)
+                        did["sorted"] = sort_closed(db, project)
                 if lets["close_unasked"]:
                     did.update(close(self.sessions, name))
             except Exception as error:  # noqa: BLE001 - one project must not stop the others
@@ -329,6 +398,7 @@ class Rules:
                             "project": name,
                             "accepted": int(did.get("accepted") or 0),
                             "routed": int(did.get("routed") or 0),
+                            "sorted": int(did.get("sorted") or 0),
                             "stories": len(did.get("stories") or []),
                             "epics": len(did.get("epics") or []),
                         },
@@ -350,7 +420,7 @@ def digest_lines(sessions: sessionmaker[Session], since: datetime) -> list[str]:
         ):
             facts = facts or {}
             mine = totals.setdefault(str(facts.get("project") or "?"), {})
-            for key in ("accepted", "routed", "stories", "epics"):
+            for key in ("accepted", "routed", "sorted", "stories", "epics"):
                 mine[key] = mine.get(key, 0) + int(facts.get(key) or 0)
     lines = []
     for name in sorted(totals):
@@ -360,6 +430,7 @@ def digest_lines(sessions: sessionmaker[Session], since: datetime) -> list[str]:
             for count, said in (
                 (mine["accepted"], "issues accepted"),
                 (mine["routed"], "enhancements put in the section Issues"),
+                (mine["sorted"], "closed issues given a section"),
                 (mine["stories"], "delivered User Stories closed"),
                 (mine["epics"], "finished Epics closed"),
             )

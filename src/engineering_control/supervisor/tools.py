@@ -155,6 +155,7 @@ BY_ITSELF: Final = {
     "report_bug": "bug_unasked",
     "classify_issue": "bug_unasked",
     "rate_bug": "bug_unasked",
+    "route_item": "work_unasked",
 }
 # The label of a severity the supervisor gave is written to GitHub after the decision.
 LABEL_WAITS: Final = "waits"
@@ -1417,7 +1418,8 @@ class Toolbox:
             if confidence not in ("high", "medium", "low"):
                 raise ProjectInvalid("Say how confident you are: high, medium or low")
             confirm = None
-            if item["routed_by"] == "administrator":
+            yours = item["routed_by"] == "administrator"
+            if yours:
                 confirm = "It would change a section you chose yourself."
             elif confidence != "high":
                 confirm = f"The supervisor is not sure (confidence: {confidence})."
@@ -1425,6 +1427,10 @@ class Toolbox:
                 f"Route “{_words(item['title'], 120)}” to {sections[wanted]['name']}.",
                 project=item["project"],
                 confirm=confirm,
+                # The better of two sections that both fit is a choice, and it can be
+                # changed at any time: where the project lets the supervisor work by
+                # itself, it holds. What it cannot tell at all still waits.
+                lifts=not yours and confidence == "medium",
             )
         if name == "start_item":
             item = self.backlog.get(_uuid(arguments.get("item"), "an item"))

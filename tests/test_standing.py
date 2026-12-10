@@ -475,6 +475,7 @@ def test_by_rule_issues_are_accepted_enhancements_routed_and_what_is_finished_cl
         "project": PROJECT,
         "accepted": 2,
         "routed": 1,
+        "sorted": 0,
         "stories": 1,
         "epics": 1,
     }
@@ -578,3 +579,177 @@ def test_a_large_backlog_is_read_without_its_texts(site: Any) -> None:  # noqa: 
     assert found["untyped_count"] == many // 3 + 1
     # The texts alone are 30,000 characters for each of 1,200 issues, twice over.
     assert most < 24 * 1024 * 1024, f"{most / 1024 / 1024:.0f} MiB at the most"
+
+
+async def test_a_routing_the_supervisor_is_fairly_sure_of_holds_where_the_project_lets_it(
+    site: Any,  # noqa: F811
+) -> None:
+    """Asked on 10 December: the supervisor is to say by itself which section fits an
+    issue. It had left 90 where they were, two sections being able to take them."""
+    with site.sessions.begin() as db:
+        item = db.get_one(BacklogItem, site.item_id)
+        item.section_id, item.routed_by, item.issue_state = None, None, "open"
+    turn, token = await site.running_turn("Sort the backlog.")
+    why = "Work of the plan with a clear end; Enhancement could take it as well."
+
+    def route(confidence: str) -> tuple[str, Any]:
+        return site.call(
+            turn,
+            token,
+            "route_item",
+            item=str(site.item_id),
+            section="issues",
+            reason=why,
+            confidence=confidence,
+        )
+
+    said, error = route("medium")
+    assert not error and "Not done" in said and "not sure (confidence: medium)" in said
+    _let(site, work_unasked=True)
+    # What it cannot tell still waits, whatever the project says.
+    said, error = route("low")
+    assert not error and "Not done" in said and "not sure (confidence: low)" in said
+    said, error = route("medium")
+    assert not error and said.startswith("Done: Route")
+    with site.sessions() as db:
+        item = db.get_one(BacklogItem, site.item_id)
+        assert item.routed_by == "supervisor" and item.routing_reason == why
+        assert db.get_one(ProjectSection, item.section_id).key == "issues"
+
+
+def test_sorting_goes_on_turn_after_turn_while_it_gets_somewhere(site: Any) -> None:  # noqa: F811
+    project_id = _project(site)
+    with site.sessions.begin() as db:
+        first = db.get_one(BacklogItem, site.item_id)
+        first.section_id, first.issue_state = None, "open"
+        for number in range(200, 240):
+            db.add(
+                BacklogItem(
+                    project_id=project_id,
+                    title=f"Change request {number}",
+                    source="github",
+                    state="accepted",
+                    issue_number=number,
+                    issue_state="open",
+                    issue_labels=[],
+                )
+            )
+    _let(site, work_unasked=True)
+    now = datetime.now(UTC)
+    with site.sessions() as db:
+        found = standing.survey(db, db.get_one(ProjectRecord, project_id), now)
+    # Thirty are given to a turn, of the forty-one that stand in no section.
+    assert found["unrouted_count"] == 41 and len(found["unrouted"]) == standing.SORTED_A_TURN
+
+    site.operations.watch(now)
+    (incident,) = _standing(site)
+    assert incident.facts["unsorted"] == 41
+
+    def ends() -> None:
+        with site.sessions.begin() as db:
+            for open_one in db.scalars(
+                select(SupervisorIncident).where(SupervisorIncident.kind == standing.KIND)
+            ):
+                open_one.state = "handled"
+
+    ends()
+    # Nothing was sorted: the next turn is the next hour's, as for everything else.
+    site.operations.watch(now + timedelta(minutes=15))
+    assert len(_standing(site)) == 1
+
+    with site.sessions.begin() as db:
+        issues = db.scalars(
+            select(ProjectSection).where(
+                ProjectSection.project_id == project_id, ProjectSection.key == "issues"
+            )
+        ).one()
+        for item in db.scalars(
+            select(BacklogItem).where(BacklogItem.issue_number.between(200, 229))
+        ):
+            item.section_id, item.routed_by = issues.id, "supervisor"
+    # Thirty were: the rest is given ten minutes after the last turn, and for sorting only.
+    site.operations.watch(now + timedelta(minutes=21))
+    incidents = _standing(site)
+    assert len(incidents) == 2
+    assert incidents[-1].facts["reasons"] == ["11 issue(s) are in no section"]
+    assert incidents[-1].facts["unsorted"] == 11
+    ends()
+    # Not sooner than ten minutes after it.
+    with site.sessions.begin() as db:
+        db.get_one(BacklogItem, site.item_id).section_id = issues.id
+        db.get_one(SupervisorIncident, incidents[-1].id).created_at = now + timedelta(minutes=21)
+    site.operations.watch(now + timedelta(minutes=27))
+    assert len(_standing(site)) == 2
+    site.operations.watch(now + timedelta(minutes=33))
+    assert len(_standing(site)) == 3
+
+
+def test_by_rule_a_closed_issue_is_kept_where_its_labels_or_its_type_say(site: Any) -> None:  # noqa: F811
+    from engineering_control.dashboard.backlog_items import (
+        KEPT_AS_CLOSED_BUG,
+        KEPT_AS_CLOSED_ISSUE,
+    )
+
+    project_id = _project(site)
+
+    def closed(number: int, title: str, labels: list[str], **more: Any) -> BacklogItem:
+        return BacklogItem(
+            project_id=project_id,
+            title=title,
+            source="github",
+            state="done",
+            issue_number=number,
+            issue_state="closed",
+            issue_labels=labels,
+            **more,
+        )
+
+    with site.sessions.begin() as db:
+        db.add_all(
+            [
+                closed(301, "Sign-in fails after an hour", ["bug", "P1"]),
+                closed(302, "bug: the export drops a row", []),
+                closed(303, "Change request: one file for the workers", ["openspec"]),
+                closed(304, "Add an export to CSV", ["enhancement"]),
+                closed(305, "Something both", ["bug", "enhancement"]),
+                closed(306, "Chosen by hand", [], routed_by="administrator"),
+                BacklogItem(
+                    project_id=project_id,
+                    title="Still open, nobody typed it",
+                    source="github",
+                    state="accepted",
+                    issue_number=307,
+                    issue_state="open",
+                    issue_labels=[],
+                ),
+            ]
+        )
+    _let(site, work_unasked=True)
+    assert by_rule.Rules(site.sessions).keep(force=True) == 1
+    with site.sessions() as db:
+        keys = {
+            section.id: section.key
+            for section in db.scalars(
+                select(ProjectSection).where(ProjectSection.project_id == project_id)
+            )
+        }
+        kept = {
+            item.issue_number: (keys.get(item.section_id), item.routed_by, item.routing_reason)
+            for item in db.scalars(
+                select(BacklogItem).where(BacklogItem.issue_number.between(301, 307))
+            )
+        }
+        incident = db.scalars(
+            select(SupervisorIncident).where(SupervisorIncident.kind == by_rule.KIND)
+        ).one()
+    assert kept[301] == ("bugs", "platform", "Label bug")
+    assert kept[302] == ("bugs", "platform", KEPT_AS_CLOSED_BUG)
+    assert kept[303] == ("issues", "platform", KEPT_AS_CLOSED_ISSUE)
+    assert kept[304] == ("enhancement", "platform", "Label enhancement")
+    # Labels of two sections decide nothing; the platform reads such an issue as an
+    # enhancement everywhere else, and so it does here.
+    assert kept[305] == ("issues", "platform", KEPT_AS_CLOSED_ISSUE)
+    # What the administrator left in no section, and what is open, no rule sorts.
+    assert kept[306][0] is None and kept[307][0] is None
+    assert incident.facts["sorted"] == 5
+    assert "5 closed issues given the section" in incident.summary

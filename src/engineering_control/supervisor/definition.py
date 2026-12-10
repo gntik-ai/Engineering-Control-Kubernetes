@@ -441,8 +441,10 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "Route an item to a section",
         "Say which section of its project an item belongs to, from the project's routing "
         "brief. One section per item. When no guide fits, do not call this: say so. Give "
-        "your confidence honestly: anything but 'high' is shown to the administrator for "
-        "confirmation instead of applied, and so is a change to a choice they made.",
+        "your confidence honestly: 'high' is applied; 'medium' (two sections fit and this "
+        "one fits better) is applied in a project that lets you work by yourself and "
+        "shown to the administrator elsewhere; 'low' is always shown to them, and so is a "
+        "change to a choice they made.",
         _schema(
             {
                 "item": _ITEM,

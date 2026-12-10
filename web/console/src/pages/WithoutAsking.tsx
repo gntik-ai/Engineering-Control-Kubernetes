@@ -26,7 +26,9 @@ const AUTONOMY = [
       'Off: the supervisor acts when you write to it, or when a run is in trouble. On: the platform looks at the ' +
       'project by rule and, when something waits that nobody took up (a run it paused, bugs whose fix can start, a ' +
       'queue that stands, issues in no section), gives the supervisor a turn of its own for it, once an hour at ' +
-      'most. What it then may do is what the switches below and its tools allow.',
+      'most. It sorts the open issues that are in no section, thirty a turn and every ten minutes until none is ' +
+      'left; closed issues get their section by rule, with no model. What it then may do is what the switches ' +
+      'below and its tools allow.',
   },
   {
     key: 'start_unasked',
