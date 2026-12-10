@@ -8,6 +8,7 @@ synchronize where it may. Where the project says nothing, it only waits, as befo
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -704,6 +705,12 @@ def _written_over(hub: Any, *, after: float = 85) -> None:
     }
 
 
+def _evened(detail: str) -> str:
+    """The text with the time between the two writes as the test set it: the other writer's
+    commit is dated from the clock, and the steps before it take what the machine takes."""
+    return re.sub(r"\b(8[5-9]|9\d|1[0-4]\d) seconds later\b", "85 seconds later", detail)
+
+
 REPLACED = (
     f"sha-fffffff was written to {WHERE} (99999999), and argocd-image-updater replaced it "
     "85 seconds later with sha-eabbbb0 (9bb54de3). Two things write that version, and the "
@@ -727,7 +734,7 @@ async def test_a_version_something_else_writes_over_ends_the_run_and_says_who(wo
     await world.launcher.tick()
     ended = world.run(run["id"])
     assert (ended["state"], ended["outcome"]) == ("failed", "not_pinned")
-    assert ended["detail"] == (
+    assert _evened(ended["detail"]) == (
         f"Pull request #77 is merged into main. It does not run on staging: {REPLACED} "
         "Nothing is rolled back; the bug's issue stands as the merge left it."
     )
@@ -760,7 +767,7 @@ async def test_a_version_written_over_after_it_was_synchronized_is_said_too(worl
     await world.launcher.tick()
     ended = world.run(run["id"])
     assert (ended["state"], ended["outcome"]) == ("failed", "not_pinned")
-    assert ended["detail"] == (
+    assert _evened(ended["detail"]) == (
         "Pull request #77 is merged into main. shop-staging runs sha-fffffff, which holds "
         f"it, and it will not stay there: {REPLACED} Nothing is rolled back; the bug's issue "
         "stands as the merge left it."
