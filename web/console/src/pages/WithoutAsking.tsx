@@ -35,7 +35,7 @@ const AUTONOMY = [
     label: 'The supervisor starts work without your confirmation',
     says:
       'Off: a queue, an item, a run of a section or the plan of an Epic it wants to start waits in your inbox. On: ' +
-      'it starts them. The money of the month, the runs at once and a queue that pauses after two failures in a ' +
+      'it starts them, and tries a failed run again when it is fairly sure that helps. The money of the month, the runs at once and a queue that pauses after two failures in a ' +
       'row hold as they do for you. Work that is started spends.',
   },
   {
@@ -51,7 +51,9 @@ const AUTONOMY = [
     label: 'Issues that arrive from GitHub are in the backlog without being accepted',
     says:
       'Off: an issue that arrives is proposed, and waits in your inbox as undecided. On: it is accepted as it ' +
-      'arrives, and so are the ones that wait now. No model is asked, and nothing is written to GitHub.',
+      'arrives, and so are the ones that wait now, and what a flow proposed after its own review let it through ' +
+      '(an enhancement the other subscription approved, a finding its verification confirmed). No model is asked, ' +
+      'and nothing is written to GitHub.',
   },
   {
     key: 'close_unasked',
@@ -59,8 +61,10 @@ const AUTONOMY = [
     says:
       'Off: a User Story that was delivered and an Epic whose stories are all closed wait for you. On: the ' +
       'platform closes them by rule, with no model: a User Story when every issue of it is closed as done and its ' +
-      'delivery was shown, an Epic when every User Story of it is closed. Nothing else is closed, and each close ' +
-      'is in the record.',
+      'delivery was shown, an Epic when every User Story of it is closed. An issue that is still open on GitHub ' +
+      'although its pull request is merged is closed there, with a comment that names the pull request; and the ' +
+      'supervisor closes an issue that is done when it is sure, after the platform read on GitHub that the pull ' +
+      'request it names is merged. Nothing is closed as not planned, and each close is in the record.',
   },
 ] as const;
 type AutonomyKey = (typeof AUTONOMY)[number]['key'];

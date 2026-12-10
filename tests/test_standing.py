@@ -108,9 +108,11 @@ def test_what_the_supervisor_may_do_by_itself_is_off_until_said_and_kept(site: A
 
 
 def test_a_stored_prompt_that_was_the_platforms_own_follows_the_new_one() -> None:
-    (former,) = definition.FORMER_PROMPTS
+    former, until_closing = definition.FORMER_PROMPTS
     assert "only when the administrator asked for it" in former
-    assert definition.current_prompt(former + "\n") == definition.DEFAULT_PROMPT
+    assert "What stays the administrator's" not in until_closing
+    for stored in (former, until_closing):
+        assert definition.current_prompt(stored + "\n") == definition.DEFAULT_PROMPT
     assert "in a project that lets you work by yourself" in definition.DEFAULT_PROMPT
     assert definition.current_prompt("My own words.") == "My own words."
     # And the skill that said a queue is started only when asked says the same now.
@@ -183,10 +185,12 @@ async def test_the_supervisor_gives_a_bug_its_severity_where_the_project_lets_it
     with site.sessions() as db:
         assert db.scalar(select(BugRecord).where(BugRecord.item_id == bug)) is None
 
-    _let(site, bug_unasked=True)
-    # Not sure: it waits all the same, whatever the project lets it do.
     said, _ = site.call(turn, token, "rate_bug", **rate, confidence="medium")
     assert "Not done" in said and "not sure" in said
+    _let(site, bug_unasked=True)
+    # What it cannot tell waits all the same, whatever the project lets it do.
+    said, _ = site.call(turn, token, "rate_bug", **rate, confidence="low")
+    assert "Not done" in said and "not sure (confidence: low)" in said
     said, error = site.call(turn, token, "rate_bug", **rate, confidence="high")
     assert not error and said.startswith("Done: Give the bug")
     with site.sessions() as db:
@@ -476,6 +480,8 @@ def test_by_rule_issues_are_accepted_enhancements_routed_and_what_is_finished_cl
         "accepted": 2,
         "routed": 1,
         "sorted": 0,
+        "unsorted": 0,
+        "issues": 0,
         "stories": 1,
         "epics": 1,
     }
@@ -753,3 +759,277 @@ def test_by_rule_a_closed_issue_is_kept_where_its_labels_or_its_type_say(site: A
     assert kept[306][0] is None and kept[307][0] is None
     assert incident.facts["sorted"] == 5
     assert "5 closed issues given the section" in incident.summary
+
+
+# --- closing what is done on GitHub --------------------------------------------------------
+
+
+class _Pull:
+    def __init__(self, state: str) -> None:
+        self.state = state
+
+
+class _Closing:
+    """GitHub, as far as closing an issue goes: how a pull request stands, and what an
+    issue was told as it was closed."""
+
+    def __init__(self, pulls: dict[int, str]) -> None:
+        self.pulls = pulls
+        self.told: list[tuple[str, int, str, str, str | None]] = []
+
+    async def pull_state(self, repository: str, number: int, *, reviews: bool = True) -> _Pull:
+        assert reviews is False
+        return _Pull(self.pulls[number])
+
+    async def tell_issue(
+        self, repository: str, number: int, body: str, marker: str, *, state: str | None = None
+    ) -> dict[str, Any]:
+        self.told.append((repository, number, body, marker, state))
+        return {"written": True, "before": "open"}
+
+
+def _an_open_issue(site: Any, **facts: Any) -> UUID:  # noqa: F811
+    with site.sessions.begin() as db:
+        item = db.get_one(BacklogItem, site.item_id)
+        item.issue_state, item.state, item.facts = "open", "accepted", facts or None
+        return item.id
+
+
+@pytest.mark.asyncio
+async def test_the_supervisor_closes_an_issue_that_is_done_once_github_says_it_is_merged(
+    site: Any,  # noqa: F811
+) -> None:
+    """Asked on 10 December: the supervisor is to close issues on GitHub itself, so that
+    none stays open after the pull request that fixed it was merged."""
+    issue = _an_open_issue(site)
+    turn, token = await site.running_turn("Close what is done.")
+    close = {"project": PROJECT, "item": str(issue), "reason": "Fixed with the lockfile of #97."}
+    said, error = site.call(turn, token, "close_issue", **close, pull_request=97, confidence="high")
+    assert not error and "Not done" in said and "closes an issue on GitHub" in said
+
+    _let(site, close_unasked=True)
+    # Without the pull request it is the supervisor's word alone: that waits.
+    said, _ = site.call(turn, token, "close_issue", **close, confidence="high")
+    assert "Not done" in said and "closes an issue on GitHub" in said
+    said, _ = site.call(turn, token, "close_issue", **close, pull_request=97, confidence="medium")
+    assert "Not done" in said and "not sure (confidence: medium)" in said
+    said, error = site.call(turn, token, "close_issue", **close, pull_request=97, confidence="high")
+    assert not error and said.startswith("Done: Close issue #11")
+    (applied,) = [a for a in site.actions(outcome="applied") if a.tool == "close_issue"]
+    assert applied.result["close"] == "waits" and applied.result["pull_request"] == 97
+
+    # The pull request it named is not merged: nothing is closed, and the record says so.
+    github = _Closing({97: "open", 98: "merged"})
+    assert await site.toolbox.close_asked(github) == 0  # type: ignore[arg-type]
+    assert github.told == []
+    (refused,) = [a for a in site.actions(outcome="applied") if a.tool == "close_issue"]
+    assert refused.result["close"] == "refused" and "not merged" in (refused.detail or "")
+    with site.sessions() as db:
+        assert db.get_one(BacklogItem, issue).issue_state == "open"
+
+    # Named with the one that is merged, the issue is told why, closed, and the item follows.
+    said, error = site.call(turn, token, "close_issue", **close, pull_request=98, confidence="high")
+    assert not error and said.startswith("Done: Close issue #11")
+    assert await site.toolbox.close_asked(github) == 1  # type: ignore[arg-type]
+    ((_repository, number, body, marker, state),) = github.told
+    assert number == 11 and state == "closed" and "engineering-control:closed:" in marker
+    assert "supervisor" in body and "Pull request #98 is merged" in body
+    assert "Fixed with the lockfile of #97." in body and "Open it again" in body
+    with site.sessions() as db:
+        item = db.get_one(BacklogItem, issue)
+        assert (item.issue_state, item.state) == ("closed", "done")
+        assert (item.facts or {})["github_state_reason"] == "completed"
+    # Once: nothing is left to close, and an issue that is closed is not closed again.
+    assert await site.toolbox.close_asked(github) == 0  # type: ignore[arg-type]
+    said, error = site.call(turn, token, "close_issue", **close, pull_request=98, confidence="high")
+    assert error and "closed already" in said
+    # With no GitHub App at hand nothing is closed, and nothing fails.
+    assert await site.toolbox.close_asked() == 0
+
+
+@pytest.mark.asyncio
+async def test_by_rule_an_issue_whose_pull_request_is_merged_is_closed_on_github(
+    site: Any,  # noqa: F811
+) -> None:
+    project_id = _project(site)
+    _an_open_issue(site, pull_request={"number": 97, "merged": True})
+
+    def issue(number: int, **facts: Any) -> BacklogItem:
+        return BacklogItem(
+            project_id=project_id,
+            title=f"Issue {number}",
+            source="github",
+            state="accepted",
+            repository="gntik-ai/falcone-workflow",
+            issue_number=number,
+            issue_state="open",
+            issue_labels=[],
+            facts=facts,
+        )
+
+    with site.sessions.begin() as db:
+        db.add_all(
+            [
+                # Not merged yet; opened again after it had been closed; staging still
+                # shows the bug after that fix: none of them is closed by rule.
+                issue(401, pull_request={"number": 90, "merged": False}),
+                issue(402, pull_request={"number": 91, "merged": True}, reopened=1),
+                issue(
+                    403,
+                    pull_request={"number": 92, "merged": True},
+                    staging_check={"outcome": "shows", "pull": 92},
+                ),
+            ]
+        )
+    rules = by_rule.Rules(site.sessions)
+    # Off: nothing is recorded.
+    assert rules.keep(force=True) == 0
+    _let(site, close_unasked=True)
+    assert rules.keep(force=True) == 1
+    (asked,) = [a for a in site.actions(outcome="applied") if a.tool == "close_issue"]
+    assert (asked.result["by"], asked.run_id) == ("rule", None)
+    assert asked.result["number"] == 11 and asked.result["pull_request"] == 97
+    with site.sessions() as db:
+        (incident,) = db.scalars(
+            select(SupervisorIncident).where(SupervisorIncident.kind == by_rule.KIND)
+        ).all()
+        assert "1 issue whose pull request is merged closed on GitHub (#11)" in incident.summary
+    # Asked once for an issue, whatever came of it.
+    assert rules.keep(force=True) == 0
+
+    github = _Closing({97: "merged"})
+    assert await site.toolbox.close_asked(github) == 1  # type: ignore[arg-type]
+    ((_repository, number, body, _marker, state),) = github.told
+    assert number == 11 and state == "closed"
+    assert body.startswith("Closed by Engineering Control, by rule. Pull request #97 is merged")
+    with site.sessions() as db:
+        assert db.get_one(BacklogItem, site.item_id).issue_state == "closed"
+    assert any(
+        "closed on GitHub" in line
+        for line in by_rule.digest_lines(site.sessions, datetime.now(UTC) - timedelta(hours=1))
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_epic_that_came_in_as_an_issue_is_no_work_to_sort(site: Any) -> None:  # noqa: F811
+    """Seen on 10 December in falcone-workflow: the supervisor filed the plan's Epics,
+    which that project keeps as issues, under Issues."""
+    project_id = _project(site)
+    with site.sessions.begin() as db:
+        issues = db.scalars(
+            select(ProjectSection).where(
+                ProjectSection.project_id == project_id, ProjectSection.key == "issues"
+            )
+        ).one()
+        epic = BacklogItem(
+            project_id=project_id,
+            title="[falcone-workflow][EP-CON] Contracts and developer experience",
+            source="github",
+            state="accepted",
+            issue_number=501,
+            issue_state="open",
+            issue_labels=["type:epic", "enhancement"],
+        )
+        story = BacklogItem(
+            project_id=project_id,
+            title="Story: a developer validates a workflow locally",
+            source="github",
+            state="accepted",
+            issue_number=502,
+            issue_state="open",
+            issue_labels=[],
+            section_id=issues.id,
+            routed_by="supervisor",
+            routing_reason="Plan work with a clear end.",
+        )
+        task = BacklogItem(
+            project_id=project_id,
+            title="Change request: validate a workflow file offline",
+            source="github",
+            state="accepted",
+            issue_number=503,
+            issue_state="open",
+            issue_labels=[],
+        )
+        db.add_all([epic, story, task])
+        db.flush()
+        epic_id, story_id = epic.id, story.id
+    with site.sessions() as db:
+        read = standing.survey(db, db.get_one(ProjectRecord, project_id), datetime.now(UTC))
+    assert [entry["issue"] for entry in read["unrouted"]] == [503]
+
+    turn, token = await site.running_turn("Sort the backlog.")
+    said, error = site.call(
+        turn,
+        token,
+        "route_item",
+        item=str(epic_id),
+        section="issues",
+        reason="An epic of the plan.",
+        confidence="high",
+    )
+    assert error and "an Epic or a User Story" in said
+
+    _let(site, work_unasked=True)
+    assert by_rule.Rules(site.sessions).keep(force=True) == 1
+    with site.sessions() as db:
+        # The Epic is not routed as an enhancement, and the Story leaves its section.
+        assert db.get_one(BacklogItem, epic_id).section_id is None
+        moved = db.get_one(BacklogItem, story_id)
+        assert (moved.section_id, moved.routed_by) == (None, "platform")
+        assert moved.routing_reason == by_rule.PLAN_RECORD
+
+
+def test_by_rule_what_a_flows_own_review_let_through_is_accepted(site: Any) -> None:  # noqa: F811
+    from uuid import uuid4
+
+    project_id = _project(site)
+
+    def proposed(title: str, **more: Any) -> BacklogItem:
+        return BacklogItem(
+            project_id=project_id, title=title, source="manual", state="proposed", **more
+        )
+
+    with site.sessions.begin() as db:
+        db.add_all(
+            [
+                proposed("Show the totals", proposed_by="discovery", source_run_id=uuid4()),
+                proposed("A token is logged", proposed_by="audit", source_run_id=uuid4()),
+                # The supervisor's own proposal and the administrator's draft still wait.
+                proposed("An idea of the supervisor", proposed_by="supervisor"),
+                proposed("A draft"),
+            ]
+        )
+    _let(site, accept_unasked=True)
+    by_rule.Rules(site.sessions).keep(force=True)
+    with site.sessions() as db:
+        states = dict(
+            db.execute(
+                select(BacklogItem.title, BacklogItem.state).where(BacklogItem.source == "manual")
+            ).all()
+        )
+    assert states["Show the totals"] == states["A token is logged"] == "accepted"
+    assert states["An idea of the supervisor"] == states["A draft"] == "proposed"
+
+
+@pytest.mark.asyncio
+async def test_what_can_be_undone_holds_when_the_supervisor_is_fairly_sure(
+    site: Any,  # noqa: F811
+) -> None:
+    """Asked on 10 December: the supervisor manages practically everything, and asks
+    only in a few delicate cases."""
+    with site.sessions.begin() as db:
+        db.get_one(BacklogItem, site.item_id).issue_state = "open"
+    turn, token = await site.running_turn("Go on with the queue.")
+    skip = {"item": str(site.item_id), "reason": "It needs a decision on the driver first."}
+    said, error = site.call(turn, token, "skip_item", **skip, confidence="medium")
+    assert not error and "Not done" in said and "not sure (confidence: medium)" in said
+    _let(site, work_unasked=True)
+    said, error = site.call(turn, token, "skip_item", **skip, confidence="low")
+    assert not error and "Not done" in said and "not sure (confidence: low)" in said
+    said, error = site.call(turn, token, "skip_item", **skip, confidence="medium")
+    assert not error and said.startswith("Done: Skip")
+    # What stays the administrator's is written down for the supervisor.
+    assert "What stays the administrator's" in definition.DEFAULT_PROMPT
+    assert definition.current_prompt(definition._PROMPT_UNTIL_CLOSING) == definition.DEFAULT_PROMPT
+    assert definition.TOOLS["close_issue"].default_mode == "confirm"

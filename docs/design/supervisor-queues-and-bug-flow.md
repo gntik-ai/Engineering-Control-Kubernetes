@@ -1139,6 +1139,50 @@ It started no enhancement, bugs waiting first. What it left: the severity of #21
 
 **Sorting carried out on live (10 December, 16:21 UTC).** Deployed with nothing running and the line empty (image `1bcd9449`). At its first pass the rule gave all 556 closed issues of Falcone a section and put 12 more typed enhancements in Issues; no model was asked. Falcone's list of items in no section went from 606 to 38: 37 open change requests and the one item written by hand. Between 11:00 and 16:16 UTC the supervisor had typed twelve of the open ones in each hourly turn, the rule placing them after it; the turns from 17:16 UTC on are given thirty at a time. The other projects have none of this switched on: 333 issues in no section in falcone-workflow, 330 in falcone-serverless, 41 in musematic, 5 in gntik-ui and 2 in llmwiki stand as they did.
 
+**The five other projects (10 December, 17:18 UTC).** At the administrator's word ("Yes") the three switches that spend nothing and open no pull request were turned on for falcone-workflow, falcone-serverless, musematic, gntik-ui and llmwiki: the supervisor works without being asked, says type and severity, and issues from GitHub are accepted as they arrive. Starting work, publishing, amending and closing stayed off there. The rules' first pass: musematic 43 issues accepted and 24 enhancements put under Issues; falcone-workflow 338 accepted; llmwiki 2; gntik-ui 431 accepted and 4 closed issues sorted; falcone-serverless 278 accepted, 171 routed, 55 closed issues sorted. The supervisor's first turns sorted thirty issues each with "medium" routings that held at once, typed two issues in llmwiki, and made a queue of five enhancements in gntik-ui, which it did not start: starting is off there. The launcher stayed at no restart.
+
+**An Epic is no work to sort (seen the same hour, corrected).** falcone-workflow keeps its plan on GitHub as issues labelled `type:epic` and `type:story`, and the platform's older import took them into the backlog like any issue. The supervisor filed eleven of those Epics under Issues ("plan work with a clear end"). A flow that delivers an issue would then try to deliver a whole Epic beside its own issues. Now an item that says of itself that it is an Epic or a User Story (its labels or the start of its title, read as the import of a workspace reads them) is left out of the survey, the tool `route_item` refuses it with the reason, the rule that puts enhancements under Issues passes over it, and a rule takes the ones the supervisor or a rule had placed out of their section again, with the reason on the item. What the administrator placed stays.
+
+### Q17. The supervisor closes issues, the flows reviewed, and what stays the administrator's (built, 10 December)
+
+Asked on 10 December: "the supervisor should be able to access GitHub and close issues directly, thus solving the problem of an issue remaining open even after the PR has been merged", "review the flows, especially the enhancements ones", and "the supervisor [should] manage practically everything and only request human assistance in very specific and delicate cases".
+
+**Closing an issue on GitHub.** Two ways, one path to GitHub.
+
+- *By rule, with no model.* Under the project's switch "What is finished is closed by the platform": an issue that is still open although the pull request a run opened for it is merged. Not while a run works on it, not where staging still showed the bug after that fix, not an issue that was opened again after it had been closed, and once only for an issue.
+- *By the supervisor*, with its new tool `close_issue`, for what no rule can know: an issue another issue's pull request fixed as well (on Falcone, #2100 and #2095 by the pull request of #1056). It names the merged pull request and says why. It holds at once where the project's switch is on, the supervisor is sure and it names the pull request; everywhere else, and without a pull request, it waits in the inbox. It never closes an issue a run is working on, and never as "not planned".
+
+Either way the closing is recorded first (the supervisor's record shows it) and carried out within half a minute by the console, which holds the GitHub App: it reads on GitHub that the pull request named is merged, and where it is not, closes nothing and says so on the record. Then the issue is told why in one comment (who closed it, which pull request, the reason, and that opening it again puts it back to work) and closed as completed; the item here follows at once. What GitHub does not take is tried five times.
+
+**The flows, reviewed.** Side by side, step by step (`engine/builtin.py`):
+
+| Flow | Maker and checker of the other subscription | Rounds | Pull request, checks followed, red repaired, conflict brought up to date, merge on green | Release to staging | Proof | Issue closed |
+|---|---|---|---|---|---|---|
+| Fix a bug | yes | 3 | yes | yes | a test that fails before and passes after; the script that showed it on staging, run again after the release | by the platform, after staging |
+| Deliver an issue (also every item of the section Enhancement) | yes | 3 | yes | yes | the project's tests before and after | by GitHub at the merge; now also by rule where it stayed open |
+| Look for enhancements | yes (the reviewer approves, asks for changes or stops each proposal) | 1 | proposes only | – | – | – |
+| Code audit, Code clean, the application audits | yes (verification, one or two rounds) | 1 | propose only | – | – | – |
+
+What the review found, and what was done:
+
+1. *An enhancement already runs the delivery flow.* An item of the section Enhancement is delivered by "Deliver an issue", so everything the issue flow gained since November (the checker of the other subscription, the pull request at approval, GitHub's checks followed and repaired, the conflict brought up to date, the merge on green, the release to staging) holds for enhancements as it stands. Nothing had to be copied.
+2. *What a flow's own review let through waited for the administrator one by one.* An enhancement a search proposed and the other subscription approved, and a finding an audit made and its verification confirmed, are now accepted by rule where the project accepts without asking: two models agreed, and accepting starts nothing. Built.
+3. *An issue could stay open after its delivery.* Closed by rule now, as above. Built.
+4. *Proposed, not built: a test first for an enhancement.* The bug flow proves its fix with a test written before it. The same for an enhancement (a test of the acceptance criteria that fails today and passes after) would raise what a delivery proves, and costs one more agent step a run. It changes what every delivery does and cannot be measured without spending runs, so it is to be built as a candidate beside "Deliver an issue", as "Fix a bug, weighed" stands beside "Fix a bug", and tried on a few items first.
+5. *Proposed, not built: asking staging after an enhancement is released.* The bug flow runs its script against staging again; an enhancement has none. A step that reads the acceptance criteria and looks at staging with a browser would give delivered enhancements the "verified on staging" a bug has.
+6. *Proposed, not built: a round of correction for proposals.* A proposal the reviewer wants changed is dropped today; in the delivery flow the maker gets it back. One round would save proposals that are right in substance.
+
+**What the supervisor does without asking, and what stays the administrator's.** In a project that lets it work by itself, these now hold at once as well: a severity, a skip, a second try or taking a failed run up again when the supervisor is fairly sure (confidence "medium") and the only thing in the way was that it was not sure; and an approach it notes for its own later turns. A tool the administrator set to be confirmed stays confirmed. Its prompt now names the few things it leaves to the administrator, there as everywhere (a stored prompt that still read as the platform's follows):
+
+- money: where the budgets leave no room nothing starts, and no limit is raised;
+- what takes something away or cannot be undone: removing or archiving a record, taking a link off, closing an issue that will not be done, closing what waits in Connections and Organize, retiring or changing a flow;
+- a choice the administrator made themselves: a section, a severity, a story said not to be delivered, a run or a queue they stopped;
+- accounts, credentials, secrets, and what a project may reach;
+- a change that is not green, and any other repository than the project's own;
+- what it cannot tell (confidence "low"): one clear question.
+
+Not changed: the review batches that remove links or stories (their error bar is measured from lines the administrator judges), and the limit of six turns an hour for the supervisor's own work across all projects, which six projects now share.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
@@ -1157,6 +1201,7 @@ It started no enhancement, bugs waiting first. What it left: the severity of #21
 | Q11 | The start of the queue the supervisor made, and every publication of a change | The agents' steps of the series: about four hours of the ChatGPT subscription on 4 December, some two hours and twenty minutes of them on rounds the platform's own check asked for wrongly (two of #2095, one of #2094) |
 | Q12 | The confirmation of each use, in the console or the chat | Nothing: no model is asked |
 | Q16 | The switches of the project under "Without asking", each off until turned on with the password | The turns of the supervisor: at most one an hour for a project, from its subscription; the rules ask no model |
+| Q17 | Nothing new: closing follows the switch "What is finished is closed by the platform" | No model for the rule; the supervisor's closings are part of its turns |
 | L0 | Nothing | Nothing |
 | L1 | Nothing | Nothing: the same calls, in order |
 | L2 | Nothing | Nothing |
@@ -1201,5 +1246,5 @@ Q1 can be built while the access for Q2 is being arranged. Q3 does not depend on
 - The other flows (audit, discover, code clean, the application audits) and the supervisor's other roles: the review of Q0 covers them, the changes come after.
 - A production environment. Staging only.
 - Rolling a deployment back.
-- Checking an enhancement on staging after it is deployed.
+- Checking an enhancement on staging after it is deployed, and a test written first for an enhancement: proposed in Q17, not built.
 - A queue type beyond the two.

@@ -45,9 +45,13 @@ queue that pauses after failures in a row, a merge only when the checks are gree
   arrives, without the administrator accepting it first.
 - ``close_unasked``: what is finished is closed by the platform, by rule and with no
   model: a User Story that was delivered (every issue of it closed as done), and an Epic
-  whose User Stories are all closed. Nothing else is closed.
+  whose User Stories are all closed. An issue that is still open on GitHub although its
+  pull request is merged is closed there, by rule as well; and the supervisor closes an
+  issue that is done (its tool ``close_issue``) when it is sure, naming the merged pull
+  request, which the platform reads on GitHub first. Nothing is closed as not planned.
 
-Nothing here reaches GitHub: the flows and the tools read it where they would wait.
+The switches themselves reach nothing: the flows, the rules and the tools read them
+where they would wait.
 """
 
 from __future__ import annotations

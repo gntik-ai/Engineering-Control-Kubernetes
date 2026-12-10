@@ -55,6 +55,7 @@ from engineering_control.engine.library import plan_for_item
 from engineering_control.flow_library import WORK_KINDS
 from engineering_control.sandbox.queues import UNDER_WAY, Budgets
 from engineering_control.sandbox.runs import is_produced, pause_of
+from engineering_control.supervisor.by_rule import plan_record
 
 KIND: Final = "standing_work"
 # One turn an hour for a project at most.
@@ -103,7 +104,10 @@ paused, with the reason. A draft you made that still stands: start it (start_que
 3. Bugs whose fix can start ("bugs_ready"), in no queue: make a queue of them (make_queue), \
 in the order they are given (most severe first, the oldest first within a severity), and \
 start it. A bug with no severity ("bugs_unrated") whose report says plainly what it breaks \
-and for whom: give it one (rate_bug).
+and for whom: give it one (rate_bug). A bug or an issue that is open on GitHub although \
+it is done on the branch (another issue's merged pull request fixed it as well, as a run \
+or its record says): close it (close_issue) and name that pull request; the platform \
+reads on GitHub that it is merged before it closes anything.
 4. Issues in no section ("unrouted"): sort every one that is listed. Read the project's \
 routing brief once (get_project) and each issue's own text (get_item), and put it in the \
 section whose guide fits it best (route_item). Choose: an issue is not left where it is \
@@ -112,6 +116,7 @@ because two sections could take it. Say which fits better and why, with confiden
 Enhancement run the same delivery, so between those two nothing is lost by choosing: work \
 of the plan with a clear end (a change request, a task of a plan, a chore) is Issues' even \
 when it builds something new, and Enhancement is for what is asked for beside the plan. \
+An Epic or a User Story is not listed and is not routed: its issues are the work. \
 Give "low" only where the text does not say what the issue is about; that one waits for the \
 administrator. Say its type as well, bug or enhancement (classify_issue), where its text \
 leaves no doubt: an issue with no type cannot be queued. When more are in no section than \
@@ -329,6 +334,9 @@ def _issues(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, A
     runs: dict[tuple[str, int | None, bool], bool] = {}
     unrouted, untyped, ready = [], [], []
     for item in items:
+        if item.source == "github" and plan_record(item):
+            # An Epic or a User Story that came in as an issue: its issues are the work.
+            continue
         kind = types.get(item.id, (None, None))[0]
         section = sections.get(item.section_id) if item.section_id else None
         if section is None:

@@ -56,6 +56,7 @@ from engineering_control.dashboard.project_records import (
 )
 from engineering_control.dashboard.project_sections import SectionRecords
 from engineering_control.dashboard.without_asking import WithoutAsking
+from engineering_control.dashboard.workspace_issues import planning_kind
 from engineering_control.dashboard.workspace_publishing import confirm_classification
 from engineering_control.db.models import (
     BacklogItem,
@@ -156,9 +157,21 @@ BY_ITSELF: Final = {
     "classify_issue": "bug_unasked",
     "rate_bug": "bug_unasked",
     "route_item": "work_unasked",
+    "close_issue": "close_unasked",
+    # What can be undone and the supervisor is fairly sure of (confidence "medium"), and
+    # what it notes for its own later turns.
+    "skip_item": "work_unasked",
+    "remember_approach": "work_unasked",
+    "retry_run": "start_unasked",
+    "take_up_run": "start_unasked",
+    "extend_correction": "start_unasked",
 }
 # The label of a severity the supervisor gave is written to GitHub after the decision.
 LABEL_WAITS: Final = "waits"
+# An issue the supervisor closes is closed on GitHub after the decision, by the one that
+# holds the GitHub App: the record says where that stands.
+CLOSE_WAITS: Final = "waits"
+CLOSE_TRIES: Final = 5
 
 
 @dataclass(frozen=True)
@@ -180,6 +193,27 @@ class Intent:
     # The confirmation is a rule's and not a doubt about this one change: a project that
     # lets the supervisor do this kind of thing by itself (BY_ITSELF) lifts it.
     lifts: bool = False
+
+
+def _closing_words(said: dict[str, Any], by_rule: bool) -> str:
+    """What the issue is told as it is closed."""
+    pull = said.get("pull_request")
+    fixed = (
+        f"Pull request #{pull} is merged, and this issue was still open."
+        if isinstance(pull, int)
+        else "What it asks for is done."
+    )
+    who = (
+        "Closed by Engineering Control, by rule."
+        if by_rule
+        else "Closed by Engineering Control's supervisor."
+    )
+    why = " ".join(str(said.get("why") or "").split())[:600]
+    return (
+        f"{who} {fixed}"
+        + (f"\n\n{why}" if why and not by_rule else "")
+        + "\n\nOpen it again if that is not so: it is then worked on again."
+    )
 
 
 def _text(value: Any, *, bounded: bool = True) -> str:
@@ -461,7 +495,13 @@ class Toolbox:
         lifted = bool(setting and self._lets(intent.project, setting))
         if why is not None and intent.lifts and lifted:
             why = None
-        if why is None and choice.get("mode") != "automatic" and not lifted:
+        if (
+            why is None
+            and choice.get("mode") != "automatic"
+            # A project's switch lifts the confirmation a tool asks for by itself. Where
+            # the administrator set a tool that acts at once to be confirmed, that holds.
+            and not (lifted and TOOLS[name].default_mode == "confirm")
+        ):
             why = "You asked to confirm this kind of action yourself."
         if why is None and self._over_limit(run_id):
             why = "The supervisor reached its limit of actions taken without asking."
@@ -500,7 +540,7 @@ class Toolbox:
             # What a queue was not made of is part of the record, with the reason.
             detail=_left_out(result) or None,
             # A severity's label is written to GitHub after it: the record says it waits.
-            result=result if name == "rate_bug" else None,
+            result=result if name in ("rate_bug", "close_issue") else None,
         )
         return Outcome(f"Done: {intent.summary} {_text(result)}")
 
@@ -1162,6 +1202,7 @@ class Toolbox:
                 f"Remember an approach for {project} / {lesson['flow']}: {lesson['approach']}",
                 project=project,
                 confirm="Accept to use this guidance in future Supervisor turns.",
+                lifts=True,
             )
         if name == "propose_process_issue":
             issue = self.learning.issue(arguments)
@@ -1218,7 +1259,34 @@ class Toolbox:
                 f"Give the bug “{_words(item['title'], 120)}” ({project}) the severity {rating}.",
                 project,
                 unsure or "Giving a severity confirms the bug and labels its issue on GitHub.",
-                lifts=unsure is None,
+                # A severity orders the work and can be given anew at any time.
+                lifts=unsure is None or self._fairly(arguments, unsure),
+            )
+        if name == "close_issue":
+            item = self.backlog.get(_uuid(arguments.get("item"), "an issue"))
+            if item["project"] != project:
+                raise ProjectInvalid("The issue is of another project.")
+            if not item.get("issue_number") or not item.get("repository"):
+                raise ProjectInvalid("That item has no issue on GitHub to close")
+            if item["issue_state"] == "closed":
+                raise ProjectInvalid("The issue is closed already")
+            pull = arguments.get("pull_request")
+            if pull is not None and (type(pull) is not int or pull < 1):
+                raise ProjectInvalid("Name the pull request by its number")
+            if self._at_work(_uuid(arguments.get("item"), "an issue")):
+                raise ProjectConflict(
+                    "A run is working on this issue: it closes it itself when it is done"
+                )
+            unsure = self._unsure(arguments)
+            by = f", fixed by pull request #{pull}" if pull else ""
+            return Intent(
+                f"Close issue #{item['issue_number']} “{_words(item['title'], 120)}” "
+                f"({project}) on GitHub as completed{by}.",
+                project,
+                unsure or "This closes an issue on GitHub.",
+                # Only with the pull request named: that it is merged is read on GitHub
+                # before anything is closed. Without one it is the supervisor's word.
+                lifts=unsure is None and pull is not None,
             )
         if name == "prepare_epic":
             self.plans.preview(str(project), _uuid(arguments.get("epic"), "an Epic"))
@@ -1414,6 +1482,14 @@ class Toolbox:
                 )
             if item["section"] and item["section"]["key"] == wanted:
                 raise ProjectConflict("The item is already in that section")
+            if (
+                item["source"] == "github"
+                and planning_kind({"title": item["title"], "labels": item["labels"]}) is not None
+            ):
+                raise ProjectInvalid(
+                    "That is an Epic or a User Story of the plan, not a piece of work: no "
+                    "section runs it. Its issues are what is routed and delivered"
+                )
             confidence = arguments.get("confidence")
             if confidence not in ("high", "medium", "low"):
                 raise ProjectInvalid("Say how confident you are: high, medium or low")
@@ -1511,7 +1587,10 @@ class Toolbox:
             if confirm is None and run["outcome"] in WILL_REPEAT:
                 confirm = "The run failed for a reason that trying again does not remove."
             return Intent(
-                f"Try “{_words(run['title'], 160)}” again.", project=run["project"], confirm=confirm
+                f"Try “{_words(run['title'], 160)}” again.",
+                project=run["project"],
+                confirm=confirm,
+                lifts=self._fairly(arguments, confirm),
             )
         if name == "take_up_run":
             run = self.runs.get(_uuid(arguments.get("run"), "a run"))
@@ -1545,6 +1624,7 @@ class Toolbox:
                 f"failed.{adding}",
                 project=run["project"],
                 confirm=confirm,
+                lifts=self._fairly(arguments, confirm),
             )
         if name == "extend_correction":
             run = self.runs.get(_uuid(arguments.get("run"), "a run"))
@@ -1567,6 +1647,7 @@ class Toolbox:
                 f"correction instead of {had}.",
                 project=run["project"],
                 confirm=confirm,
+                lifts=self._fairly(arguments, confirm),
             )
         if name == "pause_project":
             project = str(arguments.get("project") or "")
@@ -1689,7 +1770,8 @@ class Toolbox:
             return Intent(
                 f"Skip “{_words(item['title'], 120)}”: {_words(arguments.get('reason'), 240)}",
                 project=item["project"],
-                confirm=self._unsure(arguments),
+                confirm=(unsure := self._unsure(arguments)),
+                lifts=self._fairly(arguments, unsure),
             )
         if name == "requeue_item":
             queue = self._queues().get(_uuid(arguments.get("queue"), "a queue"))
@@ -1838,6 +1920,18 @@ class Toolbox:
                     if rated["number"]
                     else {}
                 ),
+            }
+        if name == "close_issue":
+            closing = self.backlog.get(_uuid(arguments["item"], "an issue"))
+            return {
+                "item": closing["id"],
+                "repository": closing["repository"],
+                "number": closing["issue_number"],
+                "pull_request": arguments.get("pull_request"),
+                "why": _words(arguments.get("reason"))[:600],
+                # Closed by the one that holds the GitHub App, within a minute, after it
+                # read on GitHub that the pull request named is merged.
+                "close": CLOSE_WAITS,
             }
         if name == "remember_approach":
             return self.learning.approach(arguments)
@@ -2115,6 +2209,17 @@ class Toolbox:
             return None
         return f"The supervisor is not sure (confidence: {confidence or 'not given'})."
 
+    @staticmethod
+    def _fairly(arguments: dict[str, Any], confirm: str | None) -> bool:
+        """Whether an action waits for one thing only: that the supervisor is fairly
+        sure of it (confidence "medium") and not sure. Where the action can be undone, a
+        project that lets the supervisor work by itself lets that hold."""
+        return (
+            confirm is not None
+            and str(arguments.get("confidence") or "").lower() == "medium"
+            and confirm == Toolbox._unsure(arguments)
+        )
+
     def _requeued(self, queue_id: str, item_id: str) -> bool:
         """Whether the supervisor already returned that item to that queue."""
         with self.sessions() as session:
@@ -2329,6 +2434,112 @@ class Toolbox:
             item = db.get(BacklogItem, _uuid(said.get("bug"), "a bug"))
             if item is not None:
                 item.issue_labels = labels
+
+    def _at_work(self, item_id: UUID) -> bool:
+        """Whether a run that has not ended is working on the item."""
+        with self.sessions() as db:
+            return (
+                db.scalar(
+                    select(SandboxRun.id)
+                    .where(
+                        SandboxRun.item_id == item_id,
+                        SandboxRun.state.in_(("queued", "running", "waiting")),
+                    )
+                    .limit(1)
+                )
+                is not None
+            )
+
+    async def close_asked(self, github: GitHubApp | None = None) -> int:
+        """Close on GitHub the issues whose closing was decided and is not done yet: the
+        supervisor's, and the platform's own by rule. Where a pull request is named, it
+        is read on GitHub first and the issue is closed only if it is merged. The issue
+        is told why, once, and closed as completed; the item follows at once. Only where
+        the GitHub App is at hand. What GitHub does not take is tried again, a few
+        times. Returns how many were closed."""
+        github = github or self.github
+        if github is None:
+            return 0
+        closed = 0
+        for action_id, said, by_rule in await asyncio.to_thread(self._to_close):
+            repository, number = str(said["repository"]), int(said["number"])
+            pull = said.get("pull_request")
+            try:
+                if isinstance(pull, int):
+                    stands = await github.pull_state(repository, pull, reviews=False)
+                    if stands.state != "merged":
+                        await asyncio.to_thread(
+                            self._close_said,
+                            action_id,
+                            "refused",
+                            f"Pull request #{pull} is {stands.state}, not merged: the issue "
+                            "was left open.",
+                        )
+                        continue
+                await github.tell_issue(
+                    repository,
+                    number,
+                    _closing_words(said, by_rule),
+                    f"<!-- engineering-control:closed:{action_id} -->",
+                    state="closed",
+                )
+            except GitHubAppError as error:
+                LOG.warning("issue_close_failed", issue=number, error=str(error)[:200])
+                await asyncio.to_thread(self._close_said, action_id, None, str(error)[:300])
+                continue
+            await asyncio.to_thread(self._close_said, action_id, "closed", None)
+            closed += 1
+        return closed
+
+    def _to_close(self) -> list[tuple[UUID, dict[str, Any], bool]]:
+        """The closings that were decided and are not on GitHub yet."""
+        with self.sessions() as db:
+            actions = db.scalars(
+                select(SupervisorAction)
+                .where(
+                    SupervisorAction.tool == "close_issue",
+                    SupervisorAction.outcome.in_(("applied", "accepted")),
+                    SupervisorAction.created_at > datetime.now(UTC) - timedelta(days=7),
+                )
+                .order_by(SupervisorAction.created_at)
+                .limit(200)
+            ).all()
+            return [
+                (action.id, dict(said), said.get("by") == "rule")
+                for action in actions
+                if (said := action.result or {}).get("close") == CLOSE_WAITS
+                and said.get("repository")
+                and said.get("number")
+            ][:10]
+
+    def _close_said(self, action_id: UUID, how: str | None, detail: str | None) -> None:
+        """Note on the record how its closing went; ``how`` is None where GitHub did not
+        take it, which is tried again until it was tried often enough."""
+        item_id: UUID | None = None
+        with self.sessions.begin() as db:
+            action = db.get(SupervisorAction, action_id, with_for_update=True)
+            if action is None:
+                return
+            said = dict(action.result or {})
+            if how is None:
+                tries = int(said.get("tries") or 0) + 1
+                said["tries"] = tries
+                if tries >= CLOSE_TRIES:
+                    how = "failed"
+            if how is not None:
+                said["close"] = how
+            if detail:
+                said["detail"] = detail
+                if how in ("refused", "failed"):
+                    action.detail = detail[:600]
+            action.result = said
+            if how == "closed":
+                try:
+                    item_id = UUID(str(said.get("item")))
+                except ValueError:
+                    item_id = None
+        if item_id is not None:
+            self.backlog.issue_left(item_id, "closed")
 
     def carry_out_closes(self) -> int:
         """Carry out the closes of waiting cases that were accepted and not done yet, one

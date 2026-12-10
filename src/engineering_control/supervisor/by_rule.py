@@ -9,6 +9,10 @@ is made: the supervisor's record and the day's digest show it.
 - ``accept_unasked``: an issue that arrived from GitHub and stands as proposed is
   accepted. It is an open issue of the repository either way; accepting it only takes it
   off the administrator's list of things to decide.
+  What a flow proposed is accepted as well, once its own review let it through: an
+  enhancement a search proposed and the reviewer of the other subscription approved, a
+  finding an audit made and its verification confirmed. Two models agreed on it, and
+  accepting it starts nothing.
 - ``work_unasked``: an issue that is an enhancement (its tag, its plan or the
   administrator says so) and stands in no section is put in the section Issues, as a bug
   is put in the section Bugs when its fix is queued. What nobody typed stays where it is,
@@ -16,11 +20,20 @@ is made: the supervisor's record and the day's digest show it.
   A closed issue in no section is given one as well: the one its labels belong to,
   else Bugs for a bug and Issues for every other. Nothing runs on it; the section says
   where it is kept, and the backlog no longer lists it as sorted nowhere.
+  An Epic or a User Story that came in as an issue is no piece of work: its issues are.
+  Where the supervisor or a rule put one in a section, it is taken out again, and says
+  why.
 - ``close_unasked``: a User Story that stands as delivered (every issue of it closed as
   done, and an issue that shows it) is closed, and an Epic whose User Stories are all
   closed is closed. Both are records here: nothing is written to GitHub. Either is left
   alone when closing it would close anything else that is open, or when the
   administrator said of that story that it is not delivered.
+  An issue that is still open on GitHub although the pull request a run opened for it is
+  merged is closed there, as completed, with a comment that names the pull request: the
+  closing is recorded here and carried out by the console, which holds the GitHub App
+  and reads on GitHub first that the pull request is merged. Not while a run works on
+  the issue, not where staging still showed the bug after that fix, not an issue that
+  was opened again after it had been closed, and once only for an issue.
 
 Nothing else is closed, taken away or written anywhere by these rules.
 """
@@ -42,6 +55,7 @@ from engineering_control.dashboard.backlog_items import (
     OPEN_STATES,
     route_by_labels,
 )
+from engineering_control.dashboard.bug_section import staging_check
 from engineering_control.dashboard.planning_lifecycle import ARCHIVED_DRAFT, PlanningLifecycle
 from engineering_control.dashboard.project_records import (
     ProjectConflict,
@@ -49,6 +63,7 @@ from engineering_control.dashboard.project_records import (
     ProjectNotFound,
 )
 from engineering_control.dashboard.without_asking import AUTONOMY, _read
+from engineering_control.dashboard.workspace_issues import planning_kind
 from engineering_control.db.models import (
     BacklogItem,
     ProjectEpic,
@@ -58,7 +73,9 @@ from engineering_control.db.models import (
     ProjectUserStory,
     ReorgBatch,
     ReorgLine,
+    SandboxRun,
     StoryDelivery,
+    SupervisorAction,
     SupervisorIncident,
 )
 from engineering_control.engine.library import plan_for_item
@@ -72,6 +89,16 @@ EVERY: Final = timedelta(minutes=5)
 CLOSES_A_PASS: Final = 20
 ISSUES: Final = "issues"
 BUGS: Final = "bugs"
+# Who proposes what a flow's own review let through.
+REVIEWED: Final = ("discovery", "audit")
+# What an Epic or a User Story that came in as an issue says of its section.
+PLAN_RECORD: Final = (
+    "An Epic or a User Story of the plan: its issues are the work, and no flow runs it."
+)
+# The tool the supervisor closes an issue with; a rule's closing is recorded as one.
+CLOSE_ISSUE: Final = "close_issue"
+RULE: Final = "rule"
+OPERATE: Final = "operate"
 # How many closed issues one pass sorts in a project at most.
 SORTED_A_PASS: Final = 1000
 ROUTED_BECAUSE: Final = (
@@ -85,12 +112,21 @@ def _lets(project: ProjectRecord) -> dict[str, bool]:
     return {name: bool(kept[name]) for name in AUTONOMY}
 
 
+def plan_record(item: BacklogItem) -> bool:
+    """Whether the item says of itself that it is an Epic or a User Story: by its
+    labels or the start of its title, as the import of a workspace reads them."""
+    labels = item.issue_labels if isinstance(item.issue_labels, list) else []
+    return planning_kind({"title": item.title, "labels": labels}) is not None
+
+
 def accept(db: Session, project: ProjectRecord) -> int:
-    """Accept the issues that arrived from GitHub and stand as proposed."""
+    """Accept the issues that arrived from GitHub and stand as proposed, and what a flow
+    proposed after its own review let it through."""
     waiting = (
         BacklogItem.project_id == project.id,
         BacklogItem.state == "proposed",
-        BacklogItem.source == "github",
+        (BacklogItem.source == "github")
+        | (BacklogItem.proposed_by.in_(REVIEWED) & BacklogItem.source_run_id.is_not(None)),
     )
     count = int(db.scalar(select(func.count()).select_from(BacklogItem).where(*waiting)) or 0)
     if count:
@@ -140,7 +176,7 @@ def route(db: Session, project: ProjectRecord) -> int:
     types = issue_types.said(db, project.id, items)
     routed = 0
     for item in items:
-        if types.get(item.id, (None, None))[0] != "enhancement":
+        if types.get(item.id, (None, None))[0] != "enhancement" or plan_record(item):
             continue
         item.section_id = section.id
         item.routed_by = "platform"
@@ -307,6 +343,104 @@ def close(sessions: sessionmaker[Session], name: str) -> dict[str, list[str]]:
     return closed
 
 
+def unsort_plan(db: Session, project: ProjectRecord) -> int:
+    """Take the Epics and User Stories that came in as issues out of the section the
+    supervisor or a rule put them in. What the administrator placed stays."""
+    count = 0
+    for item in db.scalars(
+        select(BacklogItem)
+        .options(defer(BacklogItem.description), defer(BacklogItem.classification_reason))
+        .where(
+            BacklogItem.project_id == project.id,
+            BacklogItem.section_id.is_not(None),
+            BacklogItem.state.in_(OPEN_STATES),
+            BacklogItem.source == "github",
+            BacklogItem.routed_by.in_(("supervisor", "platform")),
+        )
+    ):
+        if not plan_record(item):
+            continue
+        item.section_id, item.routed_by, item.routing_reason = None, "platform", PLAN_RECORD
+        count += 1
+    return count
+
+
+def close_merged(db: Session, project: ProjectRecord) -> list[str]:
+    """Record the closing of each issue that is still open although the pull request a
+    run opened for it is merged. Returns the issues, as ``#number``."""
+    asked = {
+        str((said or {}).get("item"))
+        for said in db.scalars(
+            select(SupervisorAction.result).where(
+                SupervisorAction.tool == CLOSE_ISSUE, SupervisorAction.project_id == project.id
+            )
+        )
+    }
+    rows = db.execute(
+        select(BacklogItem)
+        .options(defer(BacklogItem.description), defer(BacklogItem.classification_reason))
+        .where(
+            BacklogItem.project_id == project.id,
+            BacklogItem.state.in_(OPEN_STATES),
+            BacklogItem.issue_number.is_not(None),
+            BacklogItem.repository.is_not(None),
+            BacklogItem.issue_state.is_distinct_from("closed"),
+            BacklogItem.facts.is_not(None),
+        )
+    ).scalars()
+    found = []
+    for item in rows:
+        facts = item.facts if isinstance(item.facts, dict) else {}
+        pull = facts.get("pull_request")
+        if not isinstance(pull, dict) or not pull.get("merged"):
+            continue
+        if not isinstance(pull.get("number"), int) or str(item.id) in asked:
+            continue
+        if facts.get("reopened") or staging_check(item) == "shows":
+            continue
+        found.append((item, int(pull["number"])))
+    if not found:
+        return []
+    busy = set(
+        db.scalars(
+            select(SandboxRun.item_id).where(
+                SandboxRun.item_id.in_([item.id for item, _ in found]),
+                SandboxRun.state.in_(("queued", "running", "waiting")),
+            )
+        )
+    )
+    closed = []
+    for item, number in found[:CLOSES_A_PASS]:
+        if item.id in busy:
+            continue
+        title = " ".join(str(item.title).split())[:120]
+        db.add(
+            SupervisorAction(
+                run_id=None,
+                tool=CLOSE_ISSUE,
+                kind=OPERATE,
+                arguments={"project": project.name, "item": str(item.id), "pull_request": number},
+                outcome="applied",
+                summary=(
+                    f"By rule: close issue #{item.issue_number} “{title}” ({project.name}) on "
+                    f"GitHub as completed, pull request #{number} being merged."
+                )[:600],
+                reason="The pull request a run opened for it is merged, and it was still open.",
+                project_id=project.id,
+                result={
+                    "item": str(item.id),
+                    "repository": item.repository,
+                    "number": item.issue_number,
+                    "pull_request": number,
+                    "close": "waits",
+                    "by": RULE,
+                },
+            )
+        )
+        closed.append(f"#{item.issue_number}")
+    return closed
+
+
 def _some(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
@@ -323,6 +457,18 @@ def _said(did: dict[str, Any]) -> str:
         parts.append(
             _some(did["sorted"], "closed issue", "closed issues")
             + " given the section its labels or its type call for"
+        )
+    if did.get("unsorted"):
+        parts.append(
+            _some(did["unsorted"], "Epic or User Story", "Epics and User Stories")
+            + " taken out of a section, being no piece of work"
+        )
+    if did.get("issues"):
+        parts.append(
+            _some(len(did["issues"]), "issue", "issues")
+            + " whose pull request is merged closed on GitHub ("
+            + ", ".join(did["issues"][:10])
+            + ")"
         )
     if did.get("stories"):
         parts.append(
@@ -377,6 +523,9 @@ class Rules:
                     if lets["work_unasked"]:
                         did["routed"] = route(db, project)
                         did["sorted"] = sort_closed(db, project)
+                        did["unsorted"] = unsort_plan(db, project)
+                    if lets["close_unasked"]:
+                        did["issues"] = close_merged(db, project)
                 if lets["close_unasked"]:
                     did.update(close(self.sessions, name))
             except Exception as error:  # noqa: BLE001 - one project must not stop the others
@@ -399,6 +548,8 @@ class Rules:
                             "accepted": int(did.get("accepted") or 0),
                             "routed": int(did.get("routed") or 0),
                             "sorted": int(did.get("sorted") or 0),
+                            "unsorted": int(did.get("unsorted") or 0),
+                            "issues": len(did.get("issues") or []),
                             "stories": len(did.get("stories") or []),
                             "epics": len(did.get("epics") or []),
                         },
@@ -420,7 +571,7 @@ def digest_lines(sessions: sessionmaker[Session], since: datetime) -> list[str]:
         ):
             facts = facts or {}
             mine = totals.setdefault(str(facts.get("project") or "?"), {})
-            for key in ("accepted", "routed", "sorted", "stories", "epics"):
+            for key in ("accepted", "routed", "sorted", "issues", "stories", "epics"):
                 mine[key] = mine.get(key, 0) + int(facts.get(key) or 0)
     lines = []
     for name in sorted(totals):
@@ -431,6 +582,7 @@ def digest_lines(sessions: sessionmaker[Session], since: datetime) -> list[str]:
                 (mine["accepted"], "issues accepted"),
                 (mine["routed"], "enhancements put in the section Issues"),
                 (mine["sorted"], "closed issues given a section"),
+                (mine["issues"], "issues whose pull request is merged closed on GitHub"),
                 (mine["stories"], "delivered User Stories closed"),
                 (mine["epics"], "finished Epics closed"),
             )

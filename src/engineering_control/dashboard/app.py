@@ -616,6 +616,12 @@ def create_app(
                 await records.toolbox.label_rated(github)
             except Exception as error:  # noqa: BLE001 - tried again at the next pass
                 log_failure("rated-bugs", "Labelling a rated bug on GitHub failed", error)
+            try:
+                # The same for an issue whose closing was decided, by the supervisor or
+                # by rule: it is closed on GitHub here.
+                await records.toolbox.close_asked(github)
+            except Exception as error:  # noqa: BLE001 - tried again at the next pass
+                log_failure("closed-issues", "Closing an issue on GitHub failed", error)
 
     async def keep_organizing(records: DashboardRepository) -> None:
         """The runs of Organize that are under way are carried on: each follows its
