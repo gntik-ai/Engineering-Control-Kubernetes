@@ -1183,6 +1183,8 @@ What the review found, and what was done:
 
 Not changed: the review batches that remove links or stories (their error bar is measured from lines the administrator judges), and the limit of six turns an hour for the supervisor's own work across all projects, which six projects now share.
 
+**Carried out on live (10 December, 17:57 UTC).** Image `233229ec`, with the line of calls emptied first and no run under way; eight pods running afterwards. The rules' first pass took the 30 Epics and User Stories the supervisor had filed in falcone-workflow out of their section again and accepted 6 more issues there. Falcone's sorting went on as built: in its turn of 17:20 the supervisor typed the 30 listed issues as enhancements, the rule put them under Issues at 17:36, and 8 issues were left in no section for the turn that follows. The supervisor's stored prompt reads as the new one, and its tools list `close_issue`. No issue of Falcone met the rule at that moment (none stands open with a merged pull request of its own): #2100 and #2095, which the pull request of #1056 fixed, are the supervisor's to close in its next turn of its own.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
