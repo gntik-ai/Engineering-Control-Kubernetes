@@ -23,6 +23,7 @@ from engineering_control.db.models import (
     ProjectSection,
     ProjectStoryEpic,
     ProjectUserStory,
+    SandboxRun,
     StoryDelivery,
     SupervisorIncident,
     SupervisorMessage,
@@ -293,6 +294,97 @@ async def test_the_platform_gives_the_supervisor_a_turn_for_what_waits(site: Any
     assert len(_standing(site)) == 1
     site.operations.watch(now + timedelta(hours=25))
     assert len(_standing(site)) == 2
+
+
+def test_a_bug_whose_fix_failed_does_not_hold_the_other_work_back(site: Any) -> None:  # noqa: F811
+    """On live one bug stood between Falcone and 669 issues that were ready: its fix had
+    failed twice on what only the administrator can give, so no queue was made of it, and
+    because it still waited for its fix, none was made of anything else either."""
+    bug = _a_bug(site)
+    with site.sessions.begin() as db:
+        item = db.get_one(BacklogItem, bug)
+        db.add(
+            BacklogItem(
+                project_id=item.project_id,
+                section_id=item.section_id,
+                title="Show the size of an export before it is made",
+                source="github",
+                state=item.state,
+                issue_number=31,
+                issue_state="open",
+                issue_labels=["enhancement"],
+            )
+        )
+    now = datetime.now(UTC)
+
+    def read_now() -> dict[str, Any]:
+        with site.sessions() as db:
+            return standing.survey(db, db.get_one(ProjectRecord, _project(site)), now)
+
+    # A bug nobody tried yet comes first: the enhancement waits for it.
+    read = read_now()
+    assert read["bugs_ready_count"] == 1 and read["bugs_untried_count"] == 1
+    assert read["enhancements_ready_count"] == 1
+    assert "fix_failed" not in read["bugs_ready"][0]
+    assert standing.calls_for(read, now) == ["1 bug(s) can be fixed and are in no queue"]
+    before = standing.signature(read)
+
+    # Its fix failed, twice: it is still a bug that can be fixed, and said to have failed.
+    for _ in range(2):
+        run = site.runs.start_item(bug, toolchain={})
+        with site.sessions.begin() as db:
+            db.get_one(SandboxRun, UUID(run["id"])).state = "failed"
+    read = read_now()
+    assert read["bugs_ready_count"] == 1 and read["bugs_untried_count"] == 0
+    assert read["bugs_ready"][0]["fix_failed"] == 2
+    assert standing.calls_for(read, now) == [
+        "1 bug(s) can be fixed and are in no queue",
+        "1 enhancement(s) are ready",
+    ]
+    # That is another state of things than the one a turn was given for before.
+    assert standing.signature(read) != before
+    # The order says what to do with such a bug, and that the rest goes on.
+    assert '"fix_failed"' in standing.INSTRUCTIONS
+    assert "does not hold the other work back" in standing.INSTRUCTIONS
+
+
+def test_what_the_supervisor_skipped_and_github_still_shows_open_is_put_before_it(
+    site: Any,  # noqa: F811
+) -> None:
+    """On live three bugs of Falcone were skipped as done on main, and their issues stood
+    open on GitHub: setting an issue aside says nothing there."""
+    with site.sessions.begin() as db:
+        item = db.get_one(BacklogItem, site.item_id)
+        item.issue_labels, item.issue_state, item.state = ["bug"], "open", "skipped"
+        item.facts = {
+            **(item.facts or {}),
+            "skipped_by": "supervisor",
+            "skipped_reason": "Pull request #2097 of #1056 brought the patched driver to main.",
+        }
+        for number, state, by in ((41, "open", "administrator"), (42, "closed", "supervisor")):
+            db.add(
+                BacklogItem(
+                    project_id=item.project_id,
+                    section_id=item.section_id,
+                    title=f"Set aside, {number}",
+                    source="github",
+                    state="skipped",
+                    issue_number=number,
+                    issue_state=state,
+                    issue_labels=["bug"],
+                    facts={"skipped_by": by, "skipped_reason": "Not now."},
+                )
+            )
+    now = datetime.now(UTC)
+    with site.sessions() as db:
+        read = standing.survey(db, db.get_one(ProjectRecord, _project(site)), now)
+    # Only what the supervisor itself set aside, and only while GitHub shows it open.
+    (entry,) = read["skipped_open"]
+    assert read["skipped_open_count"] == 1 and entry["item"] == str(site.item_id)
+    assert "Pull request #2097" in entry["skipped_because"]
+    assert standing.calls_for(read, now) == ["1 issue(s) it skipped are open on GitHub"]
+    assert standing.signature(read) != standing.signature({**read, "skipped_open_count": 0})
+    assert '"skipped_open"' in standing.INSTRUCTIONS and "close_issue" in standing.INSTRUCTIONS
 
 
 def test_the_survey_reads_what_waits_and_says_why_it_calls_for_a_turn(site: Any) -> None:  # noqa: F811

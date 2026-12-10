@@ -8,8 +8,9 @@ project at a time.
 
 Noticing is the platform's and needs no model. ``survey`` reads by rule what waits in a
 project and nobody took up: runs that are paused, queues that stand, bugs whose fix can
-start, issues in no section or of no type, enhancements that are ready, and the work a
-connection with another project ties to this one. When something of that calls for a
+start, issues in no section or of no type, enhancements that are ready, issues the
+supervisor set aside that GitHub still shows as open, and the work a connection with
+another project ties to this one. When something of that calls for a
 turn, and the project's page says the supervisor works by itself (``work_unasked``), the
 platform opens an incident of the kind ``standing_work``; the operations role gives the
 supervisor a turn for it, with the survey read afresh and the order to work through it.
@@ -103,7 +104,10 @@ stopped it is gone. A failure every item will repeat is the project's: the queue
 paused, with the reason. A draft you made that still stands: start it (start_queue).
 3. Bugs whose fix can start ("bugs_ready"), in no queue: make a queue of them (make_queue), \
 in the order they are given (most severe first, the oldest first within a severity), and \
-start it. A bug with no severity ("bugs_unrated") whose report says plainly what it breaks \
+start it. A bug that says "fix_failed" was tried that many times and its last fix failed: \
+read why (get_run). Queue it again only when what stopped it is gone; where a new run would \
+stop at the same place, leave it out, say what it lacks and who can give that, and go on \
+with the rest. A bug with no severity ("bugs_unrated") whose report says plainly what it breaks \
 and for whom: give it one (rate_bug). A bug or an issue that is open on GitHub although \
 it is done on the branch (another issue's merged pull request fixed it as well, as a run \
 or its record says): close it (close_issue) and name that pull request; the platform \
@@ -122,9 +126,15 @@ administrator. Say its type as well, bug or enhancement (classify_issue), where 
 leaves no doubt: an issue with no type cannot be queued. When more are in no section than \
 are listed, the platform gives you the next ones in a turn that follows this one.
 5. Enhancements that are ready ("enhancements_ready"), when no queue of enhancements runs \
-and no bug waits for its fix: make a queue of at most five and start it. Put first what \
-other work depends on, and what a connection ties to work of another project ("connected": \
-work the other project has done or has under way comes before work it has not begun).
+and no bug waits that you queue in this turn: make a queue of at most five and start it. A \
+bug whose fix failed and that waits for the administrator does not hold the other work back. \
+Put first what other work depends on, and what a connection ties to work of another project \
+("connected": work the other project has done or has under way comes before work it has not \
+begun).
+6. Issues you skipped that are still open on GitHub ("skipped_open", each with the reason \
+you gave): one you skipped because it is done on the branch is closed (close_issue), naming \
+the merged pull request that did it. One you skipped for another reason stays open: say in \
+a line what it waits for.
 Where "room" names a reason, the budgets leave no room: start nothing, and do the rest. \
 You never approve, publish, merge or deploy; the platform merges what is green.
 Then close the incident with conclude_incident: what you did, one line each, and what is \
@@ -237,6 +247,7 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
         return {
             "bugs_ready": [],
             "bugs_ready_count": 0,
+            "bugs_untried_count": 0,
             "bugs_unrated": [],
             "bugs_unrated_count": 0,
             "bugs_cannot_be_fixed": engine["refused"],
@@ -250,6 +261,7 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
     # The latest run of each bug that is open, and of no other item: a run carries
     # everything its steps left.
     fixes: dict[UUID, SandboxRun] = {}
+    failed: dict[UUID, int] = {}
     if stand:
         for run in db.scalars(
             select(SandboxRun)
@@ -261,6 +273,8 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
         ):
             if run.item_id is not None:
                 fixes[run.item_id] = run
+                if run.state == "failed":
+                    failed[run.item_id] = failed.get(run.item_id, 0) + 1
     opened = bug_section._opened(db, project) if stand else {}
     order = {severity: place for place, severity in enumerate(bug_section.SEVERITIES)}
     ready, unrated = [], []
@@ -282,11 +296,24 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
             bug_section._reported(found[0], opened),
         )
     )
+    # A bug whose last fix failed was tried: whether it is tried again is read from why it
+    # failed, and until then it does not stand before the other work.
+    tried = {
+        item.id
+        for item, _ in ready
+        if (last := fixes.get(item.id)) is not None and last.state == "failed"
+    }
     return {
         "bugs_ready": [
-            {**_named(item), "severity": severity or "none"} for item, severity in ready[:LISTED]
+            {
+                **_named(item),
+                "severity": severity or "none",
+                **({"fix_failed": failed.get(item.id, 1)} if item.id in tried else {}),
+            }
+            for item, severity in ready[:LISTED]
         ],
         "bugs_ready_count": len(ready),
+        "bugs_untried_count": len(ready) - len(tried),
         "bugs_unrated": unrated[:LISTED],
         "bugs_unrated_count": len(unrated),
     }
@@ -368,6 +395,39 @@ def _issues(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, A
         "untyped_count": len(untyped),
         "enhancements_ready": [_named(item) for item in ready[:LISTED]],
         "enhancements_ready_count": len(ready),
+    }
+
+
+def _skipped(db: Session, project: ProjectRecord) -> dict[str, Any]:
+    """What the supervisor set aside and GitHub still shows as open. Setting an issue aside
+    ends the work on it here and says nothing on GitHub: where it was set aside because it
+    is done, it stood open there for good."""
+    found = [
+        item
+        for item in db.scalars(
+            select(BacklogItem)
+            .options(*LIGHT)
+            .where(
+                BacklogItem.project_id == project.id,
+                BacklogItem.state == "skipped",
+                BacklogItem.source == "github",
+                BacklogItem.issue_number.is_not(None),
+                BacklogItem.issue_state == "open",
+            )
+            .order_by(BacklogItem.created_at)
+            .limit(500)
+        )
+        if (item.facts or {}).get("skipped_by") == "supervisor"
+    ]
+    return {
+        "skipped_open": [
+            {
+                **_named(item),
+                "skipped_because": _words((item.facts or {}).get("skipped_reason"), 300),
+            }
+            for item in found[:LISTED]
+        ],
+        "skipped_open_count": len(found),
     }
 
 
@@ -459,6 +519,7 @@ def survey(db: Session, project: ProjectRecord, now: datetime | None = None) -> 
         "queues": queues,
         **_bugs(db, project, held),
         **_issues(db, project, held),
+        **_skipped(db, project),
         "connected": connected(db, project),
     }
 
@@ -501,9 +562,13 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
         found.get("enhancements_ready_count")
         and room
         and not enhancements_run
-        and not found.get("bugs_ready_count")
+        # A bug whose fix failed waits for what a new run would lack as well: it is not
+        # to keep every other piece of work of the project standing.
+        and not found.get("bugs_untried_count", found.get("bugs_ready_count"))
     ):
         reasons.append(f"{found['enhancements_ready_count']} enhancement(s) are ready")
+    if found.get("skipped_open_count"):
+        reasons.append(f"{found['skipped_open_count']} issue(s) it skipped are open on GitHub")
     return reasons
 
 
@@ -520,6 +585,13 @@ def signature(found: dict[str, Any]) -> str:
         "enhancements": found.get("enhancements_ready_count", 0),
         "room": bool(found.get("room")),
     }
+    # These two are said only where there is something to say, so that what was read
+    # before they were looked at reads the same.
+    untried = found.get("bugs_untried_count", told["bugs"])
+    if untried != told["bugs"]:
+        told["untried"] = untried
+    if found.get("skipped_open_count"):
+        told["skipped"] = found["skipped_open_count"]
     return hashlib.sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:24]
 
 
