@@ -71,6 +71,12 @@ def test_merging_what_is_green_is_on_where_nothing_was_said() -> None:
         "amend_unasked": False,
         # Taking a run up by itself may spend on a repair: off until it is said.
         "follow_unasked": False,
+        # What the supervisor may do in a project by itself: off until it is said.
+        "work_unasked": False,
+        "start_unasked": False,
+        "bug_unasked": False,
+        "accept_unasked": False,
+        "close_unasked": False,
     }
     merge, checks = TASKS["github.merge"], TASKS["github.checks"]
     assert merge.outcomes == ("ok", "changed", "conflicts")

@@ -39,7 +39,7 @@ from engineering_control.db.models import (
 )
 from engineering_control.flow_library import WORK_KINDS
 from engineering_control.sandbox.runs import pause_of
-from engineering_control.supervisor import following
+from engineering_control.supervisor import by_rule, following, standing
 from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.reviews import destination, inventory
 
@@ -53,6 +53,9 @@ INCIDENTS_PER_TURN: Final = 5
 # administrator.
 MAX_LOOKS: Final = 2
 OPEN: Final = ("open", "looking", "waiting")
+# What is no trouble: the supervisor is given a turn of its own for it, after the trouble,
+# and nothing of it is put before the administrator while it waits.
+OWN_TURN: Final = (following.KIND, standing.KIND)
 TITLE: Final = "Supervisor (operations): "
 
 INSTRUCTIONS: Final = """\
@@ -130,6 +133,10 @@ class Operations:
         self.next_review_check: datetime | None = None
         # What happens to the runs, read as a feed, and the moments in it.
         self.following = following.Following(sessions)
+        # The projects where the supervisor works without being asked.
+        self.standing = standing.Standing()
+        # What the platform does there by rule, with no model.
+        self.rules = by_rule.Rules(sessions)
 
     def settings(self) -> dict[str, Any]:
         return dict(self.conversation.definitions.current()["operations"])
@@ -163,6 +170,9 @@ class Operations:
                 *self._paused(session),
                 *review_alerts,
                 *moments,
+                # Work that waits in a project where the supervisor works by itself:
+                # only where it looks by itself at all.
+                *(self.standing.due(session, now) if settings["enabled"] else []),
             ]
             keys = [(incident.kind, incident.ref) for incident in found]
             known = (
@@ -447,7 +457,7 @@ class Operations:
                 select(SupervisorIncident)
                 .where(
                     SupervisorIncident.state == "open",
-                    SupervisorIncident.kind != following.KIND,
+                    SupervisorIncident.kind.not_in(OWN_TURN),
                 )
                 .order_by(SupervisorIncident.created_at)
                 .limit(INCIDENTS_PER_TURN)
@@ -477,6 +487,19 @@ class Operations:
                         .with_for_update()
                     ).all()
             if not incidents:
+                # Neither trouble nor a moment waits: the work of one project where the
+                # supervisor works by itself, the one that waits longest.
+                incidents = session.scalars(
+                    select(SupervisorIncident)
+                    .where(
+                        SupervisorIncident.state == "open",
+                        SupervisorIncident.kind == standing.KIND,
+                    )
+                    .order_by(SupervisorIncident.created_at)
+                    .limit(1)
+                    .with_for_update()
+                ).all()
+            if not incidents:
                 return None
             asked = session.scalar(
                 select(func.count())
@@ -492,7 +515,16 @@ class Operations:
             run = self.conversation.open_turn(
                 session,
                 title=f"{TITLE}{incidents[0].summary}",
-                data={"channel": "operations", "incidents": [str(i.id) for i in incidents]},
+                data={
+                    "channel": "operations",
+                    "incidents": [str(i.id) for i in incidents],
+                    # A turn of the standing order: its report is the digest's, not news.
+                    **(
+                        {"standing": (incidents[0].facts or {}).get("project")}
+                        if incidents[0].kind == standing.KIND
+                        else {}
+                    ),
+                },
             )
             if run is None:
                 return None
@@ -507,6 +539,8 @@ class Operations:
             asks = (
                 "The platform told the supervisor where a run it follows stands"
                 if incidents[0].kind == following.KIND
+                else "The platform gave the supervisor a turn of its own"
+                if incidents[0].kind == standing.KIND
                 else "The platform asked the supervisor to look at"
             )
             session.add(
@@ -532,6 +566,9 @@ class Operations:
                 .where(SupervisorIncident.id.in_([UUID(str(value)) for value in wanted]))
                 .order_by(SupervisorIncident.created_at)
             ).all()
+            if incidents and all(i.kind == standing.KIND for i in incidents):
+                # The standing order: what waits in the project, read now.
+                return standing.asked(session, incidents[0])
             lines = []
             for incident in incidents:
                 project = (
@@ -648,6 +685,10 @@ class Operations:
                     # to put before the administrator.
                     incident.state, incident.closed_at = "handled", datetime.now(UTC)
                     incident.diagnosis = following.PASSED
+                elif incident.kind == standing.KIND:
+                    # Work that still waits is found again at the next look.
+                    incident.state, incident.closed_at = "handled", datetime.now(UTC)
+                    incident.diagnosis = standing.NO_ANSWER
                 elif int(facts.get("looks") or 0) >= MAX_LOOKS:
                     incident.state = "waiting"
                     incident.facts = {**facts, "needs": "administrator"}
@@ -709,7 +750,7 @@ class Operations:
                 needs = (incident.facts or {}).get("needs")
                 if incident.state == "waiting" and needs != "administrator":
                     continue
-                if incident.state == "open" and (enabled or incident.kind == following.KIND):
+                if incident.state == "open" and (enabled or incident.kind in OWN_TURN):
                     continue
                 entries.append(
                     {

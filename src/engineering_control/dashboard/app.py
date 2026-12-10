@@ -605,6 +605,18 @@ def create_app(
             except Exception as error:  # noqa: BLE001 - tried again at the next pass
                 log_failure("accepted-closes", "Carrying out an accepted close failed", error)
 
+    async def keep_rated_bugs_labelled(
+        records: DashboardRepository, github: GitHubApp | None
+    ) -> None:
+        """A severity the supervisor gave a bug holds here at once; its label is written
+        to GitHub here, where the GitHub App is at hand."""
+        while True:
+            await asyncio.sleep(30)
+            try:
+                await records.toolbox.label_rated(github)
+            except Exception as error:  # noqa: BLE001 - tried again at the next pass
+                log_failure("rated-bugs", "Labelling a rated bug on GitHub failed", error)
+
     async def keep_organizing(records: DashboardRepository) -> None:
         """The runs of Organize that are under way are carried on: each follows its
         check's asking and gathers what was answered when that is over."""
@@ -744,6 +756,9 @@ def create_app(
             keepers.append(asyncio.create_task(keep_the_record_short(resolved_repository)))
             keepers.append(
                 asyncio.create_task(keep_accepted_closes_carried_out(resolved_repository))
+            )
+            keepers.append(
+                asyncio.create_task(keep_rated_bugs_labelled(resolved_repository, resolved_github))
             )
             keepers.append(asyncio.create_task(keep_exchange_rates_current(resolved_repository)))
             keepers.append(asyncio.create_task(keep_planning_health_measured(resolved_repository)))
@@ -6291,6 +6306,11 @@ def create_app(
                     merge_unasked=body.merge_unasked,
                     amend_unasked=body.amend_unasked,
                     follow_unasked=body.follow_unasked,
+                    work_unasked=body.work_unasked,
+                    start_unasked=body.start_unasked,
+                    bug_unasked=body.bug_unasked,
+                    accept_unasked=body.accept_unasked,
+                    close_unasked=body.close_unasked,
                 )
             ),
             event="dashboard.project_without_asking_set",

@@ -36,9 +36,14 @@ from engineering_control.dashboard.bug_section import (
     PARTS as BUG_PARTS,
 )
 from engineering_control.dashboard.bug_section import (
+    SEVERITIES,
     alike_open,
     check_report,
     draft_report,
+    severity_label,
+)
+from engineering_control.dashboard.bug_section import (
+    rate as rate_bug,
 )
 from engineering_control.dashboard.execution_plans import ExecutionPlans
 from engineering_control.dashboard.project_records import (
@@ -137,6 +142,24 @@ CARRIED_OUT_LATER: Final = (
 CLOSE_STALE: Final = timedelta(minutes=20)
 
 
+# What a project may let the supervisor do without the administrator's confirmation: the
+# tool, and the project's setting that says so (``dashboard/without_asking.py``). Where
+# the setting is on, the tool holds at once whatever its mode says; a doubt about the
+# one change (the supervisor is not sure, the budgets leave no room) stands all the same.
+BY_ITSELF: Final = {
+    "start_queue": "start_unasked",
+    "start_item": "start_unasked",
+    "start_section_run": "start_unasked",
+    "prepare_epic": "start_unasked",
+    "change_execution_plan": "start_unasked",
+    "report_bug": "bug_unasked",
+    "classify_issue": "bug_unasked",
+    "rate_bug": "bug_unasked",
+}
+# The label of a severity the supervisor gave is written to GitHub after the decision.
+LABEL_WAITS: Final = "waits"
+
+
 @dataclass(frozen=True)
 class Outcome:
     """What the supervisor is told about a call."""
@@ -153,6 +176,9 @@ class Intent:
     project: str | None = None
     # Set when the change has to be confirmed whatever the definition says, with why.
     confirm: str | None = None
+    # The confirmation is a rule's and not a doubt about this one change: a project that
+    # lets the supervisor do this kind of thing by itself (BY_ITSELF) lifts it.
+    lifts: bool = False
 
 
 def _text(value: Any, *, bounded: bool = True) -> str:
@@ -429,7 +455,12 @@ class Toolbox:
             self._target(scope, intent.project)
         reason = _words(arguments.get("reason"))
         why = intent.confirm
-        if why is None and choice.get("mode") != "automatic":
+        # A project may let the supervisor do this kind of thing by itself.
+        setting = BY_ITSELF.get(name)
+        lifted = bool(setting and self._lets(intent.project, setting))
+        if why is not None and intent.lifts and lifted:
+            why = None
+        if why is None and choice.get("mode") != "automatic" and not lifted:
             why = "You asked to confirm this kind of action yourself."
         if why is None and self._over_limit(run_id):
             why = "The supervisor reached its limit of actions taken without asking."
@@ -466,9 +497,20 @@ class Toolbox:
             reason=reason,
             project=intent.project,
             # What a queue was not made of is part of the record, with the reason.
-            **({"detail": left} if (left := _left_out(result)) else {}),
+            detail=_left_out(result) or None,
+            # A severity's label is written to GitHub after it: the record says it waits.
+            result=result if name == "rate_bug" else None,
         )
         return Outcome(f"Done: {intent.summary} {_text(result)}")
+
+    def _lets(self, project: str | None, setting: str) -> bool:
+        """Whether the project lets the supervisor do that kind of thing by itself."""
+        if not project:
+            return False
+        try:
+            return bool(WithoutAsking(self.sessions).of(project).get(setting))
+        except ProjectNotFound:
+            return False
 
     def _over_limit(self, run_id: UUID) -> bool:
         hour_ago = datetime.now(UTC) - timedelta(hours=1)
@@ -499,6 +541,7 @@ class Toolbox:
         reason: str | None = None,
         detail: str | None = None,
         project: str | None = None,
+        result: dict[str, Any] | None = None,
     ) -> None:
         with self.sessions.begin() as session:
             project_id = (
@@ -519,6 +562,7 @@ class Toolbox:
                     reason=reason[:600] if reason else None,
                     detail=detail[:600] if detail else None,
                     project_id=project_id,
+                    result=result,
                 )
             )
 
@@ -1157,6 +1201,23 @@ class Toolbox:
                 f"Classify {project} issue {item['title']} as {category}.",
                 project,
                 "Confirmation applies its GitHub label once published.",
+                lifts=True,
+            )
+        if name == "rate_bug":
+            rating = str(arguments.get("severity") or "")
+            if rating not in SEVERITIES:
+                raise ProjectInvalid("A severity is critical, high, medium or low.")
+            item = self.backlog.get(_uuid(arguments.get("item"), "a bug"))
+            if item["project"] != project:
+                raise ProjectInvalid("The bug is of another project.")
+            if item["state"] not in OPEN_STATES or item["issue_state"] == "closed":
+                raise ProjectInvalid("The bug is not open any more")
+            unsure = self._unsure(arguments)
+            return Intent(
+                f"Give the bug “{_words(item['title'], 120)}” ({project}) the severity {rating}.",
+                project,
+                unsure or "Giving a severity confirms the bug and labels its issue on GitHub.",
+                lifts=unsure is None,
             )
         if name == "prepare_epic":
             self.plans.preview(str(project), _uuid(arguments.get("epic"), "an Epic"))
@@ -1164,6 +1225,7 @@ class Toolbox:
                 f"Prepare Epic {arguments['epic']} in {project}.",
                 project,
                 "This starts project execution planning.",
+                lifts=True,
             )
         if name == "change_execution_plan":
             execution = self.plans.detail(str(project), _uuid(arguments.get("queue"), "a queue"))
@@ -1193,6 +1255,7 @@ class Toolbox:
                 f"in {project} (revision {execution['version']}).",
                 project,
                 "Review the requested changes to the project queue.",
+                lifts=True,
             )
         if name in ("propose_flow", "retire_flow"):
             key = str((arguments.get("document") or {}).get("key") or arguments.get("flow") or "")
@@ -1333,6 +1396,9 @@ class Toolbox:
                     + " | ".join(said),
                     600,
                 ),
+                # A bug that looks like one that is open is the administrator's to
+                # tell apart, whatever the project lets the supervisor do.
+                lifts=not alike,
             )
         if name == "route_item":
             item = self.backlog.get(_uuid(arguments.get("item"), "an item"))
@@ -1744,6 +1810,28 @@ class Toolbox:
                 "bug": str(reported),
                 "created": "Its issue is being created on GitHub; it has a number within "
                 "a minute, on the project's Bugs page.",
+            }
+        if name == "rate_bug":
+            rated = rate_bug(
+                self.sessions,
+                str(arguments["project"]),
+                _uuid(arguments["item"], "a bug"),
+                str(arguments["severity"]),
+            )
+            return {
+                "bug": rated["bug"],
+                "severity": rated["severity"],
+                "confirmed": True,
+                # Written by the one that holds the GitHub App, within a minute.
+                **(
+                    {
+                        "label": LABEL_WAITS,
+                        "repository": rated["repository"],
+                        "number": rated["number"],
+                    }
+                    if rated["number"]
+                    else {}
+                ),
             }
         if name == "remember_approach":
             return self.learning.approach(arguments)
@@ -2171,6 +2259,70 @@ class Toolbox:
         if row["outcome"] == "failed":
             raise ProjectConflict(str(row["detail"]))
         return row
+
+    async def label_rated(self, github: GitHubApp | None = None) -> int:
+        """Write to GitHub the label of each severity the supervisor gave and that is not
+        there yet: the severity's label put on, the other severities' taken off. Only
+        where the GitHub App is at hand. What GitHub does not take stays to be written at
+        the next pass, and the severity holds here meanwhile. Returns how many were
+        written."""
+        github = github or self.github
+        if github is None:
+            return 0
+        waiting = await asyncio.to_thread(self._rated)
+        written = 0
+        for action_id, repository, number, severity in waiting:
+            try:
+                token = await github.repository_token(repository, {"issues": "write"})
+                try:
+                    labels = await github.label_workspace_issue(
+                        repository,
+                        number,
+                        token=token,
+                        add={severity_label(severity): SEVERITIES[severity]},
+                        remove=[severity_label(other) for other in SEVERITIES if other != severity],
+                    )
+                finally:
+                    await github.revoke(token)
+            except GitHubAppError as error:
+                LOG.warning("severity_label_failed", issue=number, error=str(error)[:200])
+                continue
+            await asyncio.to_thread(self._labelled, action_id, labels)
+            written += 1
+        return written
+
+    def _rated(self) -> list[tuple[UUID, str, int, str]]:
+        """The severities the supervisor gave whose label is not on GitHub yet."""
+        with self.sessions() as db:
+            actions = db.scalars(
+                select(SupervisorAction)
+                .where(
+                    SupervisorAction.tool == "rate_bug",
+                    SupervisorAction.outcome.in_(("applied", "accepted")),
+                    SupervisorAction.created_at > datetime.now(UTC) - timedelta(days=7),
+                )
+                .order_by(SupervisorAction.created_at)
+                .limit(200)
+            ).all()
+            return [
+                (action.id, str(said["repository"]), int(said["number"]), str(said["severity"]))
+                for action in actions
+                if (said := action.result or {}).get("label") == LABEL_WAITS
+                and said.get("repository")
+                and said.get("number")
+                and said.get("severity") in SEVERITIES
+            ][:10]
+
+    def _labelled(self, action_id: UUID, labels: list[str]) -> None:
+        with self.sessions.begin() as db:
+            action = db.get(SupervisorAction, action_id, with_for_update=True)
+            if action is None:
+                return
+            said = dict(action.result or {})
+            action.result = {**said, "label": "written"}
+            item = db.get(BacklogItem, _uuid(said.get("bug"), "a bug"))
+            if item is not None:
+                item.issue_labels = labels
 
     def carry_out_closes(self) -> int:
         """Carry out the closes of waiting cases that were accepted and not done yet, one

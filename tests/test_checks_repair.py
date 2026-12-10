@@ -704,6 +704,12 @@ async def test_a_project_may_let_the_platform_publish_and_merge_without_asking(
         "merge_unasked": True,
         "amend_unasked": False,
         "follow_unasked": False,
+        # What the supervisor may do by itself is off until it is said.
+        "work_unasked": False,
+        "start_unasked": False,
+        "bug_unasked": False,
+        "accept_unasked": False,
+        "close_unasked": False,
         "changed_at": None,
     }
     saved = settings.save(PROJECT, publish_unasked=True, merge_unasked=True)
@@ -809,3 +815,16 @@ def test_the_console_sets_what_goes_without_asking_with_the_password(world: Any)
         # Nothing was said of merging: it stays as it stood, which is on.
         assert (said.json()["publish_unasked"], said.json()["merge_unasked"]) == (True, True)
         assert client.get(path).json()["changed_at"]
+        # What the supervisor may do by itself is set the same way, each thing by itself,
+        # and what is not spoken of stays as it stands.
+        assert said.json()["work_unasked"] is False
+        said = post(
+            publish_unasked=True,
+            work_unasked=True,
+            close_unasked=True,
+            **{"current_password": password},
+        )
+        assert (said.json()["work_unasked"], said.json()["close_unasked"]) == (True, True)
+        assert said.json()["start_unasked"] is False
+        said = post(publish_unasked=True, start_unasked=True, current_password=password)
+        assert (said.json()["work_unasked"], said.json()["start_unasked"]) == (True, True)

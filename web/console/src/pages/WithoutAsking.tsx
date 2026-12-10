@@ -17,8 +17,65 @@ import { apiUrl, postJson, useResource, type MergeRule, type WithoutAsking } fro
 import { LoadError } from '../parts';
 import { useSubmit } from './ProjectDialogs';
 
+/** What the supervisor may do in a project by itself: each lifts one confirmation. */
+const AUTONOMY = [
+  {
+    key: 'work_unasked',
+    label: 'The supervisor works on this project without being asked',
+    says:
+      'Off: the supervisor acts when you write to it, or when a run is in trouble. On: the platform looks at the ' +
+      'project by rule and, when something waits that nobody took up (a run it paused, bugs whose fix can start, a ' +
+      'queue that stands, issues in no section), gives the supervisor a turn of its own for it, once an hour at ' +
+      'most. What it then may do is what the switches below and its tools allow.',
+  },
+  {
+    key: 'start_unasked',
+    label: 'The supervisor starts work without your confirmation',
+    says:
+      'Off: a queue, an item, a run of a section or the plan of an Epic it wants to start waits in your inbox. On: ' +
+      'it starts them. The money of the month, the runs at once and a queue that pauses after two failures in a ' +
+      'row hold as they do for you. Work that is started spends.',
+  },
+  {
+    key: 'bug_unasked',
+    label: 'The supervisor opens bugs, and says type and severity, without your confirmation',
+    says:
+      'Off: a bug it wants to report, the type of an issue (bug or enhancement) and the severity of a bug wait in ' +
+      'your inbox. On: it does so when it is sure. All three write to GitHub: the issue with the bug label, and a ' +
+      'label. A bug that looks like one that is open still waits for you.',
+  },
+  {
+    key: 'accept_unasked',
+    label: 'Issues that arrive from GitHub are in the backlog without being accepted',
+    says:
+      'Off: an issue that arrives is proposed, and waits in your inbox as undecided. On: it is accepted as it ' +
+      'arrives, and so are the ones that wait now. No model is asked, and nothing is written to GitHub.',
+  },
+  {
+    key: 'close_unasked',
+    label: 'What is finished is closed by the platform',
+    says:
+      'Off: a User Story that was delivered and an Epic whose stories are all closed wait for you. On: the ' +
+      'platform closes them by rule, with no model: a User Story when every issue of it is closed as done and its ' +
+      'delivery was shown, an Epic when every User Story of it is closed. Nothing else is closed, and each close ' +
+      'is in the record.',
+  },
+] as const;
+type AutonomyKey = (typeof AUTONOMY)[number]['key'];
+type Autonomy = Record<AutonomyKey, boolean>;
+const NONE: Autonomy = {
+  work_unasked: false,
+  start_unasked: false,
+  bug_unasked: false,
+  accept_unasked: false,
+  close_unasked: false,
+};
+const autonomyOf = (stored: WithoutAsking): Autonomy =>
+  Object.fromEntries(AUTONOMY.map(({ key }) => [key, Boolean(stored[key])])) as Autonomy;
+
 /** What the platform may do with a project's changes without asking: open the pull request
- * when the reader passed a change, and merge when GitHub's checks are green. */
+ * when the reader passed a change, and merge when GitHub's checks are green; and what the
+ * supervisor may do in the project by itself. */
 export function WithoutAskingCard({ project }: { project: string }) {
   const path = `projects/${encodeURIComponent(project)}/without-asking`;
   const settings = useResource<WithoutAsking>(apiUrl(path));
@@ -28,6 +85,7 @@ export function WithoutAskingCard({ project }: { project: string }) {
   const [merge, setMerge] = useState(false);
   const [amend, setAmend] = useState(false);
   const [follow, setFollow] = useState(false);
+  const [own, setOwn] = useState<Autonomy>(NONE);
   const [password, setPassword] = useState('');
   useEffect(() => {
     if (!stored) return;
@@ -35,6 +93,7 @@ export function WithoutAskingCard({ project }: { project: string }) {
     setMerge(stored.merge_unasked);
     setAmend(Boolean(stored.amend_unasked));
     setFollow(Boolean(stored.follow_unasked));
+    setOwn(autonomyOf(stored));
   }, [stored]);
   const save = useSubmit(
     () =>
@@ -43,6 +102,7 @@ export function WithoutAskingCard({ project }: { project: string }) {
         merge_unasked: merge,
         amend_unasked: amend,
         follow_unasked: follow,
+        ...own,
         current_password: password,
       }),
     () => {
@@ -55,12 +115,25 @@ export function WithoutAskingCard({ project }: { project: string }) {
     (publish !== stored?.publish_unasked ||
       merge !== stored?.merge_unasked ||
       amend !== Boolean(stored?.amend_unasked) ||
-      follow !== Boolean(stored?.follow_unasked));
+      follow !== Boolean(stored?.follow_unasked) ||
+      AUTONOMY.some(({ key }) => own[key] !== Boolean(stored?.[key])));
+  const byItself = Boolean(stored) && AUTONOMY.some(({ key }) => Boolean(stored?.[key]));
   const asks =
-    stored && !stored.publish_unasked && !stored.merge_unasked && !stored.amend_unasked && !stored.follow_unasked;
+    stored &&
+    !stored.publish_unasked &&
+    !stored.merge_unasked &&
+    !stored.amend_unasked &&
+    !stored.follow_unasked &&
+    !byItself;
   // Merging what is green is what the platform does unless it is turned off: no warning.
   const mergesOnly =
-    stored && stored.merge_unasked && !stored.publish_unasked && !stored.amend_unasked && !stored.follow_unasked;
+    stored &&
+    stored.merge_unasked &&
+    !stored.publish_unasked &&
+    !stored.amend_unasked &&
+    !stored.follow_unasked &&
+    !byItself;
+  const everything = publish && merge && amend && follow && AUTONOMY.every(({ key }) => own[key]);
   return (
     <Card>
       <CardHeader>
@@ -135,6 +208,41 @@ export function WithoutAskingCard({ project }: { project: string }) {
             has repairs left, and a pull request somebody merged is followed to staging. Twice at most for a run by
             itself, then it is in your inbox. A repair that follows is an agent&rsquo;s work and spends.
           </p>
+        </div>
+        <div className="grid gap-3 border-t border-border pt-4" id="by-itself">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[13px] font-semibold">The supervisor, by itself</h3>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="ml-auto"
+              disabled={everything}
+              onClick={() => {
+                setPublish(true);
+                setMerge(true);
+                setAmend(true);
+                setFollow(true);
+                setOwn(Object.fromEntries(AUTONOMY.map(({ key }) => [key, true])) as Autonomy);
+              }}
+            >
+              Turn everything on
+            </Button>
+          </div>
+          <p className="text-[13px] text-muted-foreground">
+            What the supervisor may do in this project without your word. Each switch lifts one confirmation. The
+            limits stay: the money of the month, a queue that pauses when two of its items fail in a row, a merge only
+            when the checks are green, and the record of everything it did, which the daily digest sums up.
+          </p>
+          {AUTONOMY.map(({ key, label, says }) => (
+            <div key={key} className="grid gap-1">
+              <Switch
+                label={label}
+                checked={own[key]}
+                onCheckedChange={(value) => setOwn((before) => ({ ...before, [key]: value }))}
+              />
+              <p className="text-[12px] text-muted-foreground">{says}</p>
+            </div>
+          ))}
         </div>
         <Field className="max-w-sm">
           <FieldLabel>Your password, to confirm</FieldLabel>

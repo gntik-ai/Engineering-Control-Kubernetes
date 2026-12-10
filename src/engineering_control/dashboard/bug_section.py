@@ -493,6 +493,38 @@ def _record(db: Session, project: ProjectRecord, item: UUID) -> BugRecord:
     return record
 
 
+def rate(sessions: sessionmaker[Session], name: str, key: UUID, severity: str) -> dict[str, Any]:
+    """The severity the supervisor gave an open bug: kept here at once, which confirms
+    the bug. Its label on GitHub is written after it, by the one that holds the GitHub
+    App (``Toolbox.label_rated``); what is decided here is what the platform reads."""
+    if severity not in SEVERITIES:
+        raise ProjectInvalid("A severity is critical, high, medium or low.")
+    with sessions.begin() as db:
+        project = active_project(db, name, lock=True)
+        item = db.get(BacklogItem, key)
+        if (
+            item is None
+            or item.project_id != project.id
+            or item.id not in {row.id for row in _bugs(db, project)}
+        ):
+            raise ProjectNotFound(str(key))
+        if _stands(item) != "open":
+            raise ProjectConflict("The bug is not open any more.")
+        record = _record(db, project, item.id)
+        before = record.severity
+        record.severity = severity
+        record.confirmed_at = record.updated_at = datetime.now(UTC)
+        return {
+            "bug": str(item.id),
+            "severity": severity,
+            "before": before,
+            "repository": (item.repository or project.source_repository)
+            if item.issue_number
+            else None,
+            "number": item.issue_number,
+        }
+
+
 def _opened(db: Session, project: ProjectRecord) -> dict[int, Any]:
     """When each issue was opened on GitHub, as the reading of the repository's history
     kept it: for the issues whose own record does not say."""

@@ -1,0 +1,630 @@
+"""The standing order: in a project that says so, the supervisor works without being asked.
+
+Until 10 December 2026 the supervisor acted when the administrator wrote to it, and when
+a run was in trouble. Everything else waited for a word: bugs whose fix could start, a
+queue that stood, a run it had paused itself. The administrator asked for that to end
+("the supervisor doesn't have autonomy and doesn't complete things on his own"), one
+project at a time.
+
+Noticing is the platform's and needs no model. ``survey`` reads by rule what waits in a
+project and nobody took up: runs that are paused, queues that stand, bugs whose fix can
+start, issues in no section or of no type, enhancements that are ready, and the work a
+connection with another project ties to this one. When something of that calls for a
+turn, and the project's page says the supervisor works by itself (``work_unasked``), the
+platform opens an incident of the kind ``standing_work``; the operations role gives the
+supervisor a turn for it, with the survey read afresh and the order to work through it.
+
+What the supervisor may then do is not decided here: its tools decide it, call by call,
+by the project's other settings (``dashboard/without_asking.py``) and by the limits that
+hold for everything. The brakes of the standing order itself are few and fixed: one turn
+an hour for a project at most, the same state of things not put before it again within
+a day, and no turn for starting work while the budgets leave no room.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from engineering_control.dashboard import bug_section, issue_types
+from engineering_control.dashboard.backlog_items import OPEN_STATES
+from engineering_control.dashboard.planning_lifecycle import ARCHIVED_DRAFT
+from engineering_control.dashboard.project_records import paused_refusal
+from engineering_control.dashboard.without_asking import AUTONOMY, _read
+from engineering_control.db.models import (
+    BacklogItem,
+    ConnectionFinding,
+    ProjectConnection,
+    ProjectRecord,
+    ProjectSection,
+    SandboxRun,
+    SupervisorAction,
+    SupervisorIncident,
+    WorkQueue,
+    WorkQueueEntry,
+)
+from engineering_control.engine.library import plan_for_item
+from engineering_control.flow_library import WORK_KINDS
+from engineering_control.sandbox.queues import UNDER_WAY, Budgets
+from engineering_control.sandbox.runs import is_produced, pause_of
+
+KIND: Final = "standing_work"
+# One turn an hour for a project at most.
+EVERY: Final = timedelta(hours=1)
+# The same state of things is not put before the supervisor again sooner than this: what
+# it left where it was, it left for a reason, and the administrator has it in the inbox.
+SAME_AGAIN: Final = timedelta(hours=24)
+# A project is looked at this often at most: the survey reads every open issue.
+LOOK_EVERY: Final = timedelta(minutes=5)
+# A run that was paused a moment ago is still its pauser's: it becomes standing work
+# when it has stood this long.
+PAUSED_FOR: Final = timedelta(minutes=10)
+LISTED: Final = 12
+BUG_FLOW: Final = "fix-bug"
+NO_ANSWER: Final = "The supervisor's turn for this ended without an answer."
+
+INSTRUCTIONS: Final = """\
+You work on the project below by yourself. The administrator said so for this project (on \
+its page, under "Without asking you"), and nobody wrote to you now. The platform looked at \
+the project by rule and found what waits and nobody took up; it is given below in a fixed \
+form, read a moment ago. Work through it in this order. Do what your tools let you do at \
+once; what a tool says waits for the administrator, leave there, say so in your report, and \
+never try it another way.
+1. Runs that are paused ("paused_runs"). One you paused yourself is yours to settle: read \
+it (get_run) and decide. If what you paused it for is settled, or is no reason to hold the \
+work back, let it go on (resume_run). If its change holds something that is not its subject \
+(a dependency raised, a file of another concern), that is a bug or an issue of its own: \
+report it where none is open for it (report_bug), tell the next step what to leave out or \
+keep (add_run_note) or send the run back (amend_run), and let the run go on. A change that \
+is larger than its subject and whose checks are all green does no harm by going on: say so \
+and let it. Leave a run paused only when going on would do harm, and say exactly what the \
+administrator has to decide. A run the administrator paused is theirs.
+2. Queues that stand ("queues"). A queue that paused itself after failures: read the runs \
+that failed (get_queue, get_run), deal with each as trouble is dealt with (take_up_run, \
+requeue_item, skip_item with the reason), and resume the queue (start_queue) when what \
+stopped it is gone. A failure every item will repeat is the project's: the queue stays \
+paused, with the reason. A draft you made that still stands: start it (start_queue).
+3. Bugs whose fix can start ("bugs_ready"), in no queue: make a queue of them (make_queue), \
+in the order they are given (most severe first, the oldest first within a severity), and \
+start it. A bug with no severity ("bugs_unrated") whose report says plainly what it breaks \
+and for whom: give it one (rate_bug).
+4. Issues in no section ("unrouted"): route up to twenty of them (route_item), by the \
+project's routing brief (get_project). Issues nobody typed ("untyped"): say bug or \
+enhancement (classify_issue) only where the issue's own text leaves no doubt.
+5. Enhancements that are ready ("enhancements_ready"), when no queue of enhancements runs \
+and no bug waits for its fix: make a queue of at most five and start it. Put first what \
+other work depends on, and what a connection ties to work of another project ("connected": \
+work the other project has done or has under way comes before work it has not begun).
+Where "room" names a reason, the budgets leave no room: start nothing, and do the rest. \
+You never approve, publish, merge or deploy; the platform merges what is green.
+Then close the incident with conclude_incident: what you did, one line each, and what is \
+left for the administrator and why; confidence "high" when nothing is left in doubt. Reply \
+with the same short report.\
+"""
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _words(value: Any, limit: int = 160) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _named(item: BacklogItem) -> dict[str, Any]:
+    return {
+        "item": str(item.id),
+        "title": _words(item.title, 120),
+        **({"issue": item.issue_number} if item.issue_number else {}),
+    }
+
+
+def settings_of(project: ProjectRecord) -> dict[str, bool]:
+    """What the project lets the supervisor do by itself."""
+    kept = _read(project.unasked)
+    return {name: bool(kept[name]) for name in AUTONOMY}
+
+
+def _runs(db: Session, project: ProjectRecord, now: datetime) -> dict[str, Any]:
+    paused, decisions = [], 0
+    for run in db.scalars(
+        select(SandboxRun)
+        .where(
+            SandboxRun.project_id == project.id,
+            SandboxRun.kind.in_(WORK_KINDS),
+            SandboxRun.state.in_(("queued", "running", "waiting")),
+        )
+        .order_by(SandboxRun.created_at)
+        .limit(200)
+    ):
+        if run.state == "waiting":
+            decisions += 1
+            continue
+        pause = pause_of(run.data)
+        if pause is None:
+            continue
+        paused.append(
+            {
+                "run": str(run.id),
+                "title": _words(run.title),
+                "by": str(pause.get("by") or "administrator"),
+                "why": _words(pause.get("why"), 400),
+                "at": pause.get("at"),
+            }
+        )
+    return {"paused_runs": paused[:LISTED], "waiting_for_a_decision": decisions}
+
+
+def _queues(db: Session, project: ProjectRecord) -> tuple[list[dict[str, Any]], set[UUID]]:
+    """The queues that are not finished, and every item one of them still holds."""
+    found = []
+    held: set[UUID] = set()
+    for queue in db.scalars(
+        select(WorkQueue)
+        .where(WorkQueue.project_id == project.id, WorkQueue.state.in_(UNDER_WAY))
+        .order_by(WorkQueue.created_at)
+        .limit(50)
+    ):
+        counts = {
+            str(state): int(count)
+            for state, count in db.execute(
+                select(WorkQueueEntry.state, func.count())
+                .where(WorkQueueEntry.queue_id == queue.id)
+                .group_by(WorkQueueEntry.state)
+            )
+        }
+        held.update(
+            db.scalars(
+                select(WorkQueueEntry.item_id).where(
+                    WorkQueueEntry.queue_id == queue.id,
+                    WorkQueueEntry.state.in_(("waiting", "running")),
+                )
+            )
+        )
+        found.append(
+            {
+                "queue": str(queue.id),
+                "name": _words(queue.name, 120),
+                "kind": queue.kind,
+                "state": queue.state,
+                "made_by": queue.proposed_by or "administrator",
+                "waiting": counts.get("waiting", 0),
+                "running": counts.get("running", 0),
+                "failed": counts.get("failed", 0),
+                **(
+                    {"paused_because": _words(queue.pause_reason, 300)}
+                    if queue.pause_reason
+                    else {}
+                ),
+            }
+        )
+    return found, held
+
+
+def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any]:
+    engine = bug_section._engine(db, project)
+    if engine["refused"]:
+        return {
+            "bugs_ready": [],
+            "bugs_ready_count": 0,
+            "bugs_unrated": [],
+            "bugs_unrated_count": 0,
+            "bugs_cannot_be_fixed": engine["refused"],
+        }
+    records = bug_section._records(db, project)
+    fixes = bug_section._runs(db, project)
+    opened = bug_section._opened(db, project)
+    order = {severity: place for place, severity in enumerate(bug_section.SEVERITIES)}
+    ready, unrated = [], []
+    for item in bug_section._bugs(db, project):
+        if item.state not in OPEN_STATES or bug_section._stands(item) != "open":
+            continue
+        record = records.get(item.id)
+        severity = bug_section.severity_of(item, record)
+        if severity is None:
+            unrated.append(_named(item))
+        if item.id in held:
+            continue
+        refused = bug_section.why_no_fix(
+            item, record, bug_section.fix_of(item, fixes.get(item.id)), engine["confirms"]
+        )
+        if refused is None:
+            ready.append((item, severity))
+    ready.sort(
+        key=lambda found: (
+            order.get(found[1] or "", len(order)),
+            bug_section._reported(found[0], opened),
+        )
+    )
+    return {
+        "bugs_ready": [
+            {**_named(item), "severity": severity or "none"} for item, severity in ready[:LISTED]
+        ],
+        "bugs_ready_count": len(ready),
+        "bugs_unrated": unrated[:LISTED],
+        "bugs_unrated_count": len(unrated),
+    }
+
+
+def _issues(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any]:
+    """The open issues that are no bugs: the ones in no section, the ones of no type,
+    and the enhancements a queue could be made of."""
+    bugs = issue_types.bugs_with_optional_stories(db, project.id)
+    items = list(
+        db.scalars(
+            select(BacklogItem)
+            .where(
+                BacklogItem.project_id == project.id,
+                BacklogItem.state.in_(OPEN_STATES),
+                BacklogItem.issue_state.is_distinct_from("closed"),
+                BacklogItem.workspace_review.is_distinct_from("planning"),
+                BacklogItem.workspace_review.is_distinct_from(ARCHIVED_DRAFT),
+                BacklogItem.id.not_in(bugs),
+            )
+            .order_by(BacklogItem.created_at)
+            .limit(5000)
+        )
+    )
+    types = issue_types.said(db, project.id, items) if items else {}
+    sections = {
+        section.id: section
+        for section in db.scalars(
+            select(ProjectSection).where(ProjectSection.project_id == project.id)
+        )
+    }
+    at_work = (
+        set(
+            db.scalars(
+                select(SandboxRun.item_id).where(
+                    SandboxRun.item_id.in_([item.id for item in items]),
+                    SandboxRun.state.in_(("queued", "running", "waiting")),
+                )
+            )
+        )
+        if items
+        else set()
+    )
+    runs: dict[tuple[str, int | None, bool], bool] = {}
+    unrouted, untyped, ready = [], [], []
+    for item in items:
+        kind = types.get(item.id, (None, None))[0]
+        section = sections.get(item.section_id) if item.section_id else None
+        if section is None:
+            unrouted.append(item)
+        if kind is None:
+            untyped.append(item)
+        if (
+            kind != "enhancement"
+            or section is None
+            or not section.flow_key
+            or section.flow_key == BUG_FLOW
+            or item.id in held
+            or item.id in at_work
+            or item.workspace_review not in (None, "approved")
+        ):
+            continue
+        key = (section.flow_key, section.flow_version, is_produced(item))
+        if key not in runs:
+            runs[key] = plan_for_item(db, key[0], produced=key[2], version=key[1]) is not None
+        if runs[key]:
+            ready.append(item)
+    return {
+        "unrouted": [_named(item) for item in unrouted[:LISTED]],
+        "unrouted_count": len(unrouted),
+        "untyped": [_named(item) for item in untyped[:LISTED]],
+        "untyped_count": len(untyped),
+        "enhancements_ready": [_named(item) for item in ready[:LISTED]],
+        "enhancements_ready_count": len(ready),
+    }
+
+
+def connected(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
+    """The open issues of this project that an approved link of a connection ties to an
+    issue of another project, with how that issue stands there: work the other project
+    has done or has under way calls for its counterpart here before the rest."""
+    pairs = db.execute(
+        select(ConnectionFinding, ProjectConnection)
+        .join(ProjectConnection, ProjectConnection.id == ConnectionFinding.connection_id)
+        .where(
+            ProjectConnection.archived_at.is_(None),
+            (ProjectConnection.first_id == project.id)
+            | (ProjectConnection.second_id == project.id),
+            ConnectionFinding.status == "approved",
+            ConnectionFinding.source_kind == "issues",
+            ConnectionFinding.target_kind == "issues",
+            ConnectionFinding.source_id.is_not(None),
+            ConnectionFinding.target_id.is_not(None),
+        )
+        .limit(2000)
+    ).all()
+    if not pairs:
+        return []
+    ids = {finding.source_id for finding, _c in pairs} | {
+        finding.target_id for finding, _c in pairs
+    }
+    items = {
+        item.id: item for item in db.scalars(select(BacklogItem).where(BacklogItem.id.in_(ids)))
+    }
+    names: dict[UUID, str] = {
+        key: name for key, name in db.execute(select(ProjectRecord.id, ProjectRecord.name))
+    }
+    at_work = set(
+        db.scalars(
+            select(SandboxRun.item_id).where(
+                SandboxRun.item_id.in_(ids),
+                SandboxRun.state.in_(("queued", "running", "waiting")),
+            )
+        )
+    )
+    rank = {"done": 0, "under way": 1, "open": 2}
+    found = []
+    seen: set[tuple[UUID, UUID]] = set()
+    for finding, _connection in pairs:
+        one, other = items.get(finding.source_id), items.get(finding.target_id)
+        if one is None or other is None:
+            continue
+        here, there = (one, other) if one.project_id == project.id else (other, one)
+        if here.project_id != project.id or there.project_id == project.id:
+            continue
+        if here.state not in OPEN_STATES or here.issue_state == "closed":
+            continue
+        if (here.id, there.id) in seen:
+            continue
+        seen.add((here.id, there.id))
+        stands = (
+            "done"
+            if there.state == "done" or there.issue_state == "closed"
+            else "under way"
+            if there.id in at_work
+            else "open"
+        )
+        found.append(
+            {
+                **_named(here),
+                "tied_to": {
+                    "project": names.get(there.project_id),
+                    "title": _words(there.title, 100),
+                    **({"issue": there.issue_number} if there.issue_number else {}),
+                    "stands": stands,
+                },
+            }
+        )
+    found.sort(key=lambda entry: rank[entry["tied_to"]["stands"]])
+    return found[:LISTED]
+
+
+def survey(db: Session, project: ProjectRecord, now: datetime | None = None) -> dict[str, Any]:
+    """What waits in the project and nobody took up, read by rule. No model is asked."""
+    now = now or datetime.now(UTC)
+    queues, held = _queues(db, project)
+    return {
+        "project": project.name,
+        "read_at": now.isoformat(),
+        "lets_you": settings_of(project),
+        # Why no further run may start right now, as the budgets say it; None: there is room.
+        "room": Budgets(sessionmaker()).refusal(db, project.id),
+        **_runs(db, project, now),
+        "queues": queues,
+        **_bugs(db, project, held),
+        **_issues(db, project, held),
+        "connected": connected(db, project),
+    }
+
+
+def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
+    """Why the survey calls for a turn of the supervisor, one short reason each. None:
+    nothing waits that it could take up."""
+    reasons = []
+    room = not found.get("room")
+    stood = [
+        run
+        for run in found["paused_runs"]
+        if run["by"] == "supervisor"
+        and (
+            not run.get("at") or now - _aware(datetime.fromisoformat(str(run["at"]))) >= PAUSED_FOR
+        )
+    ]
+    if stood:
+        reasons.append(f"{len(stood)} run(s) it paused stand")
+    standing = [
+        queue
+        for queue in found["queues"]
+        if queue["waiting"]
+        and (
+            (queue["state"] == "draft" and queue["made_by"] == "supervisor")
+            or (queue["state"] == "paused" and queue.get("paused_because"))
+        )
+    ]
+    if standing and room:
+        reasons.append(f"{len(standing)} queue(s) stand")
+    if found.get("bugs_ready_count") and room:
+        reasons.append(f"{found['bugs_ready_count']} bug(s) can be fixed and are in no queue")
+    if found.get("unrouted_count"):
+        reasons.append(f"{found['unrouted_count']} issue(s) are in no section")
+    enhancements_run = any(
+        queue["kind"] == "enhancements" and queue["state"] in ("draft", "running", "paused")
+        for queue in found["queues"]
+    )
+    if (
+        found.get("enhancements_ready_count")
+        and room
+        and not enhancements_run
+        and not found.get("bugs_ready_count")
+    ):
+        reasons.append(f"{found['enhancements_ready_count']} enhancement(s) are ready")
+    return reasons
+
+
+def signature(found: dict[str, Any]) -> str:
+    """The state of things a turn was given for: the same again is not asked again soon."""
+    told = {
+        "paused": sorted(run["run"] for run in found["paused_runs"]),
+        "queues": sorted(
+            f"{queue['queue']}:{queue['state']}:{queue['waiting']}:{queue['failed']}"
+            for queue in found["queues"]
+        ),
+        "bugs": found.get("bugs_ready_count", 0),
+        "unrouted": found.get("unrouted_count", 0),
+        "enhancements": found.get("enhancements_ready_count", 0),
+        "room": bool(found.get("room")),
+    }
+    return hashlib.sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:24]
+
+
+class Standing:
+    """Looks at the projects that let the supervisor work by itself, each a few minutes
+    apart, and says which of them call for a turn."""
+
+    def __init__(self) -> None:
+        self._looked: dict[UUID, datetime] = {}
+
+    def due(self, db: Session, now: datetime) -> list[SupervisorIncident]:
+        found = []
+        for project in db.scalars(select(ProjectRecord).where(ProjectRecord.archived_at.is_(None))):
+            if not settings_of(project)["work_unasked"] or paused_refusal(project):
+                continue
+            looked = self._looked.get(project.id)
+            if looked is not None and now - looked < LOOK_EVERY:
+                continue
+            last = db.scalar(
+                select(SupervisorIncident)
+                .where(SupervisorIncident.kind == KIND, SupervisorIncident.project_id == project.id)
+                .order_by(SupervisorIncident.created_at.desc())
+                .limit(1)
+            )
+            if last is not None and (
+                last.state in ("open", "looking") or now - _aware(last.created_at) < EVERY
+            ):
+                continue
+            self._looked[project.id] = now
+            read = survey(db, project, now)
+            reasons = calls_for(read, now)
+            if not reasons:
+                continue
+            mark = signature(read)
+            if (
+                last is not None
+                and (last.facts or {}).get("signature") == mark
+                and now - _aware(last.created_at) < SAME_AGAIN
+            ):
+                continue
+            found.append(
+                SupervisorIncident(
+                    kind=KIND,
+                    ref=f"{project.id}:{now:%Y%m%d%H%M}",
+                    state="open",
+                    project_id=project.id,
+                    summary=_words(
+                        f"Work on {project.display_name or project.name} by itself: "
+                        + "; ".join(reasons),
+                        600,
+                    ),
+                    facts={"signature": mark, "reasons": reasons, "project": project.name},
+                )
+            )
+        return found
+
+
+def asked(db: Session, incident: SupervisorIncident) -> str:
+    """What a turn of the standing order is given: the order, and the survey read now."""
+    project = db.get(ProjectRecord, incident.project_id) if incident.project_id else None
+    if project is None or project.archived_at is not None:
+        return (
+            INSTRUCTIONS
+            + f"\n\nIncident {incident.id}. The project is not there any more: close the "
+            "incident and say so."
+        )
+    read = survey(db, project)
+    return (
+        INSTRUCTIONS
+        + f"\n\nIncident {incident.id}. Project: {project.name}.\n\nWhat waits:\n"
+        + json.dumps(read, indent=1, default=str)[:24_000]
+    )
+
+
+def digest_lines(sessions: sessionmaker[Session], since: datetime) -> list[str]:
+    """For the day's digest: what the supervisor did by itself, since then, in each
+    project that lets it work so. One line a project; none where nothing was done."""
+    with sessions() as db:
+        return _digest(db, since)
+
+
+def _digest(db: Session, since: datetime) -> list[str]:
+    lines = []
+    for project in db.scalars(
+        select(ProjectRecord)
+        .where(ProjectRecord.archived_at.is_(None))
+        .order_by(ProjectRecord.name)
+    ):
+        if not settings_of(project)["work_unasked"]:
+            continue
+        turns = int(
+            db.scalar(
+                select(func.count())
+                .select_from(SupervisorIncident)
+                .where(
+                    SupervisorIncident.kind == KIND,
+                    SupervisorIncident.project_id == project.id,
+                    SupervisorIncident.created_at > since,
+                )
+            )
+            or 0
+        )
+        done: dict[str, int] = {}
+        waits = 0
+        for tool, outcome, count in db.execute(
+            select(SupervisorAction.tool, SupervisorAction.outcome, func.count())
+            .where(
+                SupervisorAction.project_id == project.id,
+                SupervisorAction.created_at > since,
+                SupervisorAction.kind != "read",
+                SupervisorAction.outcome.in_(("applied", "pending")),
+            )
+            .group_by(SupervisorAction.tool, SupervisorAction.outcome)
+        ):
+            if outcome == "pending":
+                waits += int(count)
+            elif tool != "conclude_incident":
+                done[str(tool)] = done.get(str(tool), 0) + int(count)
+        if not turns and not done and not waits:
+            continue
+        did = ", ".join(f"{SAYS.get(tool, tool)} {count}" for tool, count in sorted(done.items()))
+        lines.append(
+            f"{project.display_name or project.name}, by itself: {turns} turn(s) of its own; "
+            + (did if did else "nothing changed")
+            + (f"; {waits} thing(s) wait for you" if waits else "")
+            + "."
+        )
+    return lines
+
+
+# How the digest names what a tool did.
+SAYS: Final = {
+    "route_item": "issues routed",
+    "classify_issue": "issues typed",
+    "rate_bug": "bugs rated",
+    "report_bug": "bugs opened",
+    "make_queue": "queues made",
+    "start_queue": "queues started",
+    "start_item": "items started",
+    "start_section_run": "section runs started",
+    "prepare_epic": "Epic plans prepared",
+    "change_execution_plan": "plans changed",
+    "resume_run": "runs let go on",
+    "pause_run": "runs paused",
+    "take_up_run": "runs taken up again",
+    "retry_run": "runs tried again",
+    "requeue_item": "items returned to their queue",
+    "skip_item": "items skipped",
+    "add_run_note": "notes for a run",
+    "amend_run": "runs changed",
+    "cancel_run": "runs stopped",
+    "pause_queue": "queues paused",
+    "propose_items": "proposals of items",
+}

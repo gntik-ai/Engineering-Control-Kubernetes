@@ -188,6 +188,16 @@ export interface WithoutAsking {
   amend_unasked?: boolean;
   /** A run that failed after it opened a pull request is taken up again by the platform. */
   follow_unasked?: boolean;
+  /** The supervisor works on the project without being asked. */
+  work_unasked?: boolean;
+  /** The supervisor starts queues, items and plans without a confirmation. */
+  start_unasked?: boolean;
+  /** The supervisor opens a bug, says an issue's type and a bug's severity by itself. */
+  bug_unasked?: boolean;
+  /** An issue that arrives from GitHub is in the backlog without being accepted first. */
+  accept_unasked?: boolean;
+  /** A delivered User Story and an Epic whose stories are closed are closed by rule. */
+  close_unasked?: boolean;
   changed_at: string | null;
 }
 /** Whether GitHub itself refuses to merge what its checks have not passed. */
@@ -686,7 +696,7 @@ export interface WorkItem {
   source: 'github' | 'manual';
   state: 'proposed' | 'accepted' | 'skipped' | 'done';
   /** Who chose the section: a label of the issue, the supervisor, or the administrator. */
-  routed_by: 'label' | 'administrator' | 'supervisor' | null;
+  routed_by: 'label' | 'administrator' | 'supervisor' | 'platform' | null;
   /**
    * Who proposed an item that is not an issue: the supervisor, an audit (a finding), a
    * search for enhancements, or the original system it was brought over from.

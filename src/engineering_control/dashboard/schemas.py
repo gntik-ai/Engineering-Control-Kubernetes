@@ -972,6 +972,12 @@ class WithoutAskingInput(DashboardModel):
     amend_unasked: bool = False
     # Not said: as it stands, which is off where the administrator never turned it on.
     follow_unasked: bool | None = None
+    # What the supervisor may do in the project by itself. Not said: as it stands.
+    work_unasked: bool | None = None
+    start_unasked: bool | None = None
+    bug_unasked: bool | None = None
+    accept_unasked: bool | None = None
+    close_unasked: bool | None = None
 
 
 class TakeUpInput(PlainChangeInput):

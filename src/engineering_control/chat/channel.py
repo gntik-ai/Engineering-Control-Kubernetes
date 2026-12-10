@@ -51,6 +51,7 @@ from engineering_control.flow_library import DELIVER, WORK_KINDS
 from engineering_control.models.providers import BY_KEY as API_BY_KEY
 from engineering_control.sandbox.queues import Queues
 from engineering_control.sandbox.runs import CONVERSATION, Runs
+from engineering_control.supervisor import by_rule, standing
 from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.tools import Toolbox
 
@@ -469,6 +470,10 @@ class ChatChannel:
         lines.extend(service_follow.digest_lines(self.sessions, since))
         # The bugs that arrived and were fixed, and what is open.
         lines.extend(bug_numbers.digest_lines(self.sessions, since))
+        # What the supervisor did by itself in the projects that let it.
+        lines.extend(standing.digest_lines(self.sessions, since))
+        # And what the platform did there by rule, with no model.
+        lines.extend(by_rule.digest_lines(self.sessions, since))
         waiting = [
             entry for entry in self.toolbox.inbox_entries() if entry["kind"] not in NOT_PRESSING
         ]
@@ -597,6 +602,9 @@ class ChatChannel:
             ):
                 run = session.get(SandboxRun, message.run_id)
                 channel = (run.data or {}).get("channel") if run is not None else None
+                if run is not None and channel == "operations" and (run.data or {}).get("standing"):
+                    # A turn of the standing order: the day's digest sums those up.
+                    continue
                 if channel == "operations" and message.role == "supervisor":
                     # What the supervisor did about trouble it was asked to look at.
                     text = f"The supervisor looked at trouble with the work:\n{message.text}"

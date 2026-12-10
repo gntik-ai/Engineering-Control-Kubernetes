@@ -367,6 +367,9 @@ class Launcher:
         operations = self.operations
 
         def look() -> None:
+            # What a project lets the platform do by rule comes first: what it settles
+            # is not put before the supervisor.
+            operations.rules.keep()
             operations.watch()
             operations.settle()
             operations.dispatch()

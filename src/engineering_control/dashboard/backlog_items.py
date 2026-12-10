@@ -809,8 +809,9 @@ class BacklogItems:
                     }
                 if item.routed_by != "administrator":
                     section, reason = route_by_labels(sections, labels)
-                    if section is None and item.routed_by == "supervisor":
-                        # No label decides: what the supervisor chose stands.
+                    if section is None and item.routed_by in ("supervisor", "platform"):
+                        # No label decides: what the supervisor chose stands, and so
+                        # does what a rule of the platform chose (``by_rule.route``).
                         continue
                     if section is not None and item.section_id != section.id:
                         counts["routed"] += 1

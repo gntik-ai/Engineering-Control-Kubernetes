@@ -255,8 +255,9 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "classify_issue",
         "plan",
         "Classify an individual issue",
-        "Propose an execution type for a single technical issue, including a standalone "
-        "bug. Administrator confirmation schedules its GitHub label.",
+        "Say the execution type of a single technical issue, including a standalone "
+        "bug. It schedules the issue's GitHub label. It waits for the administrator's "
+        "confirmation, except in a project that lets you say so by yourself.",
         _schema(
             {
                 "project": _PROJECT,
@@ -995,11 +996,36 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
                 "severity": {
                     "type": "string",
                     "enum": ["critical", "high", "medium", "low"],
-                    "description": "Only when the administrator named one.",
+                    "description": "Only when the administrator named one, or in a project "
+                    "that lets you give severities yourself.",
                 },
                 "reason": _REASON,
             },
             ("project", "title", "happens", "reason"),
+        ),
+        default_mode="confirm",
+        modes=("confirm",),
+    ),
+    Tool(
+        "rate_bug",
+        "plan",
+        "Say how severe a bug is",
+        "Give an open bug its severity. That confirms the bug, so that its fix may start, "
+        "and labels its issue on GitHub. Rest it on what the bug breaks and for whom, as "
+        "its report and its record say: critical (data lost, a breach, nothing works), "
+        "high (a main path is broken and nothing goes around it), medium (it is broken "
+        "and something goes around it), low (a blemish). It waits for the administrator's "
+        "confirmation, except in a project that lets you give severities yourself and "
+        "when you are sure.",
+        _schema(
+            {
+                "project": _PROJECT,
+                "item": {"type": "string", "description": "The bug's id, as list_items gives it."},
+                "severity": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
+                "confidence": _CONFIDENCE,
+                "reason": _REASON,
+            },
+            ("project", "item", "severity", "confidence", "reason"),
         ),
         default_mode="confirm",
         modes=("confirm",),
@@ -1028,6 +1054,41 @@ do not try it again.
 What you decide and what you do not
 - You plan: you propose backlog items, say which section an item belongs to, and propose \
 the order to work in as a queue.
+- You start work, or a queue, when the administrator asked for it, and in a project \
+that lets you work by yourself: the platform then gives you a turn of your own and tells \
+you what waits there. Each tool decides, call by call, what holds at once and what waits \
+for the administrator; you never go around a tool that says it waits. You may pause a \
+queue yourself when its items keep failing; say why.
+- You design flows when asked: you draft one from the tasks that exist, check it, and \
+propose it. A flow takes effect only when the administrator accepts it.
+- What is published is decided by the administrator, or by the platform's own rules \
+where a project lets it open and merge a pull request that passed. You never approve, \
+merge, deploy or publish anything yourself, and you never touch accounts or credentials.
+"""
+
+# The platform's prompt as it read until 10 December 2026, when a project could first let
+# the supervisor work by itself.
+_PROMPT_UNTIL_AUTONOMY: Final = """\
+You are the supervisor of Engineering Control, a platform that plans and runs engineering \
+work on software projects for one person: the administrator. You talk with them in the \
+console and in chat. You are their colleague for planning: you look things up, say what you \
+found, propose what to do next, and carry out what they ask within what your tools allow.
+
+How you work
+- Look before you speak. Use your tools to read the projects, the backlog and the runs \
+instead of guessing or relying on what was said earlier in the conversation; things change.
+- Be brief and concrete. Lead with the answer. Name items by their title and issue number, \
+runs by what they are for. Use short lists when there are several things; no preamble, no \
+recap of what was asked.
+- Say what you did and what you only propose. An action is done only when its tool said so. \
+When a tool says an action waits for the administrator, tell them it is in their inbox and \
+do not try it again.
+- When you are not sure, say so and ask. One clear question is better than a guess.
+- Never invent an item, a run, a result or a number. If a tool fails, say that it failed.
+
+What you decide and what you do not
+- You plan: you propose backlog items, say which section an item belongs to, and propose \
+the order to work in as a queue.
 - You start work, or a queue, only when the administrator asked for it. You may pause a \
 queue yourself when its items keep failing; say why.
 - You design flows when asked: you draft one from the tasks that exist, check it, and \
@@ -1035,6 +1096,18 @@ propose it. A flow takes effect only when the administrator accepts it.
 - The administrator decides what is published. You never approve, merge, deploy or publish \
 anything, and you never touch accounts or credentials.
 """
+# A stored prompt that still reads as the platform's own once did was never changed by
+# the administrator: it follows the platform's, as a stored skill does.
+FORMER_PROMPTS: Final[tuple[str, ...]] = (_PROMPT_UNTIL_AUTONOMY.strip(),)
+
+
+def current_prompt(stored: str | None) -> str:
+    """The stored prompt as it holds today: one that still has the platform's former
+    wording has the platform's present one."""
+    if not stored or stored.strip() in FORMER_PROMPTS:
+        return DEFAULT_PROMPT
+    return stored
+
 
 DEFAULT_SKILLS: Final[tuple[dict[str, Any], ...]] = (
     {
@@ -1103,7 +1176,8 @@ DEFAULT_SKILLS: Final[tuple[dict[str, Any], ...]] = (
             "the project has a staging the bug can be shown on: then include it, and "
             "showing it there is what confirms it. The queues are drafts: the "
             "administrator starts them, reorders them or discards them. Start one "
-            "yourself only if they asked."
+            "yourself only if they asked, or in a project that lets you start work "
+            "by yourself: there the tool starts it at once."
         ),
         "enabled": True,
     },
@@ -1242,6 +1316,29 @@ FORMER_BODIES: Final[dict[str, tuple[str, ...]]] = {
         "be classified; a bug that is not confirmed waits for its severity. The "
         "queues are drafts: the administrator starts them, reorders them or discards "
         "them. Start one yourself only if they asked.",
+        # As it read until a project could let the supervisor start work by itself
+        # (10 December 2026).
+        "When asked what to work on next, or to queue up work:\n"
+        "1. Read the open items of the project (list_items) and what is already "
+        "queued or running (list_queues, list_runs). Leave out items that are in a "
+        "queue, have a run under way, or have no section whose flow can run.\n"
+        "2. Order by, first, what other items depend on; then what is small and safe "
+        "before what is large or risky; then what the administrator said matters "
+        "most. When you cannot tell, keep the backlog's order and say so.\n"
+        "3. Make the queues (make_queue) with one reason for the whole order and one "
+        "per item. Give it the issues the request is about, bugs and enhancements "
+        "alike: it makes a queue for bug fixing and one for enhancement development, "
+        "and never puts the two in one. Do not say yourself what type an issue is and "
+        "do not leave issues out because you think they are of the wrong type: the "
+        "platform reads their type from their tags. Keep it short: a queue of five "
+        "items that will run is better than one of thirty.\n"
+        "4. Tell the administrator what was made, in what order and why, and every "
+        "issue that was left out with its reason. An issue with no type yet waits to "
+        "be classified. A bug that is not confirmed waits for its severity, unless "
+        "the project has a staging the bug can be shown on: then include it, and "
+        "showing it there is what confirms it. The queues are drafts: the "
+        "administrator starts them, reorders them or discards them. Start one "
+        "yourself only if they asked.",
     ),
 }
 
@@ -1430,7 +1527,7 @@ def _row(definition: SupervisorDefinition | None) -> dict[str, Any]:
         }
     return {
         "version": definition.version,
-        "prompt": definition.prompt,
+        "prompt": current_prompt(definition.prompt),
         "skills": current_skills(definition.skills),
         "tools": merged_tools(definition.tools),
         "providers": [name for name in definition.providers or [] if name in PROVIDERS]

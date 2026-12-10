@@ -1,0 +1,517 @@
+"""A project may let the supervisor work on it by itself: its tools hold at once where the
+project says so, the platform gives it a turn of its own for what waits, and a few things
+the platform does by rule with no model."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+from sqlalchemy import select
+
+from engineering_control.dashboard.project_records import ProjectRecords
+from engineering_control.dashboard.without_asking import AUTONOMY, WithoutAsking
+from engineering_control.db.models import (
+    BacklogItem,
+    BugRecord,
+    ConnectionFinding,
+    ProjectConnection,
+    ProjectEpic,
+    ProjectRecord,
+    ProjectSection,
+    ProjectStoryEpic,
+    ProjectUserStory,
+    StoryDelivery,
+    SupervisorIncident,
+    SupervisorMessage,
+)
+from engineering_control.supervisor import by_rule, definition, queue_making, standing
+from tests.test_operations import site  # noqa: F401 - ``site`` is a fixture
+from tests.test_supervisor import (  # noqa: F401 - ``world`` is a fixture
+    _claude_said,
+    _log,
+    _ran,
+    world,
+)
+
+PROJECT = "falcone-workflow"
+
+
+def _let(site: Any, **settings: bool) -> None:  # noqa: F811
+    WithoutAsking(site.sessions).save(
+        PROJECT, publish_unasked=False, merge_unasked=None, **settings
+    )
+
+
+def _project(site: Any) -> UUID:  # noqa: F811
+    with site.sessions() as db:
+        return db.scalars(select(ProjectRecord.id).where(ProjectRecord.name == PROJECT)).one()
+
+
+def _a_bug(site: Any, *, severity: str | None = "high") -> UUID:  # noqa: F811
+    """Make the project's one issue a bug whose fix can start."""
+    with site.sessions.begin() as db:
+        item = db.get_one(BacklogItem, site.item_id)
+        item.issue_labels, item.issue_state = ["bug"], "open"
+        bugs = db.scalars(
+            select(ProjectSection).where(
+                ProjectSection.project_id == item.project_id, ProjectSection.key == "bugs"
+            )
+        ).one()
+        bugs.flow_key = "fix-bug"
+        if severity:
+            db.add(
+                BugRecord(
+                    project_id=item.project_id,
+                    item_id=item.id,
+                    severity=severity,
+                    confirmed_at=datetime.now(UTC),
+                )
+            )
+        return item.id
+
+
+def _standing(site: Any) -> list[SupervisorIncident]:  # noqa: F811
+    with site.sessions() as db:
+        return list(
+            db.scalars(
+                select(SupervisorIncident)
+                .where(SupervisorIncident.kind == standing.KIND)
+                .order_by(SupervisorIncident.created_at)
+            )
+        )
+
+
+# --- the switches ------------------------------------------------------------------------
+
+
+def test_what_the_supervisor_may_do_by_itself_is_off_until_said_and_kept(site: Any) -> None:  # noqa: F811
+    settings = WithoutAsking(site.sessions)
+    assert not any(settings.of(PROJECT)[name] for name in AUTONOMY)
+    saved = settings.save(
+        PROJECT, publish_unasked=False, merge_unasked=None, work_unasked=True, start_unasked=True
+    )
+    assert saved["work_unasked"] and saved["start_unasked"] and not saved["bug_unasked"]
+    # A save that does not speak of them leaves them as they stand.
+    again = settings.save(PROJECT, publish_unasked=True, merge_unasked=True)
+    assert again["work_unasked"] and again["start_unasked"] and again["publish_unasked"]
+    assert (
+        settings.save(PROJECT, publish_unasked=True, merge_unasked=True, work_unasked=False)[
+            "work_unasked"
+        ]
+        is False
+    )
+    with pytest.raises(TypeError):
+        settings.save(PROJECT, publish_unasked=False, merge_unasked=None, anything=True)
+
+
+def test_a_stored_prompt_that_was_the_platforms_own_follows_the_new_one() -> None:
+    (former,) = definition.FORMER_PROMPTS
+    assert "only when the administrator asked for it" in former
+    assert definition.current_prompt(former + "\n") == definition.DEFAULT_PROMPT
+    assert "in a project that lets you work by yourself" in definition.DEFAULT_PROMPT
+    assert definition.current_prompt("My own words.") == "My own words."
+    # And the skill that said a queue is started only when asked says the same now.
+    own = {skill["key"]: skill for skill in definition.DEFAULT_SKILLS}["order-a-queue"]
+    stored = [{"key": "order-a-queue", "body": definition.FORMER_BODIES["order-a-queue"][-1]}]
+    assert definition.current_skills(stored)[0]["body"] == own["body"]
+    assert "lets you start work by yourself" in own["body"]
+
+
+# --- the tools ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_queue_is_started_at_once_only_where_the_project_lets_the_supervisor(
+    site: Any,  # noqa: F811
+) -> None:
+    with site.sessions.begin() as db:
+        db.get_one(BacklogItem, site.item_id).issue_labels = ["enhancement"]
+    made = queue_making.make(
+        site.sessions,
+        site.queues,
+        PROJECT,
+        name="Next",
+        reason="It is the one open issue.",
+        entries=[(site.item_id, "The only one.")],
+    )
+    queue = made["queues"][0]["queue"]
+    turn, token = await site.running_turn("Start the queue.")
+    assert site.definitions.current()["tools"]["start_queue"]["mode"] == "confirm"
+    said, error = site.call(turn, token, "start_queue", queue=queue, reason="It is ready.")
+    assert not error and "Not done" in said and "confirm this kind of action yourself" in said
+    assert site.queues.get(UUID(queue))["state"] == "draft"
+
+    _let(site, start_unasked=True)
+    said, error = site.call(turn, token, "start_queue", queue=queue, reason="It is ready.")
+    assert not error and said.startswith("Done: Start the queue")
+    assert site.queues.get(UUID(queue))["state"] == "running"
+    assert [a.outcome for a in site.actions() if a.tool == "start_queue"] == ["pending", "applied"]
+
+
+class _Labels:
+    """GitHub, as far as labelling an issue goes."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int, dict[str, str], list[str]]] = []
+
+    async def repository_token(self, repository: str, permissions: dict[str, str]) -> str:
+        assert permissions == {"issues": "write"}
+        return "token"
+
+    async def revoke(self, token: str) -> None:
+        assert token == "token"  # noqa: S105
+
+    async def label_workspace_issue(
+        self, repository: str, number: int, *, token: str, add: dict[str, str], remove: list[str]
+    ) -> list[str]:
+        self.calls.append((repository, number, add, remove))
+        return ["bug", *add]
+
+
+@pytest.mark.asyncio
+async def test_the_supervisor_gives_a_bug_its_severity_where_the_project_lets_it(
+    site: Any,  # noqa: F811
+) -> None:
+    bug = _a_bug(site, severity=None)
+    turn, token = await site.running_turn("Rate the bug.")
+    rate = {"project": PROJECT, "item": str(bug), "severity": "high", "reason": "Nobody signs in."}
+    said, error = site.call(turn, token, "rate_bug", **rate, confidence="high")
+    assert not error and "Not done" in said and "confirms the bug" in said
+    with site.sessions() as db:
+        assert db.scalar(select(BugRecord).where(BugRecord.item_id == bug)) is None
+
+    _let(site, bug_unasked=True)
+    # Not sure: it waits all the same, whatever the project lets it do.
+    said, _ = site.call(turn, token, "rate_bug", **rate, confidence="medium")
+    assert "Not done" in said and "not sure" in said
+    said, error = site.call(turn, token, "rate_bug", **rate, confidence="high")
+    assert not error and said.startswith("Done: Give the bug")
+    with site.sessions() as db:
+        record = db.scalars(select(BugRecord).where(BugRecord.item_id == bug)).one()
+        assert record.severity == "high" and record.confirmed_at is not None
+    applied = [a for a in site.actions(outcome="applied") if a.tool == "rate_bug"]
+    assert [a.result["label"] for a in applied] == ["waits"]
+
+    # Its label is written to GitHub by the one that holds the GitHub App, once.
+    github = _Labels()
+    assert await site.toolbox.label_rated(github) == 1  # type: ignore[arg-type]
+    ((_repository, number, add, remove),) = github.calls
+    assert number == 11 and list(add) == ["severity: high"]
+    assert remove == ["severity: critical", "severity: medium", "severity: low"]
+    with site.sessions() as db:
+        assert db.get_one(BacklogItem, bug).issue_labels == ["bug", "severity: high"]
+    assert await site.toolbox.label_rated(github) == 0  # type: ignore[arg-type]
+    assert len(github.calls) == 1
+    # With no GitHub App at hand nothing is written, and nothing fails.
+    assert await site.toolbox.label_rated() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_bug_that_looks_like_an_open_one_still_waits_for_the_administrator(
+    site: Any,  # noqa: F811
+) -> None:
+    _a_bug(site)
+    _let(site, bug_unasked=True)
+    turn, token = await site.running_turn("Report it.")
+    said, error = site.call(
+        turn,
+        token,
+        "report_bug",
+        project=PROJECT,
+        title="Signing in fails when the cookie expired",
+        happens="The sign-in page answers 500 when the cookie has expired.",
+        reason="Seen in the run.",
+    )
+    assert not error and "Not done" in said, said
+    said, error = site.call(
+        turn,
+        token,
+        "report_bug",
+        project=PROJECT,
+        title="The export writes an empty file for a table of one row",
+        happens="A table with one row is exported as a file with a header and nothing else.",
+        reason="Seen while the fix was verified.",
+    )
+    assert not error and said.startswith("Done: Report a bug")
+
+
+# --- the standing order ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_platform_gives_the_supervisor_a_turn_for_what_waits(site: Any) -> None:  # noqa: F811
+    _a_bug(site)
+    now = datetime.now(UTC)
+    # Nothing is asked where the project did not say that the supervisor works by itself.
+    site.operations.watch(now)
+    assert _standing(site) == []
+
+    _let(site, work_unasked=True, start_unasked=True)
+    site.operations.watch(now + timedelta(minutes=1))
+    (incident,) = _standing(site)
+    assert incident.state == "open" and incident.facts["project"] == PROJECT
+    assert incident.facts["reasons"] == ["1 bug(s) can be fixed and are in no queue"]
+    assert incident.summary.startswith("Work on Falcone workflow by itself: 1 bug(s)")
+    # It is no trouble: nothing of it is in the administrator's inbox.
+    assert [e for e in site.toolbox.inbox_entries() if e["kind"] == "incident"] == []
+    # One turn an hour: the next look opens nothing more.
+    site.operations.watch(now + timedelta(minutes=30))
+    assert len(_standing(site)) == 1
+
+    turn_id = site.operations.dispatch(now + timedelta(minutes=2))
+    assert turn_id is not None
+    turn = site.turns()[-1]
+    assert turn.data["standing"] == PROJECT and turn.data["incidents"] == [str(incident.id)]
+    with site.sessions() as db:
+        told = db.scalar(select(SupervisorMessage).where(SupervisorMessage.run_id == turn_id))
+    assert told.text.startswith("The platform gave the supervisor a turn of its own:")
+    await site.launcher.tick()
+    prompt = site.job()["commands"][0]["stdin"]
+    assert standing.INSTRUCTIONS.splitlines()[0][:80] in prompt
+    assert f"Incident {incident.id}. Project: {PROJECT}." in prompt
+    assert '"bugs_ready": [' in prompt and '"severity": "high"' in prompt
+    assert '"start_unasked": true' in prompt and '"room": null' in prompt
+
+    # The turn ends; what it said closes the incident.
+    site.fake.finish(_log([_ran("agent", _claude_said("Made a queue of the bug and started it."))]))
+    await site.launcher.tick()
+    await site.launcher.tick()
+    site.operations.settle()
+    (incident,) = _standing(site)
+    assert incident.state == "handled"
+    assert incident.diagnosis == "Made a queue of the bug and started it."
+
+    # The same state of things is not put before it again within a day; after it, it is.
+    site.operations.watch(now + timedelta(hours=3))
+    assert len(_standing(site)) == 1
+    site.operations.watch(now + timedelta(hours=25))
+    assert len(_standing(site)) == 2
+
+
+def test_the_survey_reads_what_waits_and_says_why_it_calls_for_a_turn(site: Any) -> None:  # noqa: F811
+    with site.sessions.begin() as db:
+        item = db.get_one(BacklogItem, site.item_id)
+        item.issue_labels, item.issue_state = ["enhancement"], "open"
+        db.add(
+            BacklogItem(
+                project_id=item.project_id,
+                title="Nobody said what this is",
+                source="github",
+                state="proposed",
+                issue_number=12,
+                issue_state="open",
+                issue_labels=[],
+            )
+        )
+    now = datetime.now(UTC)
+    with site.sessions() as db:
+        project = db.get_one(ProjectRecord, _project(site))
+        read = standing.survey(db, project, now)
+    assert read["enhancements_ready_count"] == 1 and read["bugs_ready_count"] == 0
+    assert [entry["issue"] for entry in read["unrouted"]] == [12]
+    assert [entry["issue"] for entry in read["untyped"]] == [12]
+    assert read["room"] is None and read["paused_runs"] == [] and read["queues"] == []
+    assert standing.calls_for(read, now) == [
+        "1 issue(s) are in no section",
+        "1 enhancement(s) are ready",
+    ]
+    # Where the budgets leave no room, nothing that would start work calls for a turn.
+    assert standing.calls_for({**read, "room": "The budget allows 1 at the same time."}, now) == [
+        "1 issue(s) are in no section"
+    ]
+    # A run the supervisor paused is its own to settle, once it has stood a while.
+    run = site.runs.start_item(site.item_id, toolchain={})
+    site.runs.pause(UUID(run["id"]), why="The change holds a driver upgrade.", by="supervisor")
+    with site.sessions() as db:
+        project = db.get_one(ProjectRecord, _project(site))
+        read = standing.survey(db, project, now)
+    (paused,) = read["paused_runs"]
+    assert paused["by"] == "supervisor" and "driver upgrade" in paused["why"]
+    assert "1 run(s) it paused stand" not in standing.calls_for(read, now)
+    assert "1 run(s) it paused stand" in standing.calls_for(read, now + timedelta(minutes=11))
+    # The same state of things has the same mark, and a different one another.
+    assert standing.signature(read) == standing.signature(dict(read))
+    assert standing.signature(read) != standing.signature({**read, "paused_runs": []})
+
+
+def test_work_a_connection_ties_to_another_project_is_named_with_how_it_stands(site: Any) -> None:  # noqa: F811
+    ProjectRecords(site.sessions).create(
+        name="falcone-serverless",
+        display_name="Falcone serverless",
+        repository="gntik-ai/falcone-serverless",
+        default_branch="main",
+    )
+    with site.sessions.begin() as db:
+        here = db.get_one(BacklogItem, site.item_id)
+        here.issue_state = "open"
+        peer = db.scalars(
+            select(ProjectRecord).where(ProjectRecord.name == "falcone-serverless")
+        ).one()
+        there = BacklogItem(
+            project_id=peer.id,
+            title="Run functions in a sandbox",
+            source="github",
+            state="done",
+            issue_number=7,
+            issue_state="closed",
+        )
+        first, second = sorted([here.project_id, peer.id])
+        connection = ProjectConnection(first_id=first, second_id=second, owner_id=here.project_id)
+        db.add_all([there, connection])
+        db.flush()
+        db.add(
+            ConnectionFinding(
+                connection_id=connection.id,
+                identity="a" * 32,
+                fingerprint="b" * 32,
+                source_project=here.project_id,
+                source_kind="issues",
+                source_id=here.id,
+                target_kind="issues",
+                target_id=there.id,
+                action="link",
+                origin="model",
+                status="approved",
+            )
+        )
+    with site.sessions() as db:
+        project = db.get_one(ProjectRecord, _project(site))
+        (tied,) = standing.connected(db, project)
+    assert tied["issue"] == 11
+    assert tied["tied_to"] == {
+        "project": "falcone-serverless",
+        "title": "Run functions in a sandbox",
+        "issue": 7,
+        "stands": "done",
+    }
+
+
+# --- what the platform does by rule ------------------------------------------------------
+
+
+def test_by_rule_issues_are_accepted_enhancements_routed_and_what_is_finished_closed(
+    site: Any,  # noqa: F811
+) -> None:
+    project_id = _project(site)
+    with site.sessions.begin() as db:
+        item = db.get_one(BacklogItem, site.item_id)
+        item.issue_labels, item.issue_state, item.section_id = ["enhancement"], "open", None
+        item.routed_by = None
+        untyped = BacklogItem(
+            project_id=project_id,
+            title="Nobody said what this is",
+            source="github",
+            state="proposed",
+            issue_number=12,
+            issue_state="open",
+            issue_labels=[],
+        )
+        delivered = ProjectUserStory(project_id=project_id, title="Sign in with a passkey")
+        closed = ProjectUserStory(
+            project_id=project_id, title="Sign out everywhere", closed_at=datetime.now(UTC)
+        )
+        open_story = ProjectUserStory(project_id=project_id, title="Remember the device")
+        finished = ProjectEpic(project_id=project_id, title="Sessions")
+        going = ProjectEpic(project_id=project_id, title="Devices")
+        empty = ProjectEpic(project_id=project_id, title="Nothing under it yet")
+        db.add_all([untyped, delivered, closed, open_story, finished, going, empty])
+        db.flush()
+        db.add_all(
+            [
+                ProjectStoryEpic(project_id=project_id, story_id=delivered.id, epic_id=finished.id),
+                ProjectStoryEpic(project_id=project_id, story_id=closed.id, epic_id=finished.id),
+                ProjectStoryEpic(project_id=project_id, story_id=open_story.id, epic_id=going.id),
+                StoryDelivery(
+                    project_id=project_id,
+                    story_id=delivered.id,
+                    state="delivered",
+                    evidence={"linked": [{"number": 11, "strength": "full"}]},
+                ),
+            ]
+        )
+        ids = {
+            "delivered": delivered.id,
+            "open": open_story.id,
+            "finished": finished.id,
+            "going": going.id,
+            "empty": empty.id,
+            "untyped": untyped.id,
+        }
+    rules = by_rule.Rules(site.sessions)
+    # Nothing is done where the project said nothing.
+    assert rules.keep(force=True) == 0
+
+    _let(site, accept_unasked=True, work_unasked=True, close_unasked=True)
+    assert rules.keep(force=True) == 1
+    with site.sessions() as db:
+        item = db.get_one(BacklogItem, site.item_id)
+        issues = db.scalars(
+            select(ProjectSection).where(
+                ProjectSection.project_id == project_id, ProjectSection.key == "issues"
+            )
+        ).one()
+        # Accepted as it stands, and an enhancement in no section is in Issues.
+        assert item.state == "accepted"
+        assert (item.section_id, item.routed_by) == (issues.id, "platform")
+        assert item.routing_reason == by_rule.ROUTED_BECAUSE
+        # What nobody typed is accepted, and stays where it is for the supervisor.
+        other = db.get_one(BacklogItem, ids["untyped"])
+        assert (other.state, other.section_id) == ("accepted", None)
+        # The delivered User Story is closed, and with it every story of its Epic is.
+        assert db.get_one(ProjectUserStory, ids["delivered"]).closed_at is not None
+        assert db.get_one(ProjectEpic, ids["finished"]).closed_at is not None
+        # An Epic with an open User Story, and one with none at all, stay open.
+        assert db.get_one(ProjectUserStory, ids["open"]).closed_at is None
+        assert db.get_one(ProjectEpic, ids["going"]).closed_at is None
+        assert db.get_one(ProjectEpic, ids["empty"]).closed_at is None
+        (written,) = db.scalars(
+            select(SupervisorIncident).where(SupervisorIncident.kind == by_rule.KIND)
+        ).all()
+    assert written.state == "handled" and written.closed_at is not None
+    assert written.facts == {
+        "project": PROJECT,
+        "accepted": 2,
+        "routed": 1,
+        "stories": 1,
+        "epics": 1,
+    }
+    assert "1 delivered User Story closed (Sign in with a passkey)" in written.summary
+    assert "1 Epic closed, every User Story of it being closed (Sessions)" in written.summary
+    # A second pass finds nothing left to do, and writes nothing.
+    assert rules.keep(force=True) == 0
+    # Within a few minutes the rules are not gone through again at all.
+    assert rules.keep() == 0
+
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert by_rule.digest_lines(site.sessions, since) == [
+        f"{PROJECT}, by rule: 2 issues accepted, 1 enhancements put in the section Issues, "
+        "1 delivered User Stories closed, 1 finished Epics closed."
+    ]
+    # An import that finds no label for the issue keeps the section the rule chose.
+    with site.sessions() as db:
+        assert db.get_one(BacklogItem, site.item_id).routed_by == "platform"
+
+
+@pytest.mark.asyncio
+async def test_the_digest_says_what_the_supervisor_did_by_itself(site: Any) -> None:  # noqa: F811
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert standing.digest_lines(site.sessions, since) == []
+    _a_bug(site, severity=None)
+    _let(site, work_unasked=True, bug_unasked=True)
+    turn, token = await site.running_turn("Rate the bug.")
+    site.call(
+        turn,
+        token,
+        "rate_bug",
+        project=PROJECT,
+        item=str(site.item_id),
+        severity="low",
+        confidence="high",
+        reason="A blemish.",
+    )
+    assert standing.digest_lines(site.sessions, since) == [
+        "Falcone workflow, by itself: 0 turn(s) of its own; bugs rated 1."
+    ]

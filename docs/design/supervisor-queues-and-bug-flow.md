@@ -1061,6 +1061,61 @@ What this showed beyond Q15: a check that turns red on a pull request for a reas
 
 **Opened as bugs of their own (10 December).** At the administrator's word, through "Report a bug" and with no severity given: #2100 (the two advisories against the MongoDB driver), #2101 (`web-console-next` failed on `main` at `0c4377251c01`: a unit test found the focus on the page body; the same check passed on the five commits before) and #2102 (the scheduled job "Plan-enforcement integration" failed in all 78 runs GitHub lists, since 30 September: its suite cannot create its test plans, HTTP 404, nor its tenant, 401). The last two were found while reading what is red on `main`; neither had an issue.
 
+### Q16. A project lets the supervisor work by itself (built, 10 December)
+
+**What was asked.** On 10 December the administrator asked why the supervisor "doesn't have autonomy and doesn't complete things on his own", and whether the platform could create the backlog, resolve issues, begin with what a connection between projects asks, and close epics, by itself. The answer listed what already ran by itself, what was switched off, and what did not exist; the administrator said yes to all of it, for Falcone first.
+
+**What was read.** Nothing stopped the supervisor for want of ability. It was stopped in four places, each on purpose:
+
+- **Its tools.** Starting a queue, an item or a section's run, preparing an Epic, changing a run's plan, reporting a bug and saying an issue's type all end in the inbox: "You asked to confirm this kind of action yourself."
+- **It speaks only when spoken to.** A turn begins with a message of the administrator, with trouble in a run, or with a moment of a run it follows. Nothing gave it a turn because work stood ready.
+- **Nothing said a severity.** A bug's severity was the administrator's alone; no tool of the supervisor's could say it.
+- **Nothing closed what was finished.** A User Story whose issues were all closed stayed open until someone closed it; an Epic likewise. An issue that arrived from GitHub stayed "proposed" until accepted, and an enhancement with its type said still waited for a route.
+
+**Built (10 December).** Five switches of a project, with the four that existed (publish, merge, amend a run, follow a run), under "Without asking" and set with the password like them. All are off until the administrator turns them on; "Turn everything on" sets the nine at once.
+
+| Switch | What it lifts |
+| --- | --- |
+| The supervisor works on this project without being asked | The platform gives the supervisor a turn of its own when work stands ready (the standing order, below) |
+| The supervisor starts work without your confirmation | `start_queue`, `start_item`, `start_section_run`, `prepare_epic`, `change_execution_plan` are carried out at once |
+| The supervisor opens bugs, and says type and severity, without your confirmation | `report_bug`, `classify_issue`, and the new `rate_bug` |
+| Issues that arrive from GitHub are in the backlog without being accepted | A rule of the platform, no model |
+| What is finished is closed by the platform | A rule of the platform, no model |
+
+**What a switch does not lift.** Each tool keeps the reasons of its own to ask: a bug that reads like one already open, a severity or a type the supervisor is not sure of, a queue that would go past the project's dollar limit. Those go to the inbox as before, with the reason. Tools no switch names (closing waiting cases, retiring a flow, proposing a flow or a process issue) are unchanged.
+
+**A severity said by the supervisor** (`rate_bug`). It gives the severity, how sure it is and why. The record is changed at once and the bug counts as confirmed; the label `severity: …` is written to the issue by the console, which holds the access to GitHub, within half a minute, and any other severity label is taken off. The action in the supervisor's record says "waits" and then "written".
+
+**The standing order** (`supervisor/standing.py`). Every five minutes the platform reads, for each project that lets the supervisor work unasked, what stands: runs that have been paused for ten minutes or more, queues that stopped, bugs that can be fixed, bugs without a severity, issues without a type or a route, enhancements that are ready, and work another project waits for through a connection. No model is asked for this reading. Where something stands, the supervisor gets one turn with those facts and with the order of work: settle what it paused first, then the queues that stand, then bugs (a queue by severity, started), then types and routes, then at most five enhancements, connected work first. It ends the turn by saying what it did.
+
+Its brakes:
+
+- **One turn an hour** for a project, and none while a message of the administrator waits for an answer.
+- **The same facts are not put to it again within a day.** What it looked at and left is not asked every hour.
+- **The dollar limit of the project.** Where the budgets leave no room, no turn is given for starting work (a paused run or an issue without a type still gets one), and every start is refused by the same limit as before.
+- **A queue still stops after two failures in a row**, a merge is still only on green, and the 5% error rate still stops what is applied by itself.
+- **The standing order is part of "the supervisor looks at trouble"**: with that off, no turn is given.
+
+A standing turn makes no entry in the inbox and is not pushed to the chat as it happens; it is in the supervisor's record and in the day's digest.
+
+**The platform's rules** (`supervisor/by_rule.py`, every five minutes, no model). For a project that turned the switch on:
+
+- **Accepted.** An item that came from GitHub and is "proposed" becomes "accepted".
+- **Routed.** An open enhancement whose type is said and that has no route goes to Issues, where the project has a flow that delivers there. The route says "platform", and an import keeps it.
+- **Closed.** A User Story that counts as delivered (every issue closed as done, with its evidence) is closed; an Epic that has stories and none of them open is closed. Each goes through the same preview and confirmation as a close by hand, and is left alone where closing it would close anything else. At most twenty in a pass.
+
+Epics and stories are records of the platform; nothing is written to GitHub by these rules.
+
+**The digest.** The daily digest of the chat gains two lines for each project: what the supervisor did in its own turns, and what the rules accepted, routed and closed.
+
+**The supervisor's instructions.** Its prompt and the skill "Order a queue" told it to start work only when asked. Both now say: when asked, or in a project that lets it. A definition whose prompt is still the platform's former wording follows the new one without being saved again; one the administrator rewrote is kept as written.
+
+**What it does not do.** It does not merge anything that is not green, does not raise a dollar limit, does not retire or change a flow, does not write to a repository other than through a run, and does not answer what the inbox asks of the administrator in another project. Reviews that run by themselves are a setting of the project's reviews, as before, and spend from the review's own limit.
+
+**Changes the rule of 26 November for a project.** That rule kept closes and what cannot be undone for the administrator. It stands for every project; a project's switches are the administrator lifting it there, one switch at a time, with the password.
+
+**Tests.** `tests/test_standing.py`: the switches are kept apart and off unless said; a stored prompt and skill follow the new wording; a start waits with the switch off and is carried out with it on; a severity is recorded and its label written once; a bug that reads like another still waits; the standing turn (opened once an hour, its facts, no inbox entry, not again for the same facts within a day); connected work; the rules and what they record; the digest lines.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
@@ -1078,6 +1133,7 @@ What this showed beyond Q15: a check that turns red on a pull request for a reas
 | Q10 | Nothing: merging what is green is on for every project until its administrator turns it off. To stop a merge by hand, the branch has to require its checks on GitHub | One more question to GitHub each time a run looks at a pull request's checks; no model is asked |
 | Q11 | The start of the queue the supervisor made, and every publication of a change | The agents' steps of the series: about four hours of the ChatGPT subscription on 4 December, some two hours and twenty minutes of them on rounds the platform's own check asked for wrongly (two of #2095, one of #2094) |
 | Q12 | The confirmation of each use, in the console or the chat | Nothing: no model is asked |
+| Q16 | The switches of the project under "Without asking", each off until turned on with the password | The turns of the supervisor: at most one an hour for a project, from its subscription; the rules ask no model |
 | L0 | Nothing | Nothing |
 | L1 | Nothing | Nothing: the same calls, in order |
 | L2 | Nothing | Nothing |
