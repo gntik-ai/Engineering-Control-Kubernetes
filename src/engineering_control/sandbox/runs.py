@@ -17,6 +17,7 @@ import structlog
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
+from engineering_control.agent_models import worked_with
 from engineering_control.dashboard import services
 from engineering_control.dashboard.project_records import (
     ProjectConflict,
@@ -162,10 +163,26 @@ def _when(value: datetime | None) -> str | None:
     return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
 
 
+def _worked_with(step: SandboxStep) -> dict[str, str] | None:
+    """The model the step's agent worked with: what was kept when the step ended and, for
+    a step that ended before that was kept, what its own log still says."""
+    kept = (step.usage or {}).get("worked_with")
+    if isinstance(kept, dict) and kept.get("model"):
+        return kept
+    if not step.provider or step.started_at is None:
+        return None
+    said = deliver.agent_model(step.provider, [{"stdout": step.log or ""}])
+    return worked_with(step.provider, (step.input or {}).get("model"), said)
+
+
 def _step_row(step: SandboxStep, *, with_log: bool) -> dict[str, Any]:
     usage = step.usage
-    if usage and "client_cost" in usage:
-        usage = {name: value for name, value in usage.items() if name != "client_cost"}
+    if usage and ("client_cost" in usage or "worked_with" in usage):
+        usage = {
+            name: value
+            for name, value in usage.items()
+            if name not in ("client_cost", "worked_with")
+        }
     row: dict[str, Any] = {
         "id": str(step.id),
         "position": step.position,
@@ -185,6 +202,7 @@ def _step_row(step: SandboxStep, *, with_log: bool) -> dict[str, Any]:
         row["log"] = step.log or ""
         row["input"] = step.input
         row["output"] = _shown(step.output)
+        row["worked_with"] = _worked_with(step)
     return row
 
 
@@ -3000,12 +3018,25 @@ class Runs:
             if step is not None and noted:
                 step.input = {**(step.input or {}), **noted}
 
-    def note_usage(self, step_id: UUID, used: dict[str, Any]) -> None:
-        """What the step's agent reported using."""
+    def note_usage(
+        self,
+        step_id: UUID,
+        used: dict[str, Any],
+        *,
+        provider: str | None = None,
+        said: str | None = None,
+    ) -> None:
+        """What the step's agent reported using and, for an agent in a sandbox, the model
+        it worked with: what its client said, what the flow named, or what the pinned
+        client takes by itself."""
         with self.sessions.begin() as session:
             step = session.get(SandboxStep, step_id)
-            if step is not None:
-                step.usage = used
+            if step is None:
+                return
+            worked = (
+                worked_with(provider, (step.input or {}).get("model"), said) if provider else None
+            )
+            step.usage = {**used, **({"worked_with": worked} if worked else {})}
 
     def usage_totals(self, *, days: int = 30) -> dict[str, Any]:
         """What the runs created in the last ``days`` days used, by project and by

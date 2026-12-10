@@ -546,3 +546,111 @@ def test_the_console_edits_tries_and_publishes_a_flow(world: Any) -> None:  # no
         assert nothing.status_code == 422
         usage = client.get("/api/dashboard/usage?days=7").json()
         assert usage["days"] == 7 and usage["projects"] == [] and usage["flows"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_step_says_which_model_its_agent_worked_with(world: Any) -> None:  # noqa: F811
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.step("prepare", _prepared())
+    await world.step("implement", _spent(30_000))
+    stream = "\n".join(
+        json.dumps(event)
+        for event in (
+            {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"},
+            {
+                "type": "result",
+                "subtype": "success",
+                "result": "done",
+                "structured_output": PASSED,
+                "usage": {"input_tokens": 900, "output_tokens": 100},
+                "modelUsage": {"claude-sonnet-5-5": {"outputTokens": 100}},
+            },
+        )
+    )
+    await world.step("review", _log([_ran("agent", stream + "\n"), _ran("restore")]))
+    steps = {step["name"]: step for step in world.run(run["id"])["steps"]}
+    # No step of the flow names a model, so the platform did: the latest GPT Sol for the
+    # maker, which Codex's client does not say back, and the latest Sonnet for the checker,
+    # which Claude's client names in full.
+    assert steps["implement"]["worked_with"] == {"model": "gpt-6.1-sol", "known": "default"}
+    assert steps["implement"]["input"]["model"] == {
+        "provider": "chatgpt",
+        "model": "gpt-6.1-sol",
+        "by": "platform",
+    }
+    assert steps["review"]["input"]["model"] == {
+        "provider": "claude",
+        "model": "sonnet",
+        "by": "platform",
+    }
+    assert steps["review"]["worked_with"] == {"model": "claude-sonnet-5-5", "known": "said"}
+    assert steps["review"]["usage"] == {"tokens": 1000, "input": 900, "output": 100, "cached": 0}
+    # A step that did not start an agent says nothing of a model.
+    assert steps["prepare"]["worked_with"] is None
+
+
+def test_the_model_an_agent_worked_with_is_what_the_client_says_or_what_is_known() -> None:
+    from engineering_control import agent_models
+
+    # Claude's client names its model at the start and, at the end, what each one used.
+    start = json.dumps({"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"})
+    end = json.dumps(
+        {
+            "type": "result",
+            "usage": {"input_tokens": 1},
+            "modelUsage": {
+                "claude-haiku-5-5": {"outputTokens": 40},
+                "claude-sonnet-5-5": {"outputTokens": 970},
+            },
+        }
+    )
+    assert deliver.agent_model("claude", [_ran("agent", start)]) == "claude-sonnet-5-5"
+    assert deliver.agent_model("claude", [_ran("agent", start + "\n" + end)]) == "claude-sonnet-5-5"
+    # What an agent printed is not the client's record, and Codex's client names none.
+    printed = 'the "modelUsage" of {"model": "other"}\n{"type":"assistant","model":"other"}'
+    assert deliver.agent_model("claude", [_ran("agent", printed)]) is None
+    assert deliver.agent_model("chatgpt", [_ran("agent", start)]) is None
+
+    worked = agent_models.worked_with
+    assert worked("claude", None, "claude-sonnet-5-5") == {
+        "model": "claude-sonnet-5-5",
+        "known": "said",
+    }
+    # A name the flow wrote is what the client resolved it to, at the level the flow named.
+    assert worked(
+        "claude", {"provider": "claude", "model": "opus", "effort": "high"}, "claude-opus-5-5"
+    ) == {
+        "model": "claude-opus-5-5",
+        "known": "said",
+        "effort": "high",
+    }
+    # Codex says nothing: the flow's name stands, or the platform's where the flow named
+    # none, and for a step from before the platform named one the pinned client's choice.
+    assert worked("chatgpt", {"provider": "chatgpt", "model": "gpt-6-astra"}, None) == {
+        "model": "gpt-6-astra",
+        "known": "named",
+    }
+    assert worked("chatgpt", {"model": "gpt-6.1-sol", "by": "platform"}, None) == {
+        "model": "gpt-6.1-sol",
+        "known": "default",
+    }
+    assert worked("chatgpt", None, None) == {
+        "model": "gpt-6.1-sol",
+        "known": "own",
+        "effort": "low",
+    }
+    assert worked("claude", None, None) is None
+    assert worked("claude,chatgpt", None, None) is None
+    assert worked("claude", None, "not a model's name") is None
+
+    # What a flow's agent is given where nothing names a model: the latest GPT Sol and the
+    # latest Sonnet, the first by its exact name and the second by its family's.
+    assert agent_models.flow_model("chatgpt") == "gpt-6.1-sol"
+    assert agent_models.flow_model("claude") == "sonnet"
+    assert agent_models.flow_model("openrouter") is None
+    offered = agent_models.choices()
+    assert (offered["chatgpt"]["flow"], offered["claude"]["flow"]) == ("gpt-6.1-sol", "sonnet")
+    assert offered["chatgpt"]["own"] == {"model": "gpt-6.1-sol", "effort": "low", "known": "own"}
+    assert "own" not in offered["claude"]

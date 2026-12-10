@@ -187,6 +187,18 @@ _GO_NEWER: Final = (
     "fi\n"
 )
 
+# The image holds two Pythons: the system's, which is what python3 names, and 3.12 by its
+# own name. A project whose tests start python3 and need what only the newer one has is
+# given 3.12 under that name, ahead of the system's, on the run's volume.
+_PYTHON: Final = f"{ROOT}/python"
+_PYTHON_312: Final = (
+    "set -eu\n"
+    f"mkdir -p {_PYTHON}/bin\n"
+    f"ln -sf /usr/local/bin/python3.12 {_PYTHON}/bin/python3\n"
+    f"ln -sf /usr/local/bin/python3.12 {_PYTHON}/bin/python\n"
+    f"{_PYTHON}/bin/python3 --version\n"
+)
+
 CATALOGUE: Final[dict[str, Provision]] = {
     provision.key: provision
     for provision in (
@@ -311,6 +323,27 @@ CATALOGUE: Final[dict[str, Provision]] = {
                 r"requires go >= \d+\.\d+[^\n]{0,80}GOTOOLCHAIN=local",
             ),
             first=True,
+        ),
+        Provision(
+            "python312",
+            "Python 3.12 as python3",
+            "python3 and python are the image's Python 3.12 for every later step, ahead of "
+            "the system's 3.11.",
+            "Added to this sandbox for this run: python3 and python are Python 3.12 (the "
+            "system's 3.11 is still /usr/bin/python3).",
+            commands=(("bash", "-c", _PYTHON_312),),
+            path=(f"{_PYTHON}/bin",),
+            signs=(
+                # tarfile's extraction filters came with 3.12 (and 3.11.4): the plainest
+                # sign that a script was written for a newer python3 than the system's.
+                r"TarFile\.extractall\(\) got an unexpected keyword argument 'filter'",
+                r"requires a different Python: 3\.11\.\d+ not in '>=\s*3\.1[2-9]",
+                r"\bPython (>=\s*)?3\.12(\+| or (newer|later|higher)) is required\b",
+            ),
+            said=(
+                r"\bpython ?3\.12\b[^.;\n]{0,60}"
+                r"\b(unavailable|not available|not installed|is missing|is required|is needed)",
+            ),
         ),
     )
 }

@@ -79,7 +79,7 @@ otherwise leave it and say what would have to change.
    - Something the run's sandbox lacks (a program that could not be started, "No such \
 file or directory", "command not found", a toolchain or a version the project asks for, a \
 service its tests talk to): installing it is yours, and it is never a reason to pause a \
-queue or a project. The platform adds what it knows by itself (rust, go, \
+queue or a project. The platform adds what it knows by itself (rust, go, python312, \
 playwright-chromium, postgres, redis) and takes the step again; where it did not, take \
 the run up with take_up_run and add, or with commands of your own that install it \
 (commands, environment, title). The project keeps it for its next runs. Only when what \

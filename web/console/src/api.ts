@@ -994,6 +994,19 @@ export interface SupervisorSettings {
 export interface ModelChoices {
   models: { name: string; title: string; summary: string; efforts: string[] }[];
   efforts: string[];
+  /** What the client takes by itself when nothing is chosen, where the platform knows it. */
+  own?: WorkedWith;
+  /** What a flow's agent is started with where its step names no model: the platform's choice. */
+  flow?: string;
+}
+
+/** The model an agent worked with, and how that is known: the client said it in its own
+ *  record, the flow named it, the platform named it where the flow named none, or it is
+ *  what the pinned client takes by itself (steps from before the platform named one). */
+export interface WorkedWith {
+  model: string;
+  effort?: string;
+  known: 'said' | 'named' | 'default' | 'own';
 }
 
 /** One thing the supervisor did, or proposed, and what became of it. */
@@ -1042,6 +1055,8 @@ export interface RunStep {
     model?: string;
     account?: string;
   } | null;
+  /** The model the step's agent worked with, where an agent worked in it. */
+  worked_with?: WorkedWith | null;
   /** What the step was given: the round, which wording of which prompt, which model. */
   input?: {
     round?: number;

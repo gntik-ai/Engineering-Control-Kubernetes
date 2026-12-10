@@ -39,6 +39,11 @@ def test_rust_and_a_newer_go_are_things_the_platform_adds_by_itself() -> None:
     assert keys(said="cargo is not installed in this sandbox") == ["rust"]
     newer = "go: go.mod requires go >= 1.27 (running go 1.26.11; GOTOOLCHAIN=local)"
     assert keys(shown=newer) == ["go"]
+    # A script written for a newer python3 than the system's shows it in tarfile's words.
+    older = "TypeError: TarFile.extractall() got an unexpected keyword argument 'filter'"
+    assert keys(shown=older) == ["python312"]
+    assert keys(said="Python 3.12 is required by the probe and is not installed") == ["python312"]
+    assert keys(shown="TypeError: extractall() takes 2 positional arguments") == []
     # A registry that is not reached is no missing toolchain.
     assert keys(shown="error: failed to get `serde` as a dependency: cargo registry") == []
     assert keys(said="pnpm install failed because the registry is not available") == []
@@ -55,6 +60,11 @@ def test_rust_and_a_newer_go_are_things_the_platform_adds_by_itself() -> None:
     given = provide.environment([provide.kept(provide.wanted({"add": "rust"})[0], step="p")])
     assert given["PATH"].startswith("/workspace/.provided/rust/cargo/bin:")
     assert given["CARGO_HOME"] == "/workspace/.provided/rust/cargo"
+    # python3 is the newer one from then on, found before the system's.
+    newer_python = provide.CATALOGUE["python312"]
+    assert not newer_python.first and "python3.12" in newer_python.commands[0][2]
+    given = provide.environment([provide.kept(provide.wanted({"add": "python312"})[0], step="p")])
+    assert given["PATH"].startswith("/workspace/.provided/python/bin:")
 
 
 def test_what_a_project_needs_is_read_from_the_commands_it_installs_and_tests_with() -> None:

@@ -77,18 +77,85 @@ MODELS: Final[dict[str, tuple[dict[str, Any], ...]]] = {
 }
 
 
+# What a pinned client works with when it is told nothing and does not say what it took.
+# Claude's client names its model in its own record of a step, so it is read there; which
+# one it takes depends on the subscription. Codex's says nothing of it: this is what the
+# pinned version asks for by itself (the first model of its built-in catalogue, at that
+# model's own level), read from what it sent when it was run with no model named. It is
+# brought in step with the client when the pinned client is replaced, as the list above.
+OWN_CHOICE: Final[dict[str, dict[str, str]]] = {
+    "chatgpt": {"model": "gpt-6.1-sol", "effort": "low"},
+}
+# What the agent of a flow's step works with where neither the step nor its agent names
+# a model: the platform says it, not each client. The administrator's word (10 December):
+# makers and checkers work with the latest GPT Sol and the latest Sonnet. Claude's client
+# takes a family's name for its latest model. Codex's takes exact names: the latest Sol is
+# the first of that family in the list above, which is kept newest first with the client.
+FLOW_FAMILIES: Final[dict[str, str]] = {"claude": "sonnet", "chatgpt": "sol"}
+
+
+def flow_model(provider: str | None) -> str | None:
+    """The model a flow's agent is started with on that provider when nothing names one."""
+    family = FLOW_FAMILIES.get(str(provider or ""))
+    if family is None:
+        return None
+    return next(
+        (
+            str(model["name"])
+            for model in MODELS[str(provider)]
+            if model["name"] == family or str(model["name"]).endswith(f"-{family}")
+        ),
+        None,
+    )
+
+
+# How the model a step worked with is known: the client said it in its own record of the
+# step, the flow named it for the step, the platform named it where the flow named none,
+# or it is the pinned client's own choice (steps from before the platform named one).
+SAID: Final = "said"
+NAMED: Final = "named"
+DEFAULT: Final = "default"
+OWN: Final = "own"
+# Who named a step's model, kept with it where it was the platform.
+BY_PLATFORM: Final = "platform"
+
+
+def worked_with(provider: str | None, chosen: Any, said: str | None) -> dict[str, str] | None:
+    """The model a step's agent worked with and, where it is known, how hard it reasoned,
+    with how that is known. None where nothing says it."""
+    named = chosen if isinstance(chosen, dict) else {}
+    own = OWN_CHOICE.get(str(provider or ""), {})
+    wanted = str(named.get("model") or "").strip()
+    effort = str(named.get("effort") or "").strip()
+    if said and MODEL_NAME.fullmatch(said):
+        found = {"model": said, "known": SAID}
+    elif wanted:
+        found = {"model": wanted, "known": DEFAULT if named.get("by") == BY_PLATFORM else NAMED}
+    elif own:
+        found = {"model": own["model"], "known": OWN}
+        effort = effort or own.get("effort", "")
+    else:
+        return None
+    return {**found, **({"effort": effort} if effort else {})}
+
+
 def choices() -> dict[str, Any]:
-    """What the console offers for each provider: its models and its reasoning levels."""
-    return {
-        provider: {
+    """What the console offers for each provider: its models and its reasoning levels, what
+    its client takes by itself where that is known, and what a flow's agent is given."""
+    offered: dict[str, Any] = {}
+    for provider in EFFORTS:
+        own = {**OWN_CHOICE[provider], "known": OWN} if provider in OWN_CHOICE else None
+        offered[provider] = {
             "models": [
                 {**model, "efforts": list(model.get("efforts") or EFFORTS[provider])}
                 for model in MODELS[provider]
             ],
             "efforts": list(EFFORTS[provider]),
+            **({"own": own} if own else {}),
+            # What a flow's agent is started with where its step names nothing.
+            **({"flow": flow_model(provider)} if flow_model(provider) else {}),
         }
-        for provider in EFFORTS
-    }
+    return offered
 
 
 def problem(provider: str, model: Any, effort: Any) -> str | None:

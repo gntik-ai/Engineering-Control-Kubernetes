@@ -1007,7 +1007,13 @@ class Launcher:
                 used = await asyncio.to_thread(
                     self.runs.paid_by_key, item.step_id, used, client_cost
                 )
-                await asyncio.to_thread(self.runs.note_usage, item.step_id, used)
+                await asyncio.to_thread(
+                    self.runs.note_usage,
+                    item.step_id,
+                    used,
+                    provider=item.provider,
+                    said=deliver.agent_model(item.provider, commands),
+                )
         result = await self.flows[item.run_kind].conclude(item, commands, log)
         verdict = result.verdict
         if commands is None and said:

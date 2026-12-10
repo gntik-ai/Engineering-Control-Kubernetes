@@ -1177,6 +1177,38 @@ def agent_usage(provider: str, commands: list[dict[str, Any]]) -> dict[str, Any]
     return used
 
 
+def agent_model(provider: str, commands: list[dict[str, Any]]) -> str | None:
+    """The model the client says its agent worked with, or None when it says none.
+
+    Claude's client names it twice: in the first event of the conversation and, at the
+    end, with what each model it asked used. The end stands, by the model that wrote the
+    most, since an agent may hand small work to a lesser one. Codex's client names none.
+    """
+    if provider != "claude":
+        return None
+    first: str | None = None
+    last: str | None = None
+    for command in commands:
+        for line in str(command.get("stdout") or "").splitlines():
+            if not line.startswith("{"):
+                continue
+            if '"modelUsage"' not in line and '"init"' not in line:
+                continue
+            event = _object(line)
+            if not event:
+                continue
+            if event.get("type") == "system" and event.get("subtype") == "init":
+                first = first or (str(event.get("model") or "") or None)
+            used = event.get("modelUsage") if event.get("type") == "result" else None
+            if isinstance(used, dict) and used:
+                wrote = {
+                    str(name): _count(entry.get("outputTokens")) if isinstance(entry, dict) else 0
+                    for name, entry in used.items()
+                }
+                last = max(wrote, key=lambda name: wrote[name])
+    return last or first
+
+
 def agent_errors(provider: str, commands: list[dict[str, Any]]) -> str:
     """What the client itself reported as an error, and nothing else it printed.
 

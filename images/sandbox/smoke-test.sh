@@ -96,6 +96,25 @@ for flag in --model --config; do
   grep --quiet -- "${flag}" <<<"${codex_help}" || fail "the pinned Codex client has no ${flag}"
 done
 
+# A step that names no model is shown to have worked with what this client takes by itself,
+# since Codex does not say it: the first listed model of its own catalogue, at that model's
+# own level. What the platform says of it has to be what the pinned client does.
+codex_own="$(sandbox codex debug models --bundled 2>/dev/null \
+  | jq --raw-output '[.models[] | select(.visibility == "list")] | sort_by(.priority)[0]
+      | "{\"model\": \"\(.slug)\", \"effort\": \"\(.default_reasoning_level)\"}"')"
+grep --quiet --fixed-strings "\"chatgpt\": ${codex_own}," \
+  "${here}/../../src/engineering_control/agent_models.py" \
+  || fail "the pinned Codex client takes ${codex_own} by itself; agent_models.OWN_CHOICE says otherwise"
+# A flow's agent on ChatGPT is started with the latest Sol where its step names no model:
+# the first of that family in the platform's list has to be the newest in the client's.
+codex_sol="$(sandbox codex debug models --bundled 2>/dev/null \
+  | jq --raw-output '[.models[] | select(.visibility == "list" and (.slug | endswith("-sol")))]
+      | sort_by(.priority)[0].slug')"
+listed_sol="$(grep --only-matching '"name": "[^"]*-sol"' \
+  "${here}/../../src/engineering_control/agent_models.py" | head -n 1)"
+[[ "${listed_sol}" == "\"name\": \"${codex_sol}\"" ]] \
+  || fail "the pinned Codex client's latest Sol is ${codex_sol}; agent_models lists ${listed_sol} first"
+
 # --- the tools work, offline, as the run's user ----------------------------------------
 # A scanner that passes over a planted token is worse than no scanner.
 set +e

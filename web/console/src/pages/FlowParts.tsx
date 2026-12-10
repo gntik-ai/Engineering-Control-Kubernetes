@@ -302,6 +302,7 @@ export function Setting({
               {providers.length > 1 ? 'When it runs on' : 'On'} {PROVIDER_NAMES[provider] ?? provider}
             </span>
             <ModelChoice
+              forFlow
               provider={provider}
               choices={catalogue.models?.[provider]}
               value={{ model: set[provider]?.model ?? null, effort: set[provider]?.effort ?? null }}

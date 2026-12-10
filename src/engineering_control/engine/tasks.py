@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from typing import Any, ClassVar, Final, Protocol
 
 from engineering_control import argo
-from engineering_control.agent_models import flags
+from engineering_control.agent_models import BY_PLATFORM, flags, flow_model
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.project_records import ProjectNotFound, application_host
 from engineering_control.dashboard.staging import Staging, StagingUnknown
@@ -292,6 +292,10 @@ def _agent(ctx: Context, lease: Lease | None, job: dict[str, Any]) -> Plan:
                 "paid by an OpenRouter key."
             )
         chosen = {"model": named}
+    elif lease is not None and not chosen.get("model") and flow_model(lease.provider):
+        # Neither the task nor its agent names a model: the platform does, so that it is
+        # not each client's own choice what a maker or a checker works with.
+        chosen = {**chosen, "model": str(flow_model(lease.provider)), "by": BY_PLATFORM}
     said = flags(lease.provider, chosen.get("model"), chosen.get("effort")) if lease else []
     for command in job["commands"]:
         if command.get("name") == "agent":

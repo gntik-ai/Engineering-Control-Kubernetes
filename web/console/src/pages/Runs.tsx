@@ -48,6 +48,7 @@ import {
   type RunTask,
 } from '../api';
 import { Confirm } from '../confirm';
+import { knownAs, modelAs } from '../modelChoice';
 import { LoadError, ProjectFilter, RefreshButton, Rows, TableFrame, When, mono } from '../parts';
 import { BatchesCard } from './Batches';
 import { BASE, RouterLink, accountsUrl, navigate, setQuery, useLocation } from '../router';
@@ -492,7 +493,12 @@ function Step({ step, producer = false }: { step: RunStep; producer?: boolean })
               Agent: {step.input.prompt.agent}
             </Badge>
           ) : null}
-          {step.input?.model ? (
+          {step.worked_with ? (
+            <Badge tone="neutral" size="sm" title={knownAs(step.worked_with)}>
+              {modelAs(undefined, step.worked_with.model, step.worked_with.effort)}
+              {step.worked_with.known === 'own' ? ' (the client’s own choice)' : ''}
+            </Badge>
+          ) : step.input?.model ? (
             <Badge tone="neutral" size="sm">
               {[step.input.model.model, step.input.model.effort ? `${step.input.model.effort} reasoning` : null]
                 .filter(Boolean)
