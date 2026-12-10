@@ -1059,6 +1059,8 @@ Between them, as before any change is published:
 
 What this showed beyond Q15: a check that turns red on a pull request for a reason that lies in `main`, but that `main`'s own last run does not show yet, is read as the pull request's and repaired inside it. The comparison "fails on main as well" reads `main`'s recorded checks, which can be older than what broke the check.
 
+**Opened as bugs of their own (10 December).** At the administrator's word, through "Report a bug" and with no severity given: #2100 (the two advisories against the MongoDB driver), #2101 (`web-console-next` failed on `main` at `0c4377251c01`: a unit test found the focus on the page body; the same check passed on the five commits before) and #2102 (the scheduled job "Plan-enforcement integration" failed in all 78 runs GitHub lists, since 30 September: its suite cannot create its test plans, HTTP 404, nor its tenant, 401). The last two were found while reading what is red on `main`; neither had an issue.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
