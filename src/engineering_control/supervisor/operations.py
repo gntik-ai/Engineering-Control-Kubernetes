@@ -76,10 +76,20 @@ nothing it did is done twice; otherwise try again from the beginning with retry_
 stopped the change, the change touched protected files or held a credential): do not try \
 again. Skip the item with skip_item when the item is not workable as it is written; \
 otherwise leave it and say what would have to change.
+   - Something the run's sandbox lacks (a program that could not be started, "No such \
+file or directory", "command not found", a toolchain or a version the project asks for, a \
+service its tests talk to): installing it is yours, and it is never a reason to pause a \
+queue or a project. The platform adds what it knows by itself (rust, go, \
+playwright-chromium, postgres, redis) and takes the step again; where it did not, take \
+the run up with take_up_run and add, or with commands of your own that install it \
+(commands, environment, title). The project keeps it for its next runs. Only when what \
+is needed cannot be fetched from a host the sandbox reaches, say which host the \
+administrator has to let through.
    - A cause in the project (its tests fail before any change, its repository cannot be \
-checked out, its tools are missing): do not try again; say what the administrator has to \
-fix. When a queue will only repeat the failure, pause it with pause_queue; when several \
-runs of the project failed for it, pause the project with pause_project.
+checked out): do not try again; say what the administrator has to fix. When a queue will \
+only repeat the failure, pause it with pause_queue; when several runs of the project \
+failed for it, pause the project with pause_project. A project you paused yourself you \
+resume with resume_project when the cause is gone.
    - A delivery whose rounds of correction ran out while each round came closer: grant \
 it more rounds with extend_correction.
    - A run that waits and will never get what it waits for: stop it with cancel_run.

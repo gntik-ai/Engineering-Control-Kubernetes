@@ -38,7 +38,7 @@ from sqlalchemy.orm import Session, defer, sessionmaker
 from engineering_control.dashboard import bug_section, issue_types
 from engineering_control.dashboard.backlog_items import OPEN_STATES
 from engineering_control.dashboard.planning_lifecycle import ARCHIVED_DRAFT
-from engineering_control.dashboard.project_records import paused_refusal
+from engineering_control.dashboard.project_records import paused
 from engineering_control.dashboard.without_asking import AUTONOMY, _read
 from engineering_control.db.models import (
     BacklogItem,
@@ -88,6 +88,12 @@ the project by rule and found what waits and nobody took up; it is given below i
 form, read a moment ago. Work through it in this order. Do what your tools let you do at \
 once; what a tool says waits for the administrator, leave there, say so in your report, and \
 never try it another way.
+0. The project itself, when you paused it ("project_paused", with your reason): nothing \
+starts on it until it is resumed. Read the runs you paused it for (list_runs, get_run). \
+Where the cause is gone, or was something a sandbox lacked (that is installed, never a \
+reason to pause), resume the project (resume_project), take its failed runs up again \
+(take_up_run, with add or commands for what they lacked) and go on with the list. Where \
+the cause stands, leave it paused and say exactly what the administrator has to fix.
 1. Runs that are paused ("paused_runs"). One you paused yourself is yours to settle: read \
 it (get_run) and decide. If what you paused it for is settled, or is no reason to hold the \
 work back, let it go on (resume_run). If its change holds something that is not its subject \
@@ -513,6 +519,8 @@ def survey(db: Session, project: ProjectRecord, now: datetime | None = None) -> 
         "project": project.name,
         "read_at": now.isoformat(),
         "lets_you": settings_of(project),
+        # Since when and why nothing starts on the project, when it is paused.
+        "project_paused": paused(project),
         # Why no further run may start right now, as the budgets say it; None: there is room.
         "room": Budgets(sessionmaker()).refusal(db, project.id),
         **_runs(db, project, now),
@@ -529,6 +537,8 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
     nothing waits that it could take up."""
     reasons = []
     room = not found.get("room")
+    if (found.get("project_paused") or {}).get("by") == "supervisor":
+        reasons.append("the project it paused stands")
     stood = [
         run
         for run in found["paused_runs"]
@@ -592,6 +602,8 @@ def signature(found: dict[str, Any]) -> str:
         told["untried"] = untried
     if found.get("skipped_open_count"):
         told["skipped"] = found["skipped_open_count"]
+    if found.get("project_paused"):
+        told["project_paused"] = True
     return hashlib.sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:24]
 
 
@@ -605,7 +617,10 @@ class Standing:
     def due(self, db: Session, now: datetime) -> list[SupervisorIncident]:
         found = []
         for project in db.scalars(select(ProjectRecord).where(ProjectRecord.archived_at.is_(None))):
-            if not settings_of(project)["work_unasked"] or paused_refusal(project):
+            if not settings_of(project)["work_unasked"]:
+                continue
+            if project.paused_at is not None and project.paused_by != "supervisor":
+                # What the administrator paused is theirs: nothing is taken up there.
                 continue
             looked = self._looked.get(project.id)
             if looked is not None and now - looked < LOOK_EVERY:

@@ -1,0 +1,250 @@
+"""A toolchain the project's own commands start and the sandbox image does not hold is
+added to the run before the project is installed, by a fixed rule; a command that could
+not be started shows the same lack when the rule did not see it coming. What the
+supervisor installs with commands of its own is its to decide, and the project keeps it."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from engineering_control.config import Settings
+from engineering_control.dashboard.sandbox_additions import SandboxAdditions
+from engineering_control.db.models import ProjectRecord
+from engineering_control.engine import provide
+from engineering_control.sandbox.runs import commands_of_project
+from engineering_control.supervisor import standing
+from engineering_control.supervisor.service import toolbox_from
+from tests.test_run_amendments import _pod
+from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
+    _log,
+    _prepared,
+    _ran,
+    world,
+)
+
+NO_CARGO = "could not start: [Errno 2] No such file or directory: 'cargo'"
+ADDED = _log([_ran("provide folder"), _ran("provide 1.1", "cargo 1.100.1\n")])
+CARGO = {"argv": ["cargo", "fetch", "--locked"], "cwd": ".", "timeout": 600, "description": ""}
+
+
+def test_rust_and_a_newer_go_are_things_the_platform_adds_by_itself() -> None:
+    def keys(**given: str) -> list[str]:
+        return [lack["key"] for lack in provide.lacks(**given)]
+
+    assert keys(shown=NO_CARGO) == ["rust"]
+    assert keys(shown="bash: line 1: cargo: command not found") == ["rust"]
+    assert keys(said="cargo is not installed in this sandbox") == ["rust"]
+    newer = "go: go.mod requires go >= 1.27 (running go 1.26.11; GOTOOLCHAIN=local)"
+    assert keys(shown=newer) == ["go"]
+    # A registry that is not reached is no missing toolchain.
+    assert keys(shown="error: failed to get `serde` as a dependency: cargo registry") == []
+    assert keys(said="pnpm install failed because the registry is not available") == []
+    rust = provide.CATALOGUE["rust"]
+    assert rust.first and rust.path == ("/workspace/.provided/rust/cargo/bin",)
+    (script,) = rust.commands
+    assert script[:2] == ("bash", "-c") and "rust-toolchain.toml" in script[2]
+    assert "https://static.rust-lang.org/rustup/dist/" in script[2]
+    assert provide.CATALOGUE["go"].env == {"GOTOOLCHAIN": "auto"}
+    # Where they are fetched from is on the proxy's list.
+    assert "static.rust-lang.org" in provide.HOSTS
+    assert set(provide.HOSTS) <= set(Settings.model_fields["sandbox_egress_hosts"].default)
+    # Later steps find cargo by name, and the toolchain where it was put.
+    given = provide.environment([provide.kept(provide.wanted({"add": "rust"})[0], step="p")])
+    assert given["PATH"].startswith("/workspace/.provided/rust/cargo/bin:")
+    assert given["CARGO_HOME"] == "/workspace/.provided/rust/cargo"
+
+
+def test_what_a_project_needs_is_read_from_the_commands_it_installs_and_tests_with() -> None:
+    def needed(*argv: list[str]) -> list[str]:
+        commands = [{"argv": words} for words in argv]
+        return [
+            lack["key"] for lack in provide.needed({"prepare": commands[:1], "tests": commands[1:]})
+        ]
+
+    assert needed(["cargo", "fetch", "--locked"], ["go", "vet", "./..."]) == ["rust"]
+    assert needed(["pnpm", "install"], ["/usr/local/bin/rustfmt", "--check"]) == ["rust"]
+    assert needed(["pnpm", "install"], ["pnpm", "test"]) == []
+    assert provide.needed(None) == [] and provide.needed({"prepare": "cargo"}) == []
+    assert provide.first_of(["playwright-chromium", "rust", "go", "docker"]) == ["rust", "go"]
+
+
+@pytest.mark.asyncio
+async def test_a_project_whose_commands_start_cargo_is_given_rust_before_it_is_installed(
+    world: Any,  # noqa: F811
+) -> None:
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    toolchain = {**world.toolchain, "prepare": [*world.toolchain["prepare"], CARGO]}
+    run = world.runs.start_delivery(world.item_id, toolchain=toolchain)
+    await world.launcher.tick()
+    assert _pod(world) == "prepare"
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    # No step had to fail for it: the step that adds Rust stands before the installation.
+    assert _pod(world) == "provide-1"
+    cloned = world.run(run["id"])["steps"][0]
+    assert "Before install, The Rust toolchain is added to this run's sandbox" in cloned["detail"]
+    job = world.job()
+    assert [command["name"] for command in job["commands"]] == ["provide folder", "provide 1.1"]
+    assert job["commands"][1]["argv"][:2] == ["bash", "-c"]
+    pod = world.fake.only_pod()
+    assert pod["metadata"]["labels"]["engineering-control/egress"] == "internet"
+    (made,) = world.runs.amendments(UUID(run["id"]))["made"]
+    assert made["by"] == "supervisor"
+    assert made["text"] == "The Rust toolchain is added to the sandbox before install."
+    assert "the project's own commands start cargo" in made["why"]
+    world.fake.finish(ADDED)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    # The installation then finds cargo by name, on the run's own volume.
+    assert _pod(world) == "install"
+    command = world.job()["commands"][-1]
+    assert command["argv"] == ["cargo", "fetch", "--locked"]
+    assert command["env"]["PATH"].startswith("/workspace/.provided/rust/cargo/bin:")
+    assert command["env"]["RUSTUP_HOME"] == "/workspace/.provided/rust/rustup"
+    # The project keeps it, and its next run is given it at the same place once.
+    (kept,) = SandboxAdditions(world.sessions).of("falcone-workflow")["kept"]
+    assert (kept["key"], kept["by"]) == ("rust", "supervisor")
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "tests"
+    names = [step["name"] for step in world.run(run["id"])["steps"]]
+    assert names == ["prepare", "provide-1", "install", "tests"]
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_an_installation_that_could_not_start_cargo_is_taken_again_with_rust(
+    world: Any,  # noqa: F811
+) -> None:
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    # The project's commands do not name cargo: a script of its own starts it.
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.launcher.tick()
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "install"
+    world.fake.finish(_log([_ran("install 1", exit_code=127, stderr=NO_CARGO)]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    after = world.run(run["id"])
+    assert after["state"] == "running", after["detail"]
+    assert _pod(world) == "provide-1"
+    lacked = after["steps"][-2]
+    assert (lacked["name"], lacked["outcome"]) == ("install", "lacks")
+    assert "Its sandbox lacks The Rust toolchain" in lacked["detail"]
+    world.fake.finish(ADDED)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "install"
+    names = [step["name"] for step in world.run(run["id"])["steps"]]
+    assert names == ["prepare", "install", "provide-1", "install"]
+    # Its next run is given Rust before its installation: the project keeps it.
+    with world.sessions.begin() as session:
+        project = session.query(ProjectRecord).filter_by(name="falcone-workflow").one()
+        assert commands_of_project(project, {"prepare": []})["additions"] == ["rust"]
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_what_the_supervisor_installs_itself_does_not_wait_and_the_project_keeps_it(
+    world: Any,  # noqa: F811
+) -> None:
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.launcher.tick()
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "install"
+    no_just = "could not start: [Errno 2] No such file or directory: 'just'"
+    world.fake.finish(_log([_ran("install 1", exit_code=127, stderr=no_just)]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    failed = world.run(run["id"])
+    assert (failed["state"], failed["outcome"]) == ("failed", "install_failed")
+    toolbox = toolbox_from(world.sessions, None)
+    asked = {
+        "run": run["id"],
+        "reason": "The project's scripts start just, which the image does not hold.",
+        "confidence": "high",
+        "commands": ["npm install --global --prefix /workspace/.provided just-install@2.0.2"],
+        "environment": "JUST_UNSTABLE=1",
+        "title": "just, the command runner",
+    }
+    # Its own commands are its own to decide: nothing waits for the administrator.
+    intent = toolbox._intent("take_up_run", asked)
+    assert intent.confirm is None
+    assert intent.summary.endswith("just, the command runner is added to its sandbox first.")
+    done = toolbox._perform("take_up_run", asked)
+    assert done["state"] == "running" and done["at"] == "install"
+    await world.launcher.tick()
+    assert _pod(world) == "provide-1"
+    own = world.job()["commands"][-1]
+    assert own["argv"][:3] == ["npm", "install", "--global"]
+    world.fake.finish(_log([_ran("provide folder"), _ran("provide 1.1")]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "install"
+    assert world.job()["commands"][-1]["env"]["JUST_UNSTABLE"] == "1"
+    # The project keeps the commands as they were written, to be run before the
+    # installation, and the administrator sees them and can take them away.
+    additions = SandboxAdditions(world.sessions)
+    (kept,) = additions.of("falcone-workflow")["kept"]
+    assert kept["title"] == "just, the command runner" and kept["by"] == "supervisor"
+    assert kept["adds"].startswith("Before the installation: npm install --global")
+    assert provide.OWN.fullmatch(kept["key"])
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+
+    # The next run of the project is told of them, to run them before its installation.
+    with world.sessions.begin() as session:
+        project = session.query(ProjectRecord).filter_by(name="falcone-workflow").one()
+        (written,) = commands_of_project(project, {"prepare": []})["own_additions"]
+    assert written["first"] and written["commands"] == asked["commands"]
+    settings = provide.own_settings([written])
+    assert settings["kept"] == kept["key"] and settings["environment"] == "JUST_UNSTABLE=1"
+    (entry,) = [e for e in provide.wanted(settings) if e["own"]]
+    assert provide.own_given([provide.kept(entry, step="provide-1")]) == {kept["key"]}
+    assert additions.remove("falcone-workflow", kept["key"])["kept"] == []
+    await world.github.aclose()
+
+
+def test_a_project_the_supervisor_paused_itself_is_put_before_it_again(world: Any) -> None:  # noqa: F811
+    from datetime import UTC, datetime
+
+    from engineering_control.dashboard.without_asking import WithoutAsking
+
+    WithoutAsking(world.sessions).save(
+        "falcone-workflow", publish_unasked=False, merge_unasked=None, work_unasked=True
+    )
+    now = datetime.now(UTC)
+    with world.sessions.begin() as session:
+        project = session.query(ProjectRecord).filter_by(name="falcone-workflow").one()
+        quiet = standing.survey(session, project, now)
+        assert quiet["project_paused"] is None
+        assert "the project it paused stands" not in standing.calls_for(quiet, now)
+        project.paused_at, project.paused_by = now, "supervisor"
+        project.pause_reason = "cargo is not installed"
+        session.flush()
+        read = standing.survey(session, project, now)
+        assert read["project_paused"]["reason"] == "cargo is not installed"
+        assert "the project it paused stands" in standing.calls_for(read, now)
+        assert standing.signature(read) != standing.signature(quiet)
+        assert [incident.project_id for incident in standing.Standing().due(session, now)] == [
+            project.id
+        ]
+        # What the administrator paused is theirs: no turn is given for it.
+        project.paused_by = "administrator"
+        session.flush()
+        theirs = standing.survey(session, project, now)
+        assert "the project it paused stands" not in standing.calls_for(theirs, now)
+        assert standing.Standing().due(session, now) == []

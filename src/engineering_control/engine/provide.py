@@ -1,7 +1,8 @@
 """What a run is given beyond the sandbox image, for that run alone.
 
 A step can find that something it needs is not in its sandbox: the browser a project's
-own Playwright drives, a database its tests talk to. The image is not changed for that.
+own Playwright drives, a database its tests talk to, the toolchain of a language the
+image does not hold. The image is not changed for that.
 What is missing is added while the run runs: fetched onto the run's own volume by a step
 of its own, or started beside every later step as a service, and the step that lacked it
 is taken again.
@@ -14,11 +15,13 @@ somebody wrote, which run the same way and only on the administrator's word.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from engineering_control.sandbox.deliver import REPO, TOOLS, commands_of
+from engineering_control.sandbox.deliver import MAX_COMMANDS, REPO, TOOLS, commands_of
 from engineering_control.sandbox.pods import WORKSPACE
 
 # Where what is added lives: on the run's volume, so that every later step finds it.
@@ -32,6 +35,8 @@ SECONDS: Final = 900
 TASK: Final = "workspace.provide"
 KEY: Final = re.compile(r"[a-z][a-z0-9-]{1,39}")
 KEYS_LINE: Final = r"[a-z][a-z0-9-]{1,39}(\s*,\s*[a-z][a-z0-9-]{1,39}){0,5}"
+# The name a project keeps commands of somebody's own writing under: what they say, hashed.
+OWN: Final = re.compile(r"own-[0-9a-f]{8}")
 _NAME: Final = re.compile(r"[A-Z][A-Z0-9_]{0,60}")
 ENVIRONMENT_LINE: Final = r"[A-Z][A-Z0-9_]{0,60}=\S{0,300}(\s+[A-Z][A-Z0-9_]{0,60}=\S{0,300}){0,11}"
 # Names a run's own settings may not take: the way out, the home, the search path, what
@@ -106,6 +111,11 @@ class Provision:
     signs: tuple[str, ...] = ()
     # How an agent says so in its own words, when it could not do its task.
     said: tuple[str, ...] = ()
+    # The programs it brings that the image does not have: a project whose own commands
+    # start one of them needs it, and that is read before anything fails.
+    programs: tuple[str, ...] = ()
+    # Added before the project is installed, not after: installing needs it already.
+    first: bool = False
 
 
 _BROWSERS: Final = f"{ROOT}/ms-playwright"
@@ -123,6 +133,56 @@ _PLAYWRIGHT_CHROMIUM: Final = (
     "done\n"
     'if [ "$found" != 1 ]; then\n'
     '  echo "No Playwright is installed in the repository, so there is no browser to add." >&2\n'
+    "  exit 3\n"
+    "fi\n"
+)
+
+_RUST: Final = f"{ROOT}/rust"
+# The Rust toolchain by rustup, onto the run's volume: the version every
+# rust-toolchain file of the repository asks for, with rustfmt and clippy, and the stable
+# one where the repository's root names none. Nothing of it is fetched again in a later
+# step: those may have no network.
+_RUSTUP: Final = (
+    "set -eu\n"
+    f'export RUSTUP_HOME="{_RUST}/rustup" CARGO_HOME="{_RUST}/cargo"\n'
+    'if [ ! -x "$CARGO_HOME/bin/rustup" ]; then\n'
+    f'  mkdir -p "{_RUST}"\n'
+    "  curl --proto '=https' --tlsv1.2 --silent --show-error --fail --location "
+    f'--output "{_RUST}/rustup-init" '
+    '"https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init"\n'
+    f'  chmod +x "{_RUST}/rustup-init"\n'
+    f'  "{_RUST}/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none\n'
+    f'  rm -f "{_RUST}/rustup-init"\n'
+    "fi\n"
+    'PATH="$CARGO_HOME/bin:$PATH"\n'
+    "pinned=$(find . -maxdepth 4 \\( -name rust-toolchain.toml -o -name rust-toolchain \\) "
+    "-not -path '*/target/*' -not -path '*/node_modules/*' -not -path './.git/*' "
+    "| sort | head -n 12)\n"
+    "if [ ! -f rust-toolchain.toml ] && [ ! -f rust-toolchain ]; then\n"
+    "  rustup default stable\n"
+    "  rustup component add rustfmt clippy\n"
+    "fi\n"
+    "for file in $pinned; do\n"
+    '  ( cd "$(dirname "$file")" && rustup toolchain install '
+    "&& rustup component add rustfmt clippy )\n"
+    "done\n"
+    "rustup show active-toolchain || true\n"
+    "cargo --version\n"
+)
+# The Go a go.mod of the repository asks for, where it is newer than the image's: Go
+# fetches its own toolchain as a module, from where modules come from, into the module
+# cache on the run's volume, and uses it from there in the steps that have no network.
+_GO_NEWER: Final = (
+    "set -eu\n"
+    "export GOTOOLCHAIN=auto\n"
+    "found=0\n"
+    "for file in $(find . -maxdepth 5 -name go.mod -not -path '*/node_modules/*' "
+    "-not -path '*/vendor/*' -not -path './.git/*' | sort | head -n 40); do\n"
+    "  found=1\n"
+    '  ( cd "$(dirname "$file")" && echo "$file: $(go version)" )\n'
+    "done\n"
+    'if [ "$found" != 1 ]; then\n'
+    '  echo "No go.mod is in the repository, so there is no Go to fetch for it." >&2\n'
     "  exit 3\n"
     "fi\n"
 )
@@ -210,12 +270,58 @@ CATALOGUE: Final[dict[str, Provision]] = {
                 r"\b(unavailable|not available|not running|not installed|is missing)",
             ),
         ),
+        Provision(
+            "rust",
+            "The Rust toolchain",
+            "cargo, rustc, rustfmt and clippy of the version the repository's rust-toolchain "
+            "file asks for (the stable one where it names none), by rustup.",
+            "Added to this sandbox for this run: the Rust toolchain (cargo, rustc, rustfmt, "
+            f"clippy) under {_RUST} (CARGO_HOME and RUSTUP_HOME are set, cargo is found by "
+            "name). Crates are fetched while the project is installed; do not report cargo "
+            "as missing without having started it.",
+            commands=(("bash", "-c", _RUSTUP),),
+            env={"RUSTUP_HOME": f"{_RUST}/rustup", "CARGO_HOME": f"{_RUST}/cargo"},
+            path=(f"{_RUST}/cargo/bin",),
+            signs=(
+                r"No such file or directory: '(cargo|rustc|rustup|rustfmt|cargo-clippy)'",
+                r"\b(cargo|rustc|rustup|rustfmt): (command )?not found",
+                r"/usr/bin/env: ['‘]?(cargo|rustc)['’]?: No such file or directory",
+            ),
+            said=(
+                r"\b(cargo|rustc|rustup|the rust (toolchain|compiler)|rust toolchain)\b"
+                r"[^.;\n]{0,60}\b(unavailable|not available|not installed|not found|"
+                r"is missing|are missing)",
+                r"\b(no|without an?|lacks an?) (installed )?(rust toolchain|cargo)\b",
+            ),
+            programs=("cargo", "rustc", "rustup", "rustfmt"),
+            first=True,
+        ),
+        Provision(
+            "go",
+            "The Go the project asks for",
+            "The Go toolchain a go.mod of the repository asks for, where it is newer than "
+            "the image's, fetched by Go itself as a module.",
+            "Added to this sandbox for this run: the Go version the repository's go.mod "
+            "asks for (GOTOOLCHAIN is auto; the go command switches to it by itself). gofmt "
+            "is still the image's.",
+            commands=(("bash", "-c", _GO_NEWER),),
+            env={"GOTOOLCHAIN": "auto"},
+            signs=(
+                r"go\.mod requires go >= \d+\.\d+[^\n]{0,40}\(running go \d+\.\d+",
+                r"requires go >= \d+\.\d+[^\n]{0,80}GOTOOLCHAIN=local",
+            ),
+            first=True,
+        ),
     )
 }
 
 # The hosts the commands of the catalogue fetch from, beyond the package registries: the
 # sandbox's proxy has to let them through.
-HOSTS: Final = ("cdn.playwright.dev", "playwright.download.prss.microsoft.com")
+HOSTS: Final = (
+    "cdn.playwright.dev",
+    "playwright.download.prss.microsoft.com",
+    "static.rust-lang.org",
+)
 
 
 def _matches(patterns: tuple[str, ...], text: str) -> str | None:
@@ -266,6 +372,96 @@ def passed_over(answer: Any) -> list[dict[str, str]]:
     if not skipped and _NOT_RUN.search(said) is None:
         return []
     return lacks(said=f"{said} {' '.join(skipped)}")
+
+
+def needed(toolchain: Any) -> list[dict[str, str]]:
+    """What the catalogue has that the project's own commands start and the image does not
+    hold: read from the commands the project installs and tests with, before any of them
+    runs. Each with the program that shows it."""
+    started: list[str] = []
+    said = toolchain if isinstance(toolchain, dict) else {}
+    for kind in ("prepare", "tests"):
+        for command in said.get(kind) or ():
+            argv = command.get("argv") if isinstance(command, dict) else None
+            if isinstance(argv, list) and argv:
+                program = str(argv[0]).rsplit("/", 1)[-1]
+                if program not in started:
+                    started.append(program)
+    found = []
+    for provision in CATALOGUE.values():
+        shown = next((name for name in started if name in provision.programs), None)
+        if shown is not None:
+            found.append({"key": provision.key, "title": provision.title, "sign": shown})
+    return found
+
+
+def first_of(keys: list[str]) -> list[str]:
+    """The ones of these that are added before the project is installed."""
+    return [key for key in keys if key in CATALOGUE and CATALOGUE[key].first]
+
+
+def own_key(lines: list[str], settings: str) -> str:
+    """The name a project keeps commands and settings of somebody's writing under."""
+    said = json.dumps([list(lines), " ".join(settings.split())], sort_keys=True)
+    return "own-" + hashlib.sha256(said.encode()).hexdigest()[:8]
+
+
+def own_of(kept: Any) -> list[dict[str, Any]]:
+    """The commands and settings of somebody's writing a project keeps for its runs, as
+    they were written, each once. One that can no longer be read is passed over."""
+    found: list[dict[str, Any]] = []
+    for entry in kept if isinstance(kept, list) else ():
+        if not isinstance(entry, dict) or not OWN.fullmatch(str(entry.get("key") or "")):
+            continue
+        lines = [str(line) for line in entry.get("commands") or []]
+        settings = " ".join(str(entry.get("environment") or "").split())
+        try:
+            commands_of(lines)
+            environment_of(settings)
+        except ValueError:
+            continue
+        if (lines or settings) and all(entry["key"] != had["key"] for had in found):
+            found.append(
+                {
+                    "key": str(entry["key"]),
+                    "title": " ".join(str(entry.get("title") or "").split())[:80],
+                    "commands": lines,
+                    "environment": settings,
+                    "first": bool(entry.get("first")),
+                }
+            )
+    return found[:AT_MOST]
+
+
+def own_given(data: Any) -> set[str]:
+    """The commands a project keeps that the run was given already, by their names."""
+    return {str(key) for entry in _provided(data) for key in entry.get("of") or []}
+
+
+def own_settings(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """The settings of one step that runs those kept commands, in the order they were
+    kept: as many of them as one step holds."""
+    lines: list[str] = []
+    settings: list[str] = []
+    names: list[str] = []
+    titles_: list[str] = []
+    for entry in entries:
+        words = str(entry.get("environment") or "").split()
+        if len(lines) + len(entry["commands"]) > MAX_COMMANDS or len(settings) + len(words) > 12:
+            continue
+        lines += entry["commands"]
+        settings += words
+        names.append(entry["key"])
+        if entry.get("title"):
+            titles_.append(entry["title"])
+    if not names:
+        return {}
+    return {
+        **({"commands": lines} if lines else {}),
+        **({"environment": " ".join(settings)} if settings else {}),
+        "title": ("; ".join(titles_) or "What the project keeps for its runs")[:80],
+        "kept": ", ".join(names),
+    }
 
 
 def additions_of(kept: Any) -> list[str]:
@@ -344,6 +540,8 @@ def wanted(params: dict[str, Any]) -> list[dict[str, Any]]:
                 "path": [BIN] if own else [],
                 "service": None,
                 "own": True,
+                # The commands the project keeps that these are, when they are its own.
+                "of": OWN.findall(str(params.get("kept") or "")),
             }
         )
     if not entries:
@@ -386,6 +584,7 @@ def kept(entry: dict[str, Any], *, step: str | None) -> dict[str, Any]:
         "path": list(entry.get("path") or []),
         "service": entry.get("service") or None,
         "own": bool(entry.get("own")),
+        **({"of": list(entry["of"])} if entry.get("of") else {}),
         "at": step,
     }
 

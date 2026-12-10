@@ -224,8 +224,12 @@ def commands_of_project(project: ProjectRecord, toolchain: dict[str, Any]) -> di
     of the platform's file that the caller read."""
     kept = provide.additions_of(project.sandbox_additions)
     if kept:
-        # What the project's runs are given beyond the image, after their installation.
+        # What the project's runs are given beyond the image, by name.
         toolchain = {**toolchain, "additions": kept}
+    written = provide.own_of(project.sandbox_additions)
+    if written:
+        # And the commands somebody wrote for a run of it, which the project kept.
+        toolchain = {**toolchain, "own_additions": written}
     own = project.toolchain
     if own is None and (session := object_session(project)) is not None:
         from engineering_control.dashboard.command_profiles import selection
@@ -2030,9 +2034,12 @@ class Runs:
             session.flush()
             return _run_row(run)
 
-    def project_keeps(self, run_id: UUID, keys: list[str], *, why: str) -> list[str]:
-        """The run's project keeps those names of the platform's list for its next runs.
-        Returns the ones it did not keep before."""
+    def project_keeps(
+        self, run_id: UUID, keys: list[str], *, why: str, own: dict[str, Any] | None = None
+    ) -> list[str]:
+        """The run's project keeps those names of the platform's list for its next runs,
+        and with ``own`` the commands written for this run. Returns the names it did not
+        keep before."""
         from engineering_control.dashboard.sandbox_additions import keep
 
         with self.sessions.begin() as session:
@@ -2044,7 +2051,7 @@ class Runs:
             )
             if run is None or project is None or run.kind not in WORK_KINDS:
                 return []
-            return keep(project, keys, by="supervisor", why=why, run=str(run.id))
+            return keep(project, keys, by="supervisor", why=why, run=str(run.id), own=own)
 
     # --- a run that failed is taken up again where it failed -----------------------------
 

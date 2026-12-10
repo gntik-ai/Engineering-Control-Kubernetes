@@ -635,10 +635,15 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "already, or when the reason it failed for is one that does not pass. With held "
         "true the run is paused as it is taken up: give its step a note or other "
         "settings first (add_run_note, amend_run), then resume_run. With add, what the "
-        "platform adds by name (playwright-chromium, postgres, redis) is added to its "
-        "sandbox by a step of its own before the step that failed, and the project "
-        "keeps it for its next runs: the way to go on after a step that was blocked "
-        "for want of it.",
+        "platform adds by name (rust, go, playwright-chromium, postgres, redis) is added "
+        "to its sandbox by a step of its own before the step that failed; with commands "
+        "(and environment, title), what you install yourself: lines run without a shell "
+        "in the repository's folder (bash -c '…' for a pipe), with the network open to "
+        "the package registries and GitHub, which put programs in $PROVIDED_BIN (found "
+        "by name in every later step) or under $PROVIDED. What a sandbox is given is "
+        "yours to decide: it does not wait for the administrator, and the project keeps "
+        "it for its next runs. The way to go on after a step that failed or was blocked "
+        "for want of a program, a toolchain or a service.",
         _schema(
             {
                 "run": _RUN,
@@ -652,6 +657,24 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
                     "type": "string",
                     "description": "Names of the platform's list to add to the run's "
                     "sandbox first, separated by commas.",
+                },
+                "commands": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 600},
+                    "maxItems": 12,
+                    "description": "Commands of your own that install what the run "
+                    "lacks, one a line, run in the repository's folder before the step "
+                    "that failed.",
+                },
+                "environment": {
+                    "type": "string",
+                    "description": "Settings every later step is given, as NAME=value "
+                    "separated by spaces.",
+                },
+                "title": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "description": "What the commands add, in a few words.",
                 },
             },
             ("run", "reason", "confidence"),
@@ -677,11 +700,28 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "pause_project",
         "operate",
         "Pause a project",
-        "Start no further work on a project until the administrator resumes it; what "
-        "runs, runs to its end. For a cause in the project itself that makes every run "
-        "fail (its repository cannot be checked out, its tests fail before any change). "
-        "It is done at once only when several runs of the project failed within a day "
-        "and you are sure; otherwise it waits for the administrator.",
+        "Start no further work on a project until it is resumed; what runs, runs to its "
+        "end. For a cause in the project itself that makes every run fail (its "
+        "repository cannot be checked out, its tests fail before any change). Not for "
+        "what a sandbox lacks, a program, a toolchain or a service: that is installed "
+        "(take_up_run with add or commands), and pausing for it is refused. It is done "
+        "at once only when several runs of the project failed within a day and you are "
+        "sure; otherwise it waits for the administrator.",
+        _schema(
+            {"project": _PROJECT, "reason": _REASON, "confidence": _CONFIDENCE},
+            ("project", "reason", "confidence"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
+        "resume_project",
+        "operate",
+        "Resume a project you paused",
+        "Let work start again on a project that you paused yourself, when what you "
+        "paused it for is gone or was no reason to pause: what its sandbox lacked is "
+        "installed now, its repository can be checked out again. A project the "
+        "administrator paused is theirs to resume. Afterwards take its failed runs up "
+        "and resume its queue.",
         _schema(
             {"project": _PROJECT, "reason": _REASON, "confidence": _CONFIDENCE},
             ("project", "reason", "confidence"),
@@ -787,12 +827,13 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "harder) it holds at once; beyond that, and for which steps a run takes, the "
         "administrator is asked, unless the project lets you. To add to the run's sandbox "
         "what a step found missing, put the task workspace.provide before that step: its "
-        "setting add names what the platform adds by itself (playwright-chromium, "
-        "postgres, redis), which holds at once; commands (lines run in the repository's "
+        "setting add names what the platform adds by itself (rust, go, "
+        "playwright-chromium, postgres, redis); commands (lines run in the repository's "
         "folder, which put programs in $PROVIDED_BIN), environment (NAME=value words) "
-        "and title add anything else, on the administrator's word. With keep true, the "
-        "project keeps what add names: its next runs are given it after their "
-        "installation. Read get_run_record first.",
+        "and title add anything else. Both hold at once: what a sandbox is given is "
+        "yours to decide. With keep true, the project keeps what the step adds: its "
+        "next runs are given it before a step has to find it missing. Read "
+        "get_run_record first.",
         _schema(
             {
                 "run": _RUN,
@@ -1292,12 +1333,26 @@ DEFAULT_SKILLS: Final[tuple[dict[str, Any], ...]] = (
             "1. Read it (get_run): which step failed, its outcome and detail; the end of "
             "that step's output only when those do not explain it.\n"
             "2. Name the cause and where it lies: with the account or the sandbox (it "
-            "passes), with the item (it will fail again as written), or with the project "
-            "(every item will fail until it is fixed).\n"
+            "passes), with what the sandbox holds (a program, a toolchain or a service "
+            "the project's commands start is not there), with the item (it will fail "
+            "again as written), or with the project (every item will fail until it is "
+            "fixed).\n"
             "3. For causes that pass, take the run up again where it failed "
             "(take_up_run) while get_run says it can be: nothing it did is done twice. "
             "Start it again from the beginning (retry_run) only when it cannot be taken "
             "up. Never try again what failed for the same reason twice.\n"
+            "3a. What a sandbox lacks is yours to install, and never a reason to pause "
+            "a queue or a project: “could not start … No such file or directory”, "
+            "“command not found”, a version the project asks for that the image does "
+            "not have. The platform adds what it knows by itself (rust, go, "
+            "playwright-chromium, postgres, redis) and takes the step again. For anything "
+            "else, take the run up with commands of your own (take_up_run with commands, "
+            "environment and title): they run in the repository's folder with the network "
+            "open to the package registries, put programs in $PROVIDED_BIN or under "
+            "$PROVIDED, and the project keeps them for its next runs. Write them so that "
+            "they can run twice, pin a version, and fetch from the project's own "
+            "registries or from GitHub's releases. Tell the administrator only when what "
+            "is needed cannot be fetched from a host the sandbox reaches: name the host.\n"
             "4. Skip an item (skip_item) only when it cannot be worked on as written, and "
             "say in the reason what would have to change.\n"
             "5. When the cause is in the project, pause the queue that would repeat the "
@@ -1368,6 +1423,30 @@ RENAMED: Final = {"propose_queue": "make_queue"}
 # replaced. A stored skill that still reads so was never changed by the administrator:
 # it follows the platform's, so that it does not name a tool that is gone.
 FORMER_BODIES: Final[dict[str, tuple[str, ...]]] = {
+    "handle-trouble": (
+        (
+            "When a run failed or makes no progress:\n"
+            "1. Read it (get_run): which step failed, its outcome and detail; the end of "
+            "that step's output only when those do not explain it.\n"
+            "2. Name the cause and where it lies: with the account or the sandbox (it "
+            "passes), with the item (it will fail again as written), or with the project "
+            "(every item will fail until it is fixed).\n"
+            "3. For causes that pass, take the run up again where it failed "
+            "(take_up_run) while get_run says it can be: nothing it did is done twice. "
+            "Start it again from the beginning (retry_run) only when it cannot be taken "
+            "up. Never try again what failed for the same reason twice.\n"
+            "4. Skip an item (skip_item) only when it cannot be worked on as written, and "
+            "say in the reason what would have to change.\n"
+            "5. When the cause is in the project, pause the queue that would repeat the "
+            "failure, or the project itself when several of its runs failed for it "
+            "(pause_project), and tell the administrator what to fix; do not skip the "
+            "items.\n"
+            "5a. When a delivery ran out of rounds while each round was getting closer, "
+            "grant it more (extend_correction) instead of trying the same again.\n"
+            "6. Give your confidence honestly. A wrong automatic action costs more than a "
+            "question."
+        ),
+    ),
     "order-a-queue": (
         "When asked what to work on next, or to queue up work:\n"
         "1. Read the open items of the project (list_items) and what is already "

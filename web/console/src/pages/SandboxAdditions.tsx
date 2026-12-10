@@ -3,9 +3,10 @@ import { useState } from 'react';
 import { apiUrl, postJson, useResource, type SandboxAdditions } from '../api';
 import { LoadError } from '../parts';
 
-/** What the project's runs are given beyond the sandbox image: a browser its tests drive, a
- * database beside the step. A run that shows such a lack is given it, and the project keeps
- * it for its next runs; here it is seen, taken away, or added by name. */
+/** What the project's runs are given beyond the sandbox image: a toolchain its commands start,
+ * a browser its tests drive, a database beside the step, what the supervisor installed with
+ * commands of its own. A run that shows such a lack is given it, and the project keeps it for
+ * its next runs; here it is seen, taken away, or added by name. */
 export function SandboxAdditionsCard({ project }: { project: string }) {
   const path = `projects/${encodeURIComponent(project)}/sandbox-additions`;
   const additions = useResource<SandboxAdditions>(apiUrl(path));
@@ -38,11 +39,12 @@ export function SandboxAdditionsCard({ project }: { project: string }) {
       </CardHeader>
       <CardBody className="grid gap-3">
         <p className="text-[13px] text-muted-foreground">
-          A run starts with the sandbox image and what the project&rsquo;s installation puts there. When a step shows
-          that it lacks something the platform knows how to add, the run is given it and goes on, and the project keeps
-          it: its next runs are given the same after their installation, before a step has to find it missing. The image
-          is not changed. Taking an entry away holds from the next run on; a run that shows the lack again is given it
-          again.
+          A run starts with the sandbox image and what the project&rsquo;s installation puts there. A toolchain the
+          project&rsquo;s own commands start and the image does not hold (Rust) is added before the installation. When
+          a step shows that it lacks something else the platform knows how to add, the run is given it and goes on; what
+          the platform does not know, the supervisor installs with commands of its own. The project keeps all of it: its
+          next runs are given the same before a step has to find it missing. The image is not changed. Taking an entry
+          away holds from the next run on; a run that shows the lack again is given it again.
         </p>
         <LoadError resource={additions} />
         {problem ? <Alert tone="destructive" title={problem} /> : null}

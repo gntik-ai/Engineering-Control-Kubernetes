@@ -619,8 +619,8 @@ async def test_the_supervisor_pauses_a_project_by_itself_only_when_its_runs_keep
     assert not error and said.startswith("Done: Pause the project Falcone workflow")
     said, error = site.call(turn, token, "pause_project", **arguments)
     assert error and "paused already" in said
-    # Nothing starts, the supervisor's own retries included, and it is the
-    # administrator's to resume: the inbox says so, and there is no tool for it.
+    # Nothing starts, the supervisor's own retries included, until it is resumed: the
+    # inbox says so.
     said, error = site.call(
         turn, token, "retry_run", run=_last_run(site), reason="Again.", confidence="high"
     )
@@ -628,7 +628,27 @@ async def test_the_supervisor_pauses_a_project_by_itself_only_when_its_runs_keep
     (entry,) = [e for e in site.toolbox.inbox_entries() if e["kind"] == "project_paused"]
     assert entry["project"] == "falcone-workflow"
     assert entry["detail"] == "Its repository cannot be checked out."
-    assert "resume_project" not in TOOLS
+    # What it paused itself it resumes when the cause is gone; what the administrator
+    # paused is theirs.
+    resume = {"project": "falcone-workflow", "reason": "It checks out again.", "confidence": "high"}
+    said, error = site.call(turn, token, "resume_project", **resume)
+    assert not error and said.startswith("Done: Resume the project Falcone workflow"), said
+    said, error = site.call(turn, token, "resume_project", **resume)
+    assert error and "not paused" in said
+    site.toolbox.projects.pause("falcone-workflow", reason="A freeze.", by="administrator")
+    said, error = site.call(turn, token, "resume_project", **resume)
+    assert error and "it is theirs to resume" in said
+    site.toolbox.projects.resume("falcone-workflow")
+    # What a sandbox lacks is installed: pausing a project for it is refused.
+    said, error = site.call(
+        turn,
+        token,
+        "pause_project",
+        project="falcone-workflow",
+        reason="cargo is not installed in the sandbox, every run fails at install.",
+        confidence="high",
+    )
+    assert error and "The Rust toolchain is something the platform adds" in said, said
 
 
 def _last_run(site: Any) -> str:

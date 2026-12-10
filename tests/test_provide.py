@@ -166,10 +166,11 @@ def test_adding_to_a_sandbox_is_a_change_of_one_run_checked_like_any() -> None:
     assert amend.words(amend.BEFORE, "reproduce", put) == (
         "Playwright's Chromium is added to the sandbox before reproduce."
     )
-    # What the platform knows by name is added without a word; what somebody wrote is not.
+    # What a sandbox is given is the supervisor's to decide: what the platform knows by
+    # name and what it installs with commands of its own are both added without a word.
     assert amend.beyond(flow, flow, amend.BEFORE, "reproduce", put) is None
     own = {"id": "provide-1", "task": provide.TASK, "with": {"commands": ["npm i -g tsx"]}}
-    assert amend.beyond(flow, flow, amend.BEFORE, "reproduce", own) == amend.OWN_COMMANDS
+    assert amend.beyond(flow, flow, amend.BEFORE, "reproduce", own) is None
     for wrong in ({"add": "docker"}, {}, {"environment": "PATH=/x"}):
         with pytest.raises(amend.Refused) as refused:
             amend.apply_one(

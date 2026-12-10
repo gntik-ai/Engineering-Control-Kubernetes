@@ -102,6 +102,8 @@ class Settings(BaseSettings):
         # one (engine/provide.py).
         "cdn.playwright.dev",
         "playwright.download.prss.microsoft.com",
+        # Where rustup and the Rust toolchains come from, when a run is given Rust.
+        "static.rust-lang.org",
     )
     # The supervisor's tools: the listener of the service that serves them, and where the
     # launcher tells a turn of the supervisor to find it.

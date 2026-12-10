@@ -246,15 +246,34 @@ class Engine:
     # --- what a run is given before a step has to find the lack --------------------------
 
     async def _kept(self, ctx: Context, done: Done) -> Done:
-        """The project keeps what this step added from the platform's list: its next
-        runs are given it after their installation."""
+        """The project keeps what this step added, the names of the platform's list and
+        the commands written for it alike: its next runs are given it before a step has
+        to find the lack again."""
         keeps = getattr(self.runs, "project_keeps", None)
+        params = ctx.node.params
         keys = [
             str(entry.get("key"))
             for entry in (done.output or {}).get("added") or []
             if isinstance(entry, dict) and str(entry.get("key")) in provide.CATALOGUE
         ]
-        if keeps is None or not keys:
+        raw = params.get("commands")
+        lines = [str(line) for line in raw] if isinstance(raw, list) else []
+        settings = str(params.get("environment") or "").strip()
+        own: dict[str, Any] | None = None
+        if (lines or settings) and not params.get("kept"):
+            # Where it stands before the installation, the next runs need it there too.
+            ahead = [
+                ctx.document.node(name)
+                for name in (ctx.node.next or {}).values()
+                if isinstance(name, str)
+            ]
+            own = {
+                "title": str(params.get("title") or ""),
+                "commands": lines,
+                "environment": settings,
+                "first": any(n is not None and n.task == "workspace.install" for n in ahead),
+            }
+        if keeps is None or not (keys or own):
             return done
         try:
             new = await asyncio.to_thread(
@@ -262,6 +281,7 @@ class Engine:
                     ctx.item.run_id,
                     keys,
                     why=f"A run showed that its sandbox lacks it (added by {ctx.node.id}).",
+                    **({"own": own} if own else {}),
                 )
             )
         except Exception as error:  # noqa: BLE001 - the run goes on all the same
@@ -269,19 +289,25 @@ class Engine:
             return done
         if not new:
             return done
-        names = provide.titles([{"title": provide.CATALOGUE[key].title} for key in new])
+        titles = [
+            {"title": provide.CATALOGUE[key].title} for key in new if key in provide.CATALOGUE
+        ]
+        if own and any(key not in provide.CATALOGUE for key in new):
+            titles.append({"title": own["title"] or "the commands written for this run"})
         return replace(
             done,
-            detail=f"{done.detail} The project keeps {names} for its next runs: they are "
-            "given it after their installation.",
+            detail=f"{done.detail} The project keeps {provide.titles(titles)} for its next "
+            "runs: they are given it before a step has to find it missing.",
         )
 
     async def _given_first(self, ctx: Context, done: Done, result: Result) -> Result:
         """Before the step that follows, add to the run's sandbox what is known to be
-        wanted: what the project keeps for its runs, once the project is installed, and
-        what an agent that did its task says it left tests out for. By a fixed rule, no
-        model asked: a task that adds it is put before the step that follows, for this
-        run alone. Where that cannot be done the run goes on as it would have."""
+        wanted. Before the project is installed: the toolchains its own commands start
+        and the image does not hold, and what the project keeps that installing needs.
+        Once it is installed: the rest of what the project keeps. And what an agent that
+        did its task says it left tests out for. By a fixed rule, no model asked: a task
+        that adds it is put before the step that follows, for this run alone. Where that
+        cannot be done the run goes on as it would have."""
         item, document, node = ctx.item, ctx.document, ctx.node
         change = getattr(self.runs, "amend", None)
         if change is None or not result.verdict.succeeded or len(result.follow) != 1:
@@ -300,9 +326,41 @@ class Engine:
         data = {**item.run_data, **(result.data or {})}
         keep = False
         sign = ""
-        if node.task in INSTALLS and node.params.get("install", True):
-            kept = provide.additions_of((data.get("toolchain") or {}).get("additions"))
+        written: list[dict[str, Any]] = []
+        commands = data.get("toolchain") or {}
+        had = provide.own_given(data)
+        if following.task == "workspace.install" and not following.params.get("commands"):
+            # Installing starts the toolchain already: it is there before, not after.
+            needs = [
+                lack for lack in provide.needed(commands) if not provide.has(data, lack["key"])
+            ]
+            kept = provide.first_of(provide.additions_of(commands.get("additions")))
+            keys = [lack["key"] for lack in needs]
+            keys += [key for key in kept if key not in keys and not provide.has(data, key)]
+            written = [
+                entry
+                for entry in provide.own_of(commands.get("own_additions"))
+                if entry["first"] and entry["key"] not in had
+            ]
+            if needs:
+                sign = needs[0]["sign"]
+                why = (
+                    f"A fixed rule, no model asked: the project's own commands start {sign}, "
+                    "which the sandbox image does not hold."
+                )
+                says = f"the project's own commands start {sign}, which the image does not hold"
+                keep = True
+            else:
+                why = "A fixed rule, no model asked: the project keeps this for its runs."
+                says = "the project keeps it for its runs"
+        elif node.task in INSTALLS and node.params.get("install", True):
+            kept = provide.additions_of(commands.get("additions"))
             keys = [key for key in kept if not provide.has(data, key)]
+            written = [
+                entry
+                for entry in provide.own_of(commands.get("own_additions"))
+                if entry["key"] not in had
+            ]
             why = "A fixed rule, no model asked: the project keeps this for its runs."
             says = "the project keeps it for its runs"
         elif ctx.task.account:
@@ -322,13 +380,19 @@ class Engine:
         else:
             return result
         given = [e for e in data.get("provided") or [] if isinstance(e, dict)]
-        if not keys or len(given) + len(keys) > provide.AT_MOST:
+        own = provide.own_settings(written)
+        if not (keys or own) or len(given) + len(keys) + bool(own) > provide.AT_MOST:
             return result
         number = 1
         while document.node(f"provide-{number}") is not None:
             number += 1
         new_id = f"provide-{number}"
-        names = provide.titles([{"title": provide.CATALOGUE[key].title} for key in keys])
+        names = provide.titles(
+            [
+                *({"title": provide.CATALOGUE[key].title} for key in keys),
+                *([{"title": own["title"]}] if own else []),
+            ]
+        )
         try:
             await asyncio.to_thread(
                 lambda: change(
@@ -338,7 +402,11 @@ class Engine:
                     value={
                         "id": new_id,
                         "task": provide.TASK,
-                        "with": {"add": ", ".join(keys), **({"keep": True} if keep else {})},
+                        "with": {
+                            **({"add": ", ".join(keys)} if keys else {}),
+                            **own,
+                            **({"keep": True} if keep else {}),
+                        },
                     },
                     by="supervisor",
                     why=why,

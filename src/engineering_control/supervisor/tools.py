@@ -646,6 +646,29 @@ class Toolbox:
                     action.decided_at = datetime.now(UTC)
                     action.decided_via = "supervisor"
 
+    @staticmethod
+    def _first(arguments: dict[str, Any]) -> dict[str, Any] | None:
+        """What a run that is taken up is given in its sandbox first: the names of the
+        platform's list, and commands and settings of the supervisor's own writing. The
+        project keeps it for its next runs."""
+        lines = arguments.get("commands")
+        asked: dict[str, Any] = {
+            "add": str(arguments.get("add") or "").strip(),
+            "commands": [str(line) for line in lines] if isinstance(lines, list) else [],
+            "environment": str(arguments.get("environment") or "").strip(),
+        }
+        settings = {key: value for key, value in asked.items() if value}
+        if not settings:
+            return None
+        if "commands" in settings or "environment" in settings:
+            settings["title"] = _words(arguments.get("title"), 80)
+        settings["keep"] = True
+        try:
+            provide.wanted(settings)
+        except ValueError as unknown:
+            raise ProjectInvalid(str(unknown)) from unknown
+        return settings
+
     def _amendment(
         self, run_id: UUID, arguments: dict[str, Any]
     ) -> tuple[str, str | None, dict[str, Any]]:
@@ -1601,22 +1624,17 @@ class Toolbox:
             stands = self.runs.taking_up(UUID(run["id"]))
             if not stands["can"]:
                 raise ProjectConflict(str(stands["why_not"]))
-            try:
-                names = provide.keys_of(arguments.get("add"))
-            except provide.Unknown as unknown:
-                raise ProjectInvalid(str(unknown)) from unknown
+            first = self._first(arguments)
             self._room(run["project"])
             confirm = self._unsure(arguments)
             if confirm is None and stands["times"] >= TAKEN_UP_AT_MOST:
                 confirm = f"This run was taken up again {stands['times']} times already."
-            if confirm is None and run["outcome"] in WILL_REPEAT and not names:
+            if confirm is None and run["outcome"] in WILL_REPEAT and not first:
                 # With something added to its sandbox the reason may be gone.
                 confirm = "The run failed for a reason that taking it up again does not remove."
             adding = (
-                " "
-                + provide.titles([{"title": provide.CATALOGUE[key].title} for key in names])
-                + " is added to its sandbox first."
-                if names
+                f" {provide.titles(provide.wanted(first))} is added to its sandbox first."
+                if first
                 else ""
             )
             return Intent(
@@ -1656,6 +1674,16 @@ class Toolbox:
                 raise ProjectNotFound(project)
             if record.paused_at is not None:
                 raise ProjectConflict("The project is paused already")
+            reason = str(arguments.get("reason") or "")
+            lacking = provide.lacks(said=reason, shown=reason)
+            if lacking:
+                # What a sandbox lacks is installed; no work is held back for it.
+                raise ProjectConflict(
+                    f"{provide.titles(lacking)} is something the platform adds to a run's "
+                    "sandbox, and anything else you install with commands of your own: "
+                    "take the failed runs up again (take_up_run with add, or with "
+                    "commands) instead of pausing the project"
+                )
             failed = self.runs.failures(project)
             confirm = self._unsure(arguments)
             if confirm is None and failed < FAILURES_TO_PAUSE:
@@ -1667,6 +1695,22 @@ class Toolbox:
                 f"Pause the project {record.display_name}: {_words(arguments.get('reason'), 240)}",
                 project=project,
                 confirm=confirm,
+            )
+        if name == "resume_project":
+            project = str(arguments.get("project") or "")
+            record = next((r for r in self.projects.active() if r.name == project), None)
+            if record is None:
+                raise ProjectNotFound(project)
+            if record.paused_at is None:
+                raise ProjectConflict("The project is not paused")
+            if record.paused_by != "supervisor":
+                raise ProjectConflict(
+                    "The administrator paused the project: it is theirs to resume"
+                )
+            return Intent(
+                f"Resume the project {record.display_name}: {_words(arguments.get('reason'), 240)}",
+                project=project,
+                confirm=self._unsure(arguments),
             )
         if name in ("amend_run", "take_back_run_amendment"):
             run_id = _uuid(arguments.get("run"), "a run")
@@ -1689,12 +1733,7 @@ class Toolbox:
                 dry=True,
             )
             confirm = checked["beyond"]
-            if (
-                confirm
-                and confirm != amend.OWN_COMMANDS
-                and change in amend.STRUCTURE
-                and run["project"]
-            ):
+            if confirm and change in amend.STRUCTURE and run["project"]:
                 allowed = WithoutAsking(self.sessions).of(str(run["project"]))
                 if allowed.get("amend_unasked"):
                     confirm = None
@@ -2046,13 +2085,12 @@ class Toolbox:
             return {"run": run["id"], "state": run["state"]}
         if name == "take_up_run":
             hold = arguments.get("held") is True
-            names = provide.keys_of(arguments.get("add"))
             taken = self.runs.take_up(
                 UUID(str(arguments["run"])),
                 by="supervisor",
                 held=hold,
-                # What the platform adds by name, kept for the project's next runs.
-                first={"add": ", ".join(names), "keep": True} if names else None,
+                # What is added to its sandbox first, kept for the project's next runs.
+                first=self._first(arguments),
                 why=_words(arguments.get("reason"), 600),
             )
             return {
@@ -2076,6 +2114,9 @@ class Toolbox:
                 by="supervisor",
             )
             return {"project": paused["project"], "paused": True}
+        if name == "resume_project":
+            resumed = self.projects.resume(str(arguments["project"]))
+            return {"project": resumed["project"], "paused": False}
         if name == "amend_run":
             run_id = UUID(str(arguments["run"]))
             change, step, value = self._amendment(run_id, arguments)

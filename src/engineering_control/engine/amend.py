@@ -38,7 +38,6 @@ SETTINGS: Final = ("instruction", "models", "minutes")
 # How many amendments one run may have.
 AT_MOST: Final = 40
 # Why commands somebody wrote wait for the administrator, whatever a project allows.
-OWN_COMMANDS: Final = "Commands and settings of your own writing run on the administrator's word."
 
 
 class Refused(ValueError):
@@ -210,11 +209,11 @@ def beyond(
     which steps a run takes, more minutes or rounds than its flow gives, a model other
     than the flow's or one that reasons harder. None: it stays within the flow."""
     if kind == BEFORE and value.get("task") == provide.TASK:
-        # What the platform knows how to add to a sandbox is added without a word; what
-        # somebody wrote is not.
-        given = _with(value)
-        own = given.get("commands") or str(given.get("environment") or "").strip()
-        return OWN_COMMANDS if own else None
+        # What a run's sandbox is given is the supervisor's to decide, the names of the
+        # platform's list and commands of its own writing alike: the image is not
+        # changed, the sandbox reaches the hosts of the proxy's list and nothing else,
+        # and what a project keeps is seen and taken away on its page.
+        return None
     if kind in STRUCTURE:
         return "Which steps a run takes is yours to say."
     if kind == ROUNDS:

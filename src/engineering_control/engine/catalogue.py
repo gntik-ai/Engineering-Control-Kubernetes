@@ -484,10 +484,12 @@ _TASKS: Final = (
         "Add to the sandbox",
         "Add to the run's sandbox what a step found missing, for this run alone: the "
         "sandbox image is not changed. What the platform knows how to add is named "
-        "(playwright-chromium, postgres, redis); anything else is commands written here, "
-        "run in the repository's folder with the network open to package registries, "
-        "which put what they fetch on the run's own volume. Every later step is given "
-        "it. No agent takes part.",
+        "(playwright-chromium, postgres, redis, rust, go); anything else is commands "
+        "written here, run in the repository's folder with the network open to package "
+        "registries, which put what they fetch on the run's own volume. Every later step "
+        "is given it. A toolchain the project's own commands start and the image does "
+        "not hold (Rust) is added by the platform before the project is installed, "
+        "without a step having to fail for it. No agent takes part.",
         "sandbox",
         needs=("checkout",),
         outcomes=("ok",),
@@ -498,7 +500,9 @@ _TASKS: Final = (
                 "",
                 "What the platform adds by itself, by name, separated by commas: "
                 "playwright-chromium (the browser of the project's own Playwright), "
-                "postgres, redis (a service beside every later step, empty at each start).",
+                "postgres, redis (a service beside every later step, empty at each start), "
+                "rust (cargo, rustc, rustfmt, clippy of the version the repository asks "
+                "for), go (the Go a go.mod asks for, where it is newer than the image's).",
                 high=200,
                 pattern=r"[a-z][a-z0-9-]{1,39}(\s*,\s*[a-z][a-z0-9-]{1,39}){0,5}",
                 shape="names of what the platform adds, separated by commas",
@@ -531,8 +535,20 @@ _TASKS: Final = (
                 "keep",
                 "bool",
                 False,
-                "Keep what is named under add for the project: its next runs are given it "
-                "after their installation, before a step has to find the lack again.",
+                "Keep what this step adds for the project, the names under add and the "
+                "commands and settings written here alike: its next runs are given it "
+                "before a step has to find the lack again (before their installation "
+                "where this step stands before one, after it otherwise).",
+            ),
+            Param(
+                "kept",
+                "line",
+                "",
+                "Set by the platform on a step it adds itself: the names of the kept "
+                "commands of the project that this step runs.",
+                high=200,
+                pattern=r"own-[0-9a-f]{8}(\s*,\s*own-[0-9a-f]{8}){0,5}",
+                shape="names of kept commands, separated by commas",
             ),
         ),
     ),

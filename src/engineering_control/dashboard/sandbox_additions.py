@@ -2,11 +2,13 @@
 
 A run that shows that its sandbox lacks something the platform knows how to add is given
 it, for that run. The project then keeps the name, and its next runs are given the same
-after their installation, before any step has to find the lack again. The administrator
-sees what is kept on the project's page, takes an entry away, or adds one by its name.
+before any step has to find the lack again: a toolchain before the project is installed,
+the rest after. The administrator sees what is kept on the project's page, takes an entry
+away, or adds one by its name.
 
-Only names of the platform's list are kept (:data:`provide.CATALOGUE`). Commands of
-somebody's own writing belong to the project's installation commands.
+Names of the platform's list are kept (:data:`provide.CATALOGUE`), and commands the
+supervisor wrote for a run when it asked for them to be kept: those are kept as they were
+written, under a name made of what they say, and run again in the next runs.
 """
 
 from __future__ import annotations
@@ -31,13 +33,33 @@ def _entries(project: ProjectRecord) -> list[dict[str, Any]]:
 
 
 def keep(
-    project: ProjectRecord, keys: list[str], *, by: str, why: str, run: str | None = None
+    project: ProjectRecord,
+    keys: list[str],
+    *,
+    by: str,
+    why: str,
+    run: str | None = None,
+    own: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Keep those names for the project's runs. Returns the ones that were not kept
-    before. The caller's transaction writes it."""
+    """Keep those names for the project's runs, and with ``own`` the commands and
+    settings somebody wrote for a run (title, commands, environment, first). Returns the
+    names that were not kept before. The caller's transaction writes it."""
     entries = _entries(project)
     has = {str(entry.get("key")) for entry in entries}
     new = [key for key in keys if key in provide.CATALOGUE and key not in has]
+    written: dict[str, dict[str, Any]] = {}
+    if own:
+        lines = [str(line) for line in own.get("commands") or []]
+        settings = " ".join(str(own.get("environment") or "").split())
+        name = provide.own_key(lines, settings)
+        if (lines or settings) and name not in has:
+            written[name] = {
+                "title": " ".join(str(own.get("title") or "").split())[:80],
+                "commands": lines,
+                "environment": settings,
+                "first": bool(own.get("first")),
+            }
+            new.append(name)
     new = new[: max(0, provide.AT_MOST - len(entries))]
     if new:
         now = datetime.now(UTC).isoformat()
@@ -46,6 +68,7 @@ def keep(
             *(
                 {
                     "key": key,
+                    **written.get(key, {}),
                     "since": now,
                     "by": by[:16],
                     "why": " ".join(why.split())[:300],
@@ -59,15 +82,25 @@ def keep(
 
 def _read(project: ProjectRecord) -> dict[str, Any]:
     kept = []
+    written = {entry["key"]: entry for entry in provide.own_of(project.sandbox_additions)}
     for entry in _entries(project):
         known = provide.CATALOGUE.get(str(entry.get("key")))
-        if known is None:
+        own = written.get(str(entry.get("key")))
+        if known is None and own is None:
             continue
+        if known is not None:
+            shown = {"key": known.key, "title": known.title, "adds": known.adds}
+        else:
+            assert own is not None
+            said = [*own["commands"], *([own["environment"]] if own["environment"] else [])]
+            shown = {
+                "key": own["key"],
+                "title": own["title"] or "Commands written for a run",
+                "adds": ("Before the installation: " if own["first"] else "") + " · ".join(said),
+            }
         kept.append(
             {
-                "key": known.key,
-                "title": known.title,
-                "adds": known.adds,
+                **shown,
                 "since": entry.get("since"),
                 "by": entry.get("by"),
                 "why": entry.get("why"),
