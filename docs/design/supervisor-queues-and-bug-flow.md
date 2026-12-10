@@ -1098,11 +1098,11 @@ Its brakes:
 
 A standing turn makes no entry in the inbox and is not pushed to the chat as it happens; it is in the supervisor's record and in the day's digest.
 
-**The platform's rules** (`supervisor/by_rule.py`, every five minutes, no model). For a project that turned the switch on:
+**The platform's rules** (`supervisor/by_rule.py`, every five minutes, no model). Each belongs to one switch of the project:
 
-- **Accepted.** An item that came from GitHub and is "proposed" becomes "accepted".
-- **Routed.** An open enhancement whose type is said and that has no route goes to Issues, where the project has a flow that delivers there. The route says "platform", and an import keeps it.
-- **Closed.** A User Story that counts as delivered (every issue closed as done, with its evidence) is closed; an Epic that has stories and none of them open is closed. Each goes through the same preview and confirmation as a close by hand, and is left alone where closing it would close anything else. At most twenty in a pass.
+- **Accepted** ("Issues that arrive from GitHub are in the backlog without being accepted"). An item that came from GitHub and is "proposed" becomes "accepted".
+- **Routed** ("The supervisor works on this project without being asked"). An open enhancement whose type is said and that has no route goes to Issues, where the project has a flow that delivers there. The route says "platform", and an import keeps it.
+- **Closed** ("What is finished is closed by the platform"). A User Story that counts as delivered (every issue closed as done, with its evidence) is closed; an Epic that has stories and none of them open is closed. Each goes through the same preview and confirmation as a close by hand, and is left alone where closing it would close anything else. At most twenty in a pass.
 
 Epics and stories are records of the platform; nothing is written to GitHub by these rules.
 

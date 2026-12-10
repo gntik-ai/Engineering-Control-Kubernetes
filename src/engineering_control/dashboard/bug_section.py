@@ -529,14 +529,15 @@ def _opened(db: Session, project: ProjectRecord) -> dict[int, Any]:
     """When each issue was opened on GitHub, as the reading of the repository's history
     kept it: for the issues whose own record does not say."""
     found: dict[int, Any] = {}
-    for key, evidence in db.execute(
-        select(WorkspaceSource.key, WorkspaceSource.evidence).where(
+    # Only the day is read: what was kept of an issue holds its whole text.
+    for key, created in db.execute(
+        select(WorkspaceSource.key, WorkspaceSource.evidence["created_at"]).where(
             WorkspaceSource.project_id == project.id, WorkspaceSource.key.like("issue:%")
         )
     ):
         number = key.removeprefix("issue:")
-        if number.isdigit() and (evidence or {}).get("created_at"):
-            found[int(number)] = evidence["created_at"]
+        if number.isdigit() and created:
+            found[int(number)] = created
     return found
 
 

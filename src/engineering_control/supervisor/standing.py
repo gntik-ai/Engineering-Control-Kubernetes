@@ -30,7 +30,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, defer, sessionmaker
 
 from engineering_control.dashboard import bug_section, issue_types
 from engineering_control.dashboard.backlog_items import OPEN_STATES
@@ -66,6 +66,9 @@ LOOK_EVERY: Final = timedelta(minutes=5)
 # when it has stood this long.
 PAUSED_FOR: Final = timedelta(minutes=10)
 LISTED: Final = 12
+# An issue is read without its long texts: the survey reads every open one, in a
+# process that has little memory.
+LIGHT: Final = (defer(BacklogItem.description), defer(BacklogItem.classification_reason))
 BUG_FLOW: Final = "fix-bug"
 NO_ANSWER: Final = "The supervisor's turn for this ended without an answer."
 
@@ -218,13 +221,29 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
             "bugs_cannot_be_fixed": engine["refused"],
         }
     records = bug_section._records(db, project)
-    fixes = bug_section._runs(db, project)
-    opened = bug_section._opened(db, project)
+    stand = [
+        item
+        for item in bug_section._bugs(db, project)
+        if item.state in OPEN_STATES and bug_section._stands(item) == "open"
+    ]
+    # The latest run of each bug that is open, and of no other item: a run carries
+    # everything its steps left.
+    fixes: dict[UUID, SandboxRun] = {}
+    if stand:
+        for run in db.scalars(
+            select(SandboxRun)
+            .where(
+                SandboxRun.item_id.in_([item.id for item in stand]),
+                SandboxRun.kind.in_(WORK_KINDS),
+            )
+            .order_by(SandboxRun.created_at, SandboxRun.id)
+        ):
+            if run.item_id is not None:
+                fixes[run.item_id] = run
+    opened = bug_section._opened(db, project) if stand else {}
     order = {severity: place for place, severity in enumerate(bug_section.SEVERITIES)}
     ready, unrated = [], []
-    for item in bug_section._bugs(db, project):
-        if item.state not in OPEN_STATES or bug_section._stands(item) != "open":
-            continue
+    for item in stand:
         record = records.get(item.id)
         severity = bug_section.severity_of(item, record)
         if severity is None:
@@ -259,6 +278,7 @@ def _issues(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, A
     items = list(
         db.scalars(
             select(BacklogItem)
+            .options(*LIGHT)
             .where(
                 BacklogItem.project_id == project.id,
                 BacklogItem.state.in_(OPEN_STATES),
@@ -329,7 +349,7 @@ def connected(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
     issue of another project, with how that issue stands there: work the other project
     has done or has under way calls for its counterpart here before the rest."""
     pairs = db.execute(
-        select(ConnectionFinding, ProjectConnection)
+        select(ConnectionFinding.source_id, ConnectionFinding.target_id)
         .join(ProjectConnection, ProjectConnection.id == ConnectionFinding.connection_id)
         .where(
             ProjectConnection.archived_at.is_(None),
@@ -345,11 +365,10 @@ def connected(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
     ).all()
     if not pairs:
         return []
-    ids = {finding.source_id for finding, _c in pairs} | {
-        finding.target_id for finding, _c in pairs
-    }
+    ids = {source for source, _t in pairs} | {target for _s, target in pairs}
     items = {
-        item.id: item for item in db.scalars(select(BacklogItem).where(BacklogItem.id.in_(ids)))
+        item.id: item
+        for item in db.scalars(select(BacklogItem).options(*LIGHT).where(BacklogItem.id.in_(ids)))
     }
     names: dict[UUID, str] = {
         key: name for key, name in db.execute(select(ProjectRecord.id, ProjectRecord.name))
@@ -365,8 +384,8 @@ def connected(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
     rank = {"done": 0, "under way": 1, "open": 2}
     found = []
     seen: set[tuple[UUID, UUID]] = set()
-    for finding, _connection in pairs:
-        one, other = items.get(finding.source_id), items.get(finding.target_id)
+    for source, target in pairs:
+        one, other = items.get(source), items.get(target)
         if one is None or other is None:
             continue
         here, there = (one, other) if one.project_id == project.id else (other, one)

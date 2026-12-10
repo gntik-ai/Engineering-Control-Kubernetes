@@ -58,6 +58,8 @@ SAID_BY: Final = {
 # What says so on the issue itself, and can be hidden to try a reader on it.
 TAGS: Final = ("github type", "label", "title")
 _PREFIXES: Final = ("", "type:", "type/", "kind:", "kind/")
+# Issues whose kept evidence is asked in one question.
+_READ_AT_ONCE: Final = 400
 
 
 def _label_names(item: BacklogItem) -> set[str]:
@@ -95,8 +97,18 @@ def said(
     stands under one is an enhancement. A tag goes before that: an issue tagged a bug
     that still carries a link is a bug, and the link is what is wrong."""
     planned = storied(db, project) if items else set()
-    numbers = {str(item.issue_number) for item in items if item.issue_number is not None}
-    # What GitHub calls each issue of the project's own repository, by its number.
+    # An issue whose type was confirmed is asked nothing more: its own record says it.
+    numbers = sorted(
+        {
+            str(item.issue_number)
+            for item in items
+            if item.issue_number is not None
+            and not (item.type_confirmed and item.execution_type in TYPES)
+        }
+    )
+    # What GitHub calls each issue of the project's own repository, by its number. Only
+    # the two entries that say it are read, a few hundred issues at a time: what was kept
+    # of an issue holds its whole text, and a project has thousands of them.
     github: dict[str, str] = {}
     repository = ""
     if numbers:
@@ -104,16 +116,20 @@ def said(
             db.scalar(select(ProjectRecord.source_repository).where(ProjectRecord.id == project))
             or ""
         ).lower()
-        for key, evidence in db.execute(
-            select(WorkspaceSource.key, WorkspaceSource.evidence).where(
+    for first in range(0, len(numbers), _READ_AT_ONCE):
+        for key, named, kind in db.execute(
+            select(
+                WorkspaceSource.key,
+                WorkspaceSource.evidence["issue_type"],
+                WorkspaceSource.evidence["type"],
+            ).where(
                 WorkspaceSource.project_id == project,
-                WorkspaceSource.key.in_(["issue:" + number for number in numbers]),
+                WorkspaceSource.key.in_(
+                    ["issue:" + number for number in numbers[first : first + _READ_AT_ONCE]]
+                ),
             )
         ):
-            given = evidence if isinstance(evidence, dict) else {}
-            named = given.get("issue_type")
             if not isinstance(named, str):
-                kind = given.get("type")
                 named = kind.get("name") if isinstance(kind, dict) else None
             if isinstance(named, str):
                 github[key] = named.lower()

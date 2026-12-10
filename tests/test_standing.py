@@ -515,3 +515,66 @@ async def test_the_digest_says_what_the_supervisor_did_by_itself(site: Any) -> N
     assert standing.digest_lines(site.sessions, since) == [
         "Falcone workflow, by itself: 0 turn(s) of its own; bugs rated 1."
     ]
+
+
+def test_a_large_backlog_is_read_without_its_texts(site: Any) -> None:  # noqa: F811
+    """The survey and the rules run in the launcher, which has little memory: on
+    10 December it was ended for memory four times in two minutes, reading what was kept
+    of each of Falcone's two thousand issues, text and all, to learn its type and day."""
+    import tracemalloc
+
+    from engineering_control.db.models import WorkspaceImport, WorkspaceSource
+
+    project_id = _project(site)
+    many, text = 1200, "A long report. " * 2000
+    with site.sessions.begin() as db:
+        if db.get(WorkspaceImport, project_id) is None:
+            db.add(WorkspaceImport(project_id=project_id))
+        first = db.get_one(BacklogItem, site.item_id)
+        first.issue_labels, first.issue_state, first.section_id = [], "open", None
+        for number in range(100, 100 + many):
+            db.add(
+                BacklogItem(
+                    project_id=project_id,
+                    title=f"Issue {number}",
+                    source="github",
+                    state="accepted",
+                    issue_number=number,
+                    issue_state="open",
+                    issue_labels=[],
+                    description=text,
+                )
+            )
+            said = (
+                {"issue_type": "Feature"}
+                if number % 3 == 0
+                else {"type": {"name": "Bug"}}
+                if number % 3 == 1
+                else {}
+            )
+            db.add(
+                WorkspaceSource(
+                    project_id=project_id,
+                    key=f"issue:{number}",
+                    kind="issue",
+                    evidence={**said, "created_at": "2026-11-02T08:00:00Z", "body": text},
+                )
+            )
+    _let(site, work_unasked=True)
+
+    tracemalloc.start()
+    with site.sessions.begin() as db:
+        project = db.get_one(ProjectRecord, project_id)
+        routed = by_rule.route(db, project)
+    with site.sessions() as db:
+        found = standing.survey(db, db.get_one(ProjectRecord, project_id))
+    _now, most = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    # What GitHub calls a feature went to Issues; what it calls a bug, and what it calls
+    # nothing, stayed.
+    assert routed == many // 3
+    assert found["enhancements_ready_count"] == many // 3
+    assert found["untyped_count"] == many // 3 + 1
+    # The texts alone are 30,000 characters for each of 1,200 issues, twice over.
+    assert most < 24 * 1024 * 1024, f"{most / 1024 / 1024:.0f} MiB at the most"

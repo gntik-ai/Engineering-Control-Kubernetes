@@ -103,8 +103,10 @@ spec:
             requests:
               cpu: 50m
               memory: 128Mi
+            # Since 10 December the launcher also reads a project's backlog for the
+            # supervisor's standing order and the rules; it was ended for memory at 256Mi.
             limits:
-              memory: 256Mi
+              memory: 512Mi
           volumeMounts:
             - name: secrets
               mountPath: /var/run/secrets/engineering-control

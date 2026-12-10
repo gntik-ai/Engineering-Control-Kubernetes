@@ -30,7 +30,7 @@ from uuid import UUID
 
 import structlog
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, defer, sessionmaker
 
 from engineering_control.dashboard import issue_types
 from engineering_control.dashboard.backlog_items import OPEN_STATES
@@ -110,6 +110,7 @@ def route(db: Session, project: ProjectRecord) -> int:
     items = list(
         db.scalars(
             select(BacklogItem)
+            .options(defer(BacklogItem.description), defer(BacklogItem.classification_reason))
             .where(
                 BacklogItem.project_id == project.id,
                 BacklogItem.section_id.is_(None),
