@@ -81,6 +81,10 @@ BUG_FLOW: Final = "fix-bug"
 IN_NO_SECTION: Final = "are in no section"
 NO_ANSWER: Final = "The supervisor's turn for this ended without an answer."
 
+# Why a project that the supervisor paused itself calls for a turn: nothing of it moves
+# until that turn, so it is given before the work of the other projects.
+PAUSED: Final = "the project it paused stands"
+
 INSTRUCTIONS: Final = """\
 You work on the project below by yourself. The administrator said so for this project (on \
 its page, under "Without asking you"), and nobody wrote to you now. The platform looked at \
@@ -538,7 +542,7 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
     reasons = []
     room = not found.get("room")
     if (found.get("project_paused") or {}).get("by") == "supervisor":
-        reasons.append("the project it paused stands")
+        reasons.append(PAUSED)
     stood = [
         run
         for run in found["paused_runs"]

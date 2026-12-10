@@ -617,6 +617,57 @@ async def test_the_version_is_written_in_the_form_the_workflow_tags_its_builds(
 
 
 @pytest.mark.asyncio
+async def test_a_version_something_else_writes_image_by_image_is_brought_to_its_end(
+    world: Any,
+) -> None:
+    """On live Argo CD Image Updater wrote the build's tag for four of Falcone's six
+    images and for the other two a little later. The platform read in between, found two
+    versions where it writes over one, and ended the run of a merge that was built."""
+    fake = await _releasing(world)
+    hub = world.hub
+    key = f"{CHARTS}:{FILE}"
+    # One image is moved already; the other still names the version from before.
+    hub.files[key] = VALUES.replace(BEFORE, AFTER, 1)
+    fake.would, fake.also = AFTER, BEFORE
+    hub.workflow_runs = [_built("completed", "success")]
+    run = await _merged(world, _bug_flow())
+    moved = world.run(run["id"])
+    assert moved["state"] == "running", moved["detail"]
+    assert moved["detail"] == (
+        f"fffffff is built. sha-fffffff was written to {WHERE} in 1 place (99999999)."
+    )
+    assert hub.files[key] == VALUES.replace(BEFORE, AFTER)
+    assert _deployment(world, run)["pinned"]["over"] == [BEFORE]
+    # Argo CD has not read it yet: nothing is written twice.
+    await world.launcher.tick()
+    assert _deployment(world, run)["stands"] == "pinning" and len(hub.file_writes) == 1
+    # Read: what staging would install is the build, and it is synchronized.
+    fake.also = AFTER
+    await world.launcher.tick()
+    assert world.run(run["id"])["data"]["deployment"]["stands"] == "syncing"
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_version_the_other_writer_finished_meanwhile_is_waited_for(world: Any) -> None:
+    fake = await _releasing(world)
+    hub = world.hub
+    # The file holds the build's version everywhere; Argo CD still shows the two.
+    hub.files[f"{CHARTS}:{FILE}"] = VALUES.replace(BEFORE, AFTER)
+    fake.would, fake.also = AFTER, BEFORE
+    hub.workflow_runs = [_built("completed", "success")]
+    run = await _merged(world, _bug_flow())
+    waits = world.run(run["id"])
+    assert waits["state"] == "running" and _deployment(world, run)["stands"] == "pinning"
+    assert "something else is writing sha-fffffff there; it is read again" in waits["detail"]
+    assert hub.file_writes == []
+    fake.also = AFTER
+    await world.launcher.tick()
+    assert world.run(run["id"])["data"]["deployment"]["stands"] == "syncing"
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
 async def test_a_version_argo_cd_never_reads_is_said_and_not_written_twice(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

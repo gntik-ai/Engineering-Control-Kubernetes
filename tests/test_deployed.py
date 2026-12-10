@@ -65,6 +65,7 @@ class Rolling:
         self.owner = REPOSITORY.split("/")[0]
         self.runs = BEFORE
         self.would = BEFORE
+        self.also: str | None = None
         self.sync, self.health, self.phase = "Synced", "Healthy", "Succeeded"
         # What Argo CD says of the synchronization it is at.
         self.said = ""
@@ -98,6 +99,13 @@ class Rolling:
                         "spec": {
                             "containers": [
                                 {"image": f"ghcr.io/{self.owner}/shop-api:{self.would}"},
+                                # A second image of the project's own, where a test says
+                                # that it stands at another version for a while.
+                                *(
+                                    [{"image": f"ghcr.io/{self.owner}/shop-worker:{self.also}"}]
+                                    if self.also
+                                    else []
+                                ),
                                 {"image": "docker.io/library/postgres:16.14-alpine"},
                             ]
                         }

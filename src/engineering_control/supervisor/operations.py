@@ -496,19 +496,45 @@ class Operations:
                         .limit(INCIDENTS_PER_TURN)
                         .with_for_update()
                     ).all()
-            if not incidents:
-                # Neither trouble nor a moment waits: the work of one project where the
-                # supervisor works by itself, the one that waits longest.
-                incidents = session.scalars(
-                    select(SupervisorIncident)
-                    .where(
-                        SupervisorIncident.state == "open",
-                        SupervisorIncident.kind == standing.KIND,
+            moments = bool(incidents) and incidents[0].kind == following.KIND
+            if not incidents or moments:
+                # No trouble waits: the work of one project where the supervisor works by
+                # itself. A project that stands paused comes first, since nothing of it
+                # moves; then the one that waits longest.
+                waiting = list(
+                    session.scalars(
+                        select(SupervisorIncident)
+                        .where(
+                            SupervisorIncident.state == "open",
+                            SupervisorIncident.kind == standing.KIND,
+                        )
+                        .order_by(SupervisorIncident.created_at)
+                        .with_for_update()
                     )
-                    .order_by(SupervisorIncident.created_at)
-                    .limit(1)
-                    .with_for_update()
-                ).all()
+                )
+                waiting.sort(
+                    key=lambda incident: (
+                        standing.PAUSED not in ((incident.facts or {}).get("reasons") or [])
+                    )
+                )
+                own = waiting[:1]
+                if own and moments:
+                    # Both wait: turn about. A run that is followed leaves a moment at
+                    # every stage, and a queue of runs would otherwise keep the work of
+                    # every project standing behind it.
+                    last = session.scalar(
+                        select(SandboxRun)
+                        .where(
+                            SandboxRun.kind == "supervisor_turn",
+                            SandboxRun.title.like(f"{TITLE}%"),
+                        )
+                        .order_by(SandboxRun.created_at.desc())
+                        .limit(1)
+                    )
+                    if last is None or not (last.data or {}).get("standing"):
+                        incidents = own
+                elif own:
+                    incidents = own
             if not incidents:
                 return None
             asked = session.scalar(

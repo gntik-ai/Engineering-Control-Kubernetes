@@ -288,17 +288,20 @@ class Following:
                     {"stage": stands, "ended": True},
                 )
             )
+        # The answer the flow goes on by, not the word the step is recorded under: a clone
+        # is recorded as "cloned" and answers "ok", which is the expected one.
+        answer = str((event.facts or {}).get("went") or event.outcome or "")
         if (
             event.kind == "ended"
             and event.state == "succeeded"
-            and stages.unexpected(event.task, event.outcome)
+            and stages.unexpected(event.task, answer)
         ):
             wanted = stages.expected(event.task)
             said.append(
                 (
                     "answer",
                     f"{run.id}:{tag}:answer",
-                    f"The step {event.step} of the run “{title}” answered “{event.outcome}” "
+                    f"The step {event.step} of the run “{title}” answered “{answer}” "
                     f"where “{wanted}” is expected: {event.detail or 'it gave no reason'}",
                     {"expected": wanted},
                 )
@@ -459,7 +462,14 @@ class Following:
                     "step": step.name,
                     "task": task,
                     "state": step.state,
-                    "answer": step.outcome,
+                    # The answer the flow went on by; the word the step is recorded under
+                    # beside it where the two differ.
+                    "answer": (step.input or {}).get("went") or step.outcome,
+                    **(
+                        {"recorded_as": step.outcome}
+                        if (step.input or {}).get("went") not in (None, step.outcome)
+                        else {}
+                    ),
                     "expected": stages.expected(task),
                     "round": round_number,
                     "minutes": round(

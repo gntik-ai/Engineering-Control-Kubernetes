@@ -184,6 +184,16 @@ def test_the_moments_of_a_run_are_incidents_when_the_supervisor_follows(
     _step(site, run["id"], "implement", "done")
     # A round is used: counted, and no moment by itself.
     _step(site, run["id"], "review", "changes")
+    # A step is recorded under a word of its own; what counts is the answer the flow goes
+    # on by. A clone recorded as "cloned" answered "ok": no moment.
+    told = _step(site, run["id"], "tests", "tests_failing", end=False)
+    site.runs.note_step(told, {"went": "failed"})
+    site.runs.step_finished(told, state="succeeded", outcome="tests_failing", detail="1 of 10.")
+    cloned = _step(site, run["id"], "prepare", "cloned", end=False)
+    site.runs.note_step(cloned, {"went": "ok"})
+    site.runs.step_finished(cloned, state="succeeded", outcome="cloned", detail="Cloned.")
+    site.operations.watch()
+    assert _moments(site) == []
     # Not the expected answer.
     _step(site, run["id"], "verify", "regression", detail="A test that passed fails now.")
     site.operations.watch()
@@ -564,3 +574,52 @@ def test_the_console_shows_and_steers_what_follows_a_run(site: Any) -> None:  # 
         assert {"get_run_record", "add_run_note", "pause_run", "resume_run"} <= {
             tool["name"] for tool in settings["catalogue"]
         }
+
+
+def test_standing_work_takes_turns_with_run_moments_and_a_paused_project_comes_first(
+    site: Any,  # noqa: F811
+) -> None:
+    """On live a queue of followed runs left a moment at every step, every turn went to
+    them, and the work of four projects stood for two hours behind it."""
+    from engineering_control.db.models import SandboxRun
+    from engineering_control.supervisor import standing
+
+    _follow(site)
+    now = datetime.now(UTC)
+    run = site.runs.start_item(site.item_id, toolchain={})
+    with site.sessions.begin() as session:
+
+        def waits(kind: str, minutes: int, **given: Any) -> None:
+            session.add(
+                SupervisorIncident(
+                    kind=kind,
+                    ref=f"{kind}:{minutes}",
+                    state="open",
+                    summary=f"{kind} of {minutes} minutes ago",
+                    created_at=now - timedelta(minutes=minutes),
+                    **given,
+                )
+            )
+
+        waits(following.KIND, 50, run_id=UUID(run["id"]), facts={"moment": "stage"})
+        waits(standing.KIND, 40, facts={"project": "falcone", "reasons": ["3 queue(s) stand"]})
+        waits(standing.KIND, 5, facts={"project": "falcone", "reasons": [standing.PAUSED]})
+        waits(following.KIND, 4, run_id=UUID(run["id"]), facts={"moment": "stage"})
+
+    def given() -> str:
+        turn = site.operations.dispatch(now)
+        assert turn is not None
+        with site.sessions.begin() as session:
+            session.get(SandboxRun, turn).state = "succeeded"
+            looked = session.scalars(
+                select(SupervisorIncident).where(SupervisorIncident.turn_run_id == turn)
+            ).all()
+            for incident in looked:
+                incident.state = "handled"
+            return ", ".join(sorted({incident.summary for incident in looked}))
+
+    # The paused project first, then the run's moments, then the work that waited longest.
+    assert given() == f"{standing.KIND} of 5 minutes ago"
+    assert given() == f"{following.KIND} of 4 minutes ago, {following.KIND} of 50 minutes ago"
+    assert given() == f"{standing.KIND} of 40 minutes ago"
+    assert site.operations.dispatch(now) is None

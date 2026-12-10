@@ -3177,6 +3177,16 @@ class Deployed:
             )
         file = f"{release.get('file')} of {release.get('repository')}"
         was = argo.commit_of(tags)
+        old = tags[0] if tags else ""
+        if was is None and len(tags) > 1:
+            # Several versions stand there, each naming a commit: the images of a build
+            # are written one by one by something else that updates them as they arrive
+            # (Argo CD Image Updater does), or a writing stopped halfway. The one that is
+            # not the build's is moved; the next reading says what is left.
+            named = {tag: argo.commit_of([tag]) for tag in tags}
+            behind = [tag for tag in tags if not commit.startswith(str(named[tag] or "?"))]
+            if all(named.values()) and behind:
+                old, was = behind[0], named[behind[0]]
         if was is None:
             return stopped(
                 "not_pinned",
@@ -3184,7 +3194,6 @@ class Deployed:
                 f"carries {stands}: the platform writes a version only where the project's "
                 "own images carry one tag and it names a commit.",
             )
-        old = tags[0]
         # As the version that stands there names its commit, or as the project says the
         # workflow names what it built.
         form = str(release.get("form") or "same")
@@ -3192,7 +3201,8 @@ class Deployed:
         tag = prefix + commit[: len(was)]
         now = time.time()
         pinned = kept.get("pinned") or {}
-        if pinned.get("tag") == tag:
+        moved = [str(one) for one in pinned.get("over") or []]
+        if pinned.get("tag") == tag and (len(tags) == 1 or old in moved):
             gone = await self._replaced(github, release, pinned, target)
             if gone is not None:
                 return stopped("not_pinned", gone)
@@ -3233,12 +3243,28 @@ class Deployed:
                 f"written to {file}: {error}.",
             )
         if made is None:
+            since = float(kept.setdefault("moving", now))
+            if len(tags) > 1 and now - since < self.PIN_SECONDS:
+                # Whatever else writes the versions there wrote this one meanwhile.
+                return waiting(
+                    f"{commit[:7]} is built. What {name} would install carries {stands}, "
+                    f"and {file} names {old} no more: something else is writing {tag} "
+                    "there; it is read again.",
+                    "pinning",
+                )
             return stopped(
                 "not_pinned",
                 f"{commit[:7]} is built and holds the merge. {file} does not name {old}, "
                 f"which {name} would install: nothing was written.",
             )
-        kept["pinned"] = {"tag": tag, "commit": made, "at": now, "places": places}
+        kept["pinned"] = {
+            "tag": tag,
+            "commit": made,
+            "at": now,
+            "places": places,
+            # Which versions it was written over, where more than one stood there.
+            "over": [*(moved if pinned.get("tag") == tag else []), old],
+        }
         return waiting(
             f"{commit[:7]} is built. {tag} was written to {file} in "
             f"{places} place{'s' if places != 1 else ''} ({made[:8]}).",

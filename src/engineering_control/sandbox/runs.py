@@ -1818,6 +1818,9 @@ class Runs:
                 detail=detail,
                 facts={
                     "round": (step.input or {}).get("round"),
+                    # Which way the flow goes on from here: the step is recorded under a
+                    # word of its own ("cloned"), the flow reads this one ("ok").
+                    "went": (step.input or {}).get("went"),
                     "seconds": int((step.finished_at - _aware(step.started_at)).total_seconds())
                     if step.started_at is not None
                     else None,
