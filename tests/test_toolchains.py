@@ -60,6 +60,21 @@ def test_rust_and_a_newer_go_are_things_the_platform_adds_by_itself() -> None:
     given = provide.environment([provide.kept(provide.wanted({"add": "rust"})[0], step="p")])
     assert given["PATH"].startswith("/workspace/.provided/rust/cargo/bin:")
     assert given["CARGO_HOME"] == "/workspace/.provided/rust/cargo"
+    # A client that starts its commands in a login shell finds them too: the step's home
+    # puts the folders in front again after the system's profile has set the path anew.
+    data = {"provided": [provide.kept(provide.wanted({"add": "rust"})[0], step="p")]}
+    equipped = provide.equip({"commands": [{"name": "agent", "argv": ["codex"]}]}, data)
+    assert equipped["commands"][0]["env"]["PATH"].startswith("/workspace/.provided/rust/cargo/bin:")
+    assert equipped["files"] == [
+        {
+            "path": f"/home/agent/{name}",
+            "content": 'export PATH="/workspace/.provided/rust/cargo/bin:$PATH"\n',
+        }
+        for name in (".bash_profile", ".profile")
+    ]
+    # What adds no folder leaves the home alone.
+    only = {"provided": [provide.kept(provide.wanted({"add": "go"})[0], step="p")]}
+    assert "files" not in provide.equip({"commands": [{"name": "agent", "argv": ["x"]}]}, only)
     # python3 is the newer one from then on, found before the system's.
     newer_python = provide.CATALOGUE["python312"]
     assert not newer_python.first and "python3.12" in newer_python.commands[0][2]

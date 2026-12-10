@@ -1235,6 +1235,8 @@ A message to the supervisor asking it to resume the project at once was not sent
 
 Seen in the same hour, from what was deployed the same day: the supervisor closed #2100 and #2095 on GitHub by itself as completed, each with a comment naming pull request #2097 and the steps of the run that fixed it (Q17), and the campaign's third issue, #1316, was merged (#2108) and released with the image updater writing beside the platform.
 
+**What the run then showed (23:01 and 23:21 UTC).** Two more things, both read from the run's own record. A checker on ChatGPT answered that "Rust checks could not run because Cargo was unavailable", in a sandbox where the maker on Claude had just used it: Codex starts its commands in a login shell, the system's profile sets the search path anew, and the folders the platform had put in front were gone (`/bin/bash: line 1: cargo: command not found`). What a run was given now reaches such a shell too: the step's own home says the same folders once more (`provide.equip`, `.bash_profile` and `.profile` in the pod's empty home). And the maker's third round was ended by the cluster: "Usage of EmptyDir volume tmp exceeds the limit 4Gi". The project's own self-test of its test inventory copies the workspace to a temporary folder and builds there. That one is left as a failed run for the supervisor to decide on, as any failure is; the limit of the temporary volume was not changed.
+
 ### Q19. Which model an agent worked with is said (built, 10 December)
 
 **What the administrator asked.** "I can't figure out what models the agents use within the flows to fix bugs or make enhancements. I saw that some agents have client-own choice."

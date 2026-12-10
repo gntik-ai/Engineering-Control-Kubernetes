@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from engineering_control.sandbox.deliver import MAX_COMMANDS, REPO, TOOLS, commands_of
-from engineering_control.sandbox.pods import WORKSPACE
+from engineering_control.sandbox.pods import HOME, WORKSPACE
 
 # Where what is added lives: on the run's volume, so that every later step finds it.
 ROOT: Final = f"{WORKSPACE}/.provided"
@@ -643,18 +643,36 @@ def environment(data: Any) -> dict[str, str]:
     return given
 
 
+# What a login shell reads in the step's own home after the system's profile, which puts
+# the image's search path back: bash reads the first, other shells the second.
+LOGIN_FILES: Final = (".bash_profile", ".profile")
+
+
 def equip(job_: dict[str, Any], data: Any) -> dict[str, Any]:
-    """The job of a step with what the run was given: a command's own settings stand."""
+    """The job of a step with what the run was given: a command's own settings stand.
+
+    A client that starts its commands in a login shell (Codex does) would lose the folders
+    put in front of the search path, since the system's profile sets the path anew: cargo
+    was there and "not found". The step's home therefore says the same once more.
+    """
     given = environment(data)
     if not given:
         return job_
-    return {
+    equipped = {
         **job_,
         "commands": [
             {**command, "env": {**given, **(command.get("env") or {})}}
             for command in job_.get("commands") or []
         ],
     }
+    first = given.get("PATH", "").removesuffix(IMAGE_PATH).rstrip(":")
+    if first:
+        line = f'export PATH="{first}:$PATH"\n'
+        equipped["files"] = [
+            *(job_.get("files") or []),
+            *({"path": f"{HOME}/{name}", "content": line} for name in LOGIN_FILES),
+        ]
+    return equipped
 
 
 def services(data: Any) -> list[dict[str, Any]]:
