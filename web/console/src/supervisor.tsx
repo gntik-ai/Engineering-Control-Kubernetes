@@ -27,7 +27,7 @@ import {
   type SupervisorSettings,
 } from './api';
 import { ModelChoice, PROVIDER_NAMES, chosenAs, type Chosen } from './modelChoice';
-import { BASE, RouterLink } from './router';
+import { BASE, RouterLink, SUPERVISOR } from './router';
 
 /** Bold and code inside one line of the supervisor's reply. Nothing else is interpreted. */
 function inline(text: string): ReactNode[] {
@@ -405,7 +405,7 @@ export function SupervisorPanel() {
           <DrawerTitle>Supervisor</DrawerTitle>
           <DrawerDescription>
             One conversation, here and in chat.{' '}
-            <Link href={`${BASE}/supervisor`} onClick={() => setOpen(false)}>
+            <Link href={SUPERVISOR} onClick={() => setOpen(false)}>
               Settings and record
             </Link>
           </DrawerDescription>

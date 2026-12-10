@@ -1,5 +1,5 @@
 import { Card, CardBody, CardHeader, CardTitle, Link, Page } from '@gntik-ai/ui';
-import { BASE, statsUrl } from '../router';
+import { BASE, SUPERVISOR, statsUrl } from '../router';
 import { Rollout } from './Rollout';
 
 export function DashboardPage() {
@@ -11,7 +11,7 @@ export function DashboardPage() {
             <CardTitle>Operations</CardTitle>
           </CardHeader>
           <CardBody className="grid gap-3">
-            <Link href={BASE + '/supervisor'}>Supervisor</Link>
+            <Link href={SUPERVISOR}>Supervisor</Link>
           </CardBody>
         </Card>
         <Card>

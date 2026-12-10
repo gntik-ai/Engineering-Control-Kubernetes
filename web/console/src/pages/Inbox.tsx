@@ -13,7 +13,7 @@ import {
 import type { ComponentType } from 'react';
 import { apiUrl, postJson, useResource, type Inbox, type InboxEntry } from '../api';
 import { LoadError, RefreshButton } from '../parts';
-import { BASE, RouterLink, accountsUrl, automationUrl, connectionsUrl, projectSettingsUrl, queueUrl, reviewUrl } from '../router';
+import { BASE, RouterLink, SUPERVISOR, accountsUrl, automationUrl, connectionsUrl, projectSettingsUrl, queueUrl, reviewUrl } from '../router';
 import { Proposal } from '../supervisor';
 
 const plural = (count: number, one: string, many: string) =>
@@ -81,7 +81,7 @@ function shown(entry: InboxEntry): Shown {
         title: entry.summary ?? 'The supervisor proposed something',
         detail: entry.reason ?? entry.detail ?? '',
         action: 'Open the supervisor',
-        href: `${BASE}/supervisor`,
+        href: SUPERVISOR,
       };
     case 'queue_proposed':
       return {
@@ -169,7 +169,7 @@ function shown(entry: InboxEntry): Shown {
           entry.diagnosis ??
           'The supervisor does not look at trouble by itself, so this is yours to look at. Dismiss it once you have.',
         action: entry.run_id ? 'Open the run' : 'Open the supervisor',
-        href: entry.run_id ? `${BASE}/run?id=${entry.run_id}` : `${BASE}/supervisor`,
+        href: entry.run_id ? `${BASE}/run?id=${entry.run_id}` : SUPERVISOR,
       };
     case 'review_cases':
       if (entry.page === 'connections') {

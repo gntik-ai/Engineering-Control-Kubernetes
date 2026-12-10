@@ -14,7 +14,7 @@ import { ClipboardList, ListTree, FileCheck, Workflow, ListTodo, Bot, Terminal, 
 import { useEffect, useState, type ReactNode } from 'react';
 import { CHANGED, apiUrl, useResource, type Inbox } from '../api';
 import { LoadError, RefreshButton, usePageTitle, useProjects } from '../parts';
-import { ADMIN, BACKLOG, BASE, RUNS, RouterLink, inboxUrl, projectSettingsUrl, rememberProject, statsUrl, automationUrl, isAutomation, type AutomationView, accountsUrl, connectionsUrl, navigate, queueUrl, bugsUrl, workspaceUrl, reviewUrl, reviewViews, isReviewView, type ReviewView } from '../router';
+import { ADMIN, BACKLOG, BASE, RUNS, SUPERVISOR, RouterLink, inboxUrl, projectSettingsUrl, rememberProject, statsUrl, automationUrl, isAutomation, type AutomationView, accountsUrl, connectionsUrl, navigate, queueUrl, bugsUrl, workspaceUrl, reviewUrl, reviewViews, isReviewView, type ReviewView } from '../router';
 import { ProjectSupervisor } from './ProjectSupervisor';
 import { ProjectSettings } from './Project';
 import { SupervisorPage } from './Supervisor';
@@ -142,14 +142,14 @@ export function ProjectWorkspace({
     label: 'Global settings',
     collapsible: true,
     defaultOpen: true,
-    items: [{ label: 'Inbox', href: inboxUrl(context), icon: InboxIcon, badge: waiting > 0 ? waiting.toLocaleString('en') : undefined }, { label: 'Runs', href: RUNS, icon: Play }, { label: 'Backlog', href: BACKLOG, icon: ClipboardList }, { label: 'Accounts', href: accountHref, icon: KeyRound }, {label:'Stats',href:statsUrl(context), icon:LayoutDashboard}, {label:'Supervisor',href: BASE+'/settings/supervisor'+(context?'?'+new URLSearchParams({project:context}):''),icon:Sparkles}, ...menu()],
+    items: [{ label: 'Inbox', href: inboxUrl(context), icon: InboxIcon, badge: waiting > 0 ? waiting.toLocaleString('en') : undefined }, { label: 'Runs', href: RUNS, icon: Play }, { label: 'Backlog', href: BACKLOG, icon: ClipboardList }, { label: 'Accounts', href: accountHref, icon: KeyRound }, {label:'Stats',href:statsUrl(context), icon:LayoutDashboard}, {label:'Supervisor',href: SUPERVISOR+(context?'?'+new URLSearchParams({project:context}):''),icon:Sparkles}, ...menu()],
   });
   function viewUrl(projectName: string) {
     if (isReviewView(view)) return reviewUrl(projectName, view);
     if (isAutomation(view)) return automationUrl(view === 'flow' ? 'flows' : view, global ? undefined : projectName, projectName);
     switch (view) {
       case 'supervisor': return workspaceUrl(projectName)+'/supervisor';
-      case 'supervisor-settings': return BASE+'/settings/supervisor'+(projectName?'?'+new URLSearchParams({project:projectName}):'');
+      case 'supervisor-settings': return SUPERVISOR+(projectName?'?'+new URLSearchParams({project:projectName}):'');
       case 'stats': return statsUrl(projectName);
       case 'accounts': return accountsUrl(projectName);
       case 'inbox': return inboxUrl(projectName);

@@ -12,6 +12,8 @@ export const INBOX = `${BASE}/inbox`;
 export const RUNS = `${BASE}/runs`;
 export const RUN = `${BASE}/run`;
 export const BACKLOG = `${BASE}/backlog`;
+/** The supervisor of all projects: its switches, what it proposed and its record. */
+export const SUPERVISOR = `${BASE}/settings/supervisor`;
 export const inboxUrl = (project?: string | null) =>
   project ? INBOX + '?' + new URLSearchParams({ project }).toString() : INBOX;
 const LAST_PROJECT = 'engineering-console-project';

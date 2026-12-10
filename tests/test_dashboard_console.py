@@ -162,6 +162,9 @@ def test_console_serves_the_built_page_and_only_its_own_assets(tmp_path: Path) -
             "/console/runs",
             "/console/run",
             "/console/flow",
+            "/console/settings/supervisor",
+            # Where the supervisor's page was: the console takes the browser on from it.
+            "/console/supervisor",
         ):
             response = client.get(path)
             assert response.status_code == 200

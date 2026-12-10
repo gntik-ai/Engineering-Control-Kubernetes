@@ -5,7 +5,6 @@ import {
   ListOrdered,
   LogOut,
   PhoneCall,
-  Sparkles,
 } from '@gntik-ai/icons';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { signOut } from './api';
@@ -14,10 +13,9 @@ import { NotFoundPage } from './pages/NotFound';
 import { ProjectsPage } from './pages/Projects';
 import { CallsPage } from './pages/Calls';
 import { BudgetsPage, LegacyQueue } from './pages/Queues';
-import { SupervisorPage } from './pages/Supervisor';
 import { ProjectWorkspace } from './pages/Workspace';
 import { usePageTitle } from './parts';
-import { ACCOUNTS, ADMIN, BACKLOG, BASE, INBOX, PROJECT_NAME, RUN, RUNS, WORKSPACE, lastProject, projectSettingsUrl, isAutomation, isFormerReview, isReviewView, navigate, placeUrl, useLocation } from './router';
+import { ACCOUNTS, ADMIN, BACKLOG, BASE, INBOX, PROJECT_NAME, RUN, RUNS, SUPERVISOR, WORKSPACE, lastProject, projectSettingsUrl, isAutomation, isFormerReview, isReviewView, navigate, placeUrl, useLocation } from './router';
 import { SupervisorPanel } from './supervisor';
 
 /** The navigation. The inbox, the runs and the backlog are in the project workspace, under its global group. */
@@ -30,7 +28,6 @@ const navigation: NavGroup[] = [
       { label: 'Projects', href: `${BASE}/projects`, icon: FolderKanban },
       { label: 'Budgets', href: `${BASE}/budgets`, icon: ListOrdered },
       { label: 'Calls', href: `${BASE}/calls`, icon: PhoneCall },
-      { label: 'Supervisor', href: `${BASE}/supervisor`, icon: Sparkles },
     ],
   },
 ];
@@ -40,7 +37,6 @@ const ADMIN_VIEWS: Record<string, { title: string; Page: ComponentType }> = {
   [`${BASE}/projects`]: { title: 'Projects', Page: ProjectsPage },
   [`${BASE}/budgets`]: { title: 'Budgets', Page: BudgetsPage },
   [`${BASE}/calls`]: { title: 'Calls', Page: CallsPage },
-  [`${BASE}/supervisor`]: { title: 'Supervisor', Page: SupervisorPage },
 };
 
 /** An address that moved: the browser is taken to where it is now. */
@@ -171,6 +167,8 @@ export default function App() {
     const named = query.get('name') ?? '';
     return <Moved to={PROJECT_NAME.test(named) ? projectSettingsUrl(named) + window.location.hash : `${BASE}/projects`} />;
   }
+  // The supervisor's page was in the Administrator Console: it is under Global settings.
+  if (current === `${BASE}/supervisor`) return <Moved to={SUPERVISOR + window.location.search + window.location.hash} />;
   if (current === `${BASE}/queues` || current === `${BASE}/queue`) return <LegacyQueue />;
   const view = ADMIN_VIEWS[current];
   if (!view) return <NotFoundPage />;
