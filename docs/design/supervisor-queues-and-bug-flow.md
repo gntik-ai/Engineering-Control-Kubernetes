@@ -1194,6 +1194,8 @@ What was changed for it:
 
 Both are said in a project's mark of "the same state of things" only where there is something to say, so that no project is given a turn merely because this was deployed.
 
+**Three more projects run by themselves (10 December, 20:24 UTC).** At the administrator's word, starting work, publishing, amending and closing were turned on for falcone-workflow, falcone-serverless and gntik-ui, beside the sorting switches they had since 17:18: their queues now start, publish and close as Falcone's do. Following a run's moments stays off there, as it was. musematic and llmwiki were left as they were, at the administrator's word ("for the moment you must forget those two projects"): nothing is started, published or closed there without the administrator, and nothing of theirs is worked on from here.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
