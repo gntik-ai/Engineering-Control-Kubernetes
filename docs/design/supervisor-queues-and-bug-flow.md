@@ -1255,6 +1255,8 @@ In the same hour the second run of #113 showed the proactive path as built: `pre
 
 What this does not do: it does not look at the node. The platform's sandboxes have no right to read nodes, so it knows the disk only by what the cluster says of a pod.
 
+**Deployed (11 December, 01:49 and 02:16 UTC, images `b8e192c4` and `cccd6c4b`), and what was read on live.** The search path for a login shell holds: the maker of #112 on ChatGPT, whose client starts every command with `/bin/bash -lc`, ran `cargo fmt`, `cargo clippy --workspace --all-targets --locked` and `cargo test --workspace --locked` and reported each as passed, where the checker of #101 had found no cargo the evening before. `tmp-room` stands in the list of what can be added to falcone-serverless's sandbox; no step was ended for a full `/tmp` since, so the rule has not been seen at work on live. Neither has the one for the node's disk: both queues that were running had paused themselves after two failures in a row (the queue's own rule) before it was deployed, and no sandbox was started after. Whether the node has room again is not known from here.
+
 ### Q19. Which model an agent worked with is said (built, 10 December)
 
 **What the administrator asked.** "I can't figure out what models the agents use within the flows to fix bugs or make enhancements. I saw that some agents have client-own choice."
