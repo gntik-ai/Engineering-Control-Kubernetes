@@ -83,6 +83,45 @@ CONFIG
 sudo systemctl restart k3s-agent
 ```
 
+### Where the sandbox node keeps its volumes
+
+Each run's workspace and each account's home is a volume of the cluster's local storage,
+which on k3s is a folder under `/var/lib/rancher/k3s/storage` on the node, so on its root
+disk. A run's workspace reaches 13 GB and more, and the cluster ends pods and refuses new
+ones once the root disk is nearly full ("The node was low on resource:
+ephemeral-storage", then "untolerated taint" for pods that wait). On `aibot` the large
+disk is mounted on `/home`, so the folder lives there and is bound back to its old path.
+Nothing in the cluster changes: the storage class, the volumes and their paths stay as
+they are.
+
+Done on the node itself, with no run working (cordon first, and check that `/home` is
+not mounted `noexec`, since runs execute what they build in their workspace):
+
+```bash
+findmnt -no OPTIONS /home
+kubectl cordon aibot
+sudo mkdir -p /home/k3s-storage
+sudo rsync -aHAX --numeric-ids /var/lib/rancher/k3s/storage/ /home/k3s-storage/
+sudo mv /var/lib/rancher/k3s/storage /var/lib/rancher/k3s/storage.old
+sudo mkdir /var/lib/rancher/k3s/storage
+echo '/home/k3s-storage /var/lib/rancher/k3s/storage none bind 0 0' | sudo tee -a /etc/fstab
+sudo mount /var/lib/rancher/k3s/storage
+df -h /var/lib/rancher/k3s/storage
+kubectl uncordon aibot
+```
+
+`df` has to name the large disk. A pod that was running with a volume from that folder
+still holds the old one: restart it, and delete `storage.old` only afterwards. The
+node's condition `DiskPressure` goes back to `False` a few minutes after the disk has
+room (`kubectl describe node aibot`).
+
+Images and each step's `/tmp` stay on the root disk. A volume the platform lets go is
+deleted from the node by a helper pod of the storage provisioner, and a node under disk
+pressure does not take that pod: folders named
+`pvc-..._engineering-control-sandboxes_run-...` that no volume in the namespace answers
+to (`kubectl -n engineering-control-sandboxes get pvc`) are leftovers of such hours and
+can be removed by hand.
+
 ## The GitHub App
 
 The platform acts on GitHub through the organisation's GitHub App "Engineering Control". Its
@@ -2008,7 +2047,9 @@ The Runs page says for each run what it waits for. The usual reasons:
 
 - "Waiting for a place on the sandbox node": the node is full, or it lost its label and
   taint ("The sandbox node"). `kubectl -n engineering-control-sandboxes get pods` shows
-  what is running there.
+  what is running there. When the scheduler's words name an "untolerated taint" and no
+  lack of CPU or memory, the node is low on disk, and a step the cluster ended for
+  it says `node_low_on_disk` ("Where the sandbox node keeps its volumes").
 - No account can be used: every account of the subscription the step needs is limited,
   paused or needs a sign-in. The Accounts page says which, and when a limit ends.
 - As many steps as may run at once are running (`ENGINEERING_SANDBOX_PARALLEL_STEPS`), or
