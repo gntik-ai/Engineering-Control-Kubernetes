@@ -115,7 +115,9 @@ still holds the old one: restart it, and delete `storage.old` only afterwards. T
 node's condition `DiskPressure` goes back to `False` a few minutes after the disk has
 room (`kubectl describe node aibot`).
 
-Images and each step's `/tmp` stay on the root disk. A volume the platform lets go is
+Images and each step's `/tmp` stay on the root disk, and so does whatever else the
+machine keeps there: on `aibot` most of the root disk was Docker's own cache under
+`/var`, which the cluster neither uses nor cleans. A volume the platform lets go is
 deleted from the node by a helper pod of the storage provisioner, and a node under disk
 pressure does not take that pod: folders named
 `pvc-..._engineering-control-sandboxes_run-...` that no volume in the namespace answers
