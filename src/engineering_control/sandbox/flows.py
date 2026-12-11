@@ -184,6 +184,13 @@ def why_no_answer(provider: str, commands: list[dict[str, Any]]) -> str:
     agent = next((c for c in commands if c.get("name") == "agent"), commands[0])
     if agent.get("timed_out"):
         return "it ran out of time"
+    silent = agent.get("silent")
+    if isinstance(silent, dict):
+        minutes = int(silent.get("seconds") or 0) // 60
+        return (
+            f"its client said nothing more for {minutes} minutes after its last command "
+            "and was ended"
+        )
     return _short(deliver.agent_errors(provider, commands)) or "it ended early"
 
 

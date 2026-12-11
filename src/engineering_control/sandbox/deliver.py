@@ -30,6 +30,8 @@ from engineering_control.sandbox.pods import WORKSPACE
 from engineering_control.sandbox.steps import account_setup, client_environment
 from engineering_control.sandbox.workbench import leftovers_source
 
+# How long an agent's client may print nothing, with nothing it started under way.
+AGENT_QUIET_SECONDS: Final = 480
 REPO: Final = f"{WORKSPACE}/repo"
 RUN_DIR: Final = f"{WORKSPACE}/.run"
 CACHE: Final = f"{WORKSPACE}/.cache"
@@ -831,6 +833,10 @@ def _agent(provider: str, generation: int, prompt: str, schema: dict[str, Any]) 
                 "timeout": 3000,
                 "echo": 1_500_000,
                 "allow_failure": True,
+                # The client reports each thing it runs. Silent this long with nothing
+                # under way, it waits for a model that does not answer: on 11 December
+                # three steps sat like that for 16 to 27 minutes, to the end of their time.
+                "quiet": {"seconds": AGENT_QUIET_SECONDS},
             },
             {
                 "name": "answer",

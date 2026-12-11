@@ -11,7 +11,11 @@ The step is described by the JSON in SANDBOX_JOB, written by the platform:
                                                 write a file before the commands run
       "commands": [{"name": "...", "argv": [...], "cwd": "/workspace", "env": {...},
                     "stdin": "...", "timeout": 600, "allow_failure": false,
-                    "echo": 2000000}],          how much of its output is copied to ours
+                    "echo": 2000000,            how much of its output is copied to ours
+                    "quiet": {"seconds": 480}}],
+                                                end a client that says what it does as
+                                                JSON lines once it has printed nothing for
+                                                so long with nothing of its own under way
       "artifacts": [{"name": "bundle", "path": "/workspace/.run/bundle.json",
                      "max_bytes": 3000000}]     a JSON file handed back whole
     }
@@ -56,12 +60,14 @@ def tail(chunks, limit):
     return text[-limit:].decode("utf-8", errors="replace")
 
 
-def pump(stream, sink, chunks, limit, echo):
+def pump(stream, sink, chunks, limit, echo, heard=None):
     """Copy a command's stream to ours as it arrives, up to ``echo`` bytes, and keep its
     end."""
     kept = 0
     echoed = 0
     for line in iter(stream.readline, b""):
+        if heard is not None:
+            heard(line)
         if echoed <= echo:
             sink.buffer.write(line)
             echoed += len(line)
@@ -73,6 +79,75 @@ def pump(stream, sink, chunks, limit, echo):
         while kept > 2 * limit and len(chunks) > 1:
             kept -= len(chunks.pop(0))
     stream.close()
+
+
+class Quiet:
+    """Watches a client that reports what it does as JSON lines, one event a line, with an
+    ``item.started`` and an ``item.completed`` for everything it runs. While something it
+    started is under way, silence is that thing working. Silence with nothing under way
+    is the client waiting for its model; past ``seconds`` of that it is not coming back
+    in the time the step has, and what it has done so far is worth more than the wait."""
+
+    def __init__(self, rule):
+        self.seconds = float(rule["seconds"])
+        self.seen = time.monotonic()
+        self.under_way = set()
+
+    def said(self, line):
+        self.seen = time.monotonic()
+        if not line.startswith(b"{"):
+            return
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return
+        item = event.get("item") if isinstance(event, dict) else None
+        if not isinstance(item, dict) or "id" not in item:
+            return
+        if event.get("type") == "item.started":
+            self.under_way.add(item["id"])
+        elif event.get("type") == "item.completed":
+            self.under_way.discard(item["id"])
+
+    def noise(self, _line):
+        self.seen = time.monotonic()
+
+    def silent(self):
+        return not self.under_way and time.monotonic() - self.seen > self.seconds
+
+
+def what_runs():
+    """The processes of this sandbox and its open connections, in a few lines: what a
+    client that went silent was waiting for is read from here afterwards."""
+    lines = []
+    try:
+        ticks = os.sysconf("SC_CLK_TCK")
+        with open("/proc/uptime", encoding="ascii") as handle:
+            up = float(handle.read().split()[0])
+    except (OSError, ValueError):
+        return "nothing could be read"
+    for name in sorted((n for n in os.listdir("/proc") if n.isdigit()), key=int):
+        try:
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as handle:
+                stat = handle.read()
+            with open(f"/proc/{name}/cmdline", "rb") as handle:
+                words = handle.read().replace(b"\0", b" ").decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        after = stat[stat.rfind(")") + 2 :].split()
+        age = max(0, int(up - int(after[19]) / ticks))
+        lines.append(f"pid {name} parent {after[1]} state {after[0]} for {age}s: {words[:160]}")
+    for table in ("tcp", "tcp6"):
+        try:
+            with open(f"/proc/net/{table}", encoding="ascii") as handle:
+                rows = handle.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            cells = row.split()
+            if len(cells) > 3 and cells[3] == "01":
+                lines.append(f"{table} open {cells[1]} to {cells[2]}")
+    return "\n".join(lines)[:6000]
 
 
 def seed(entries):
@@ -111,12 +186,16 @@ def run(command, environment):
     except OSError as error:
         return {"name": command["name"], "exit_code": 127, "timed_out": False, "seconds": 0.0,
                 "stdout": "", "stderr": f"could not start: {error}"}
+    quiet = Quiet(command["quiet"]) if command.get("quiet") else None
+    echo = command.get("echo", ECHO)
     readers = [
         threading.Thread(
-            target=pump, args=(process.stdout, sys.stdout, out, STDOUT_TAIL, command.get("echo", ECHO))
+            target=pump,
+            args=(process.stdout, sys.stdout, out, STDOUT_TAIL, echo, quiet.said if quiet else None),
         ),
         threading.Thread(
-            target=pump, args=(process.stderr, sys.stderr, err, STDERR_TAIL, command.get("echo", ECHO))
+            target=pump,
+            args=(process.stderr, sys.stderr, err, STDERR_TAIL, echo, quiet.noise if quiet else None),
         ),
     ]
     for reader in readers:
@@ -128,10 +207,28 @@ def run(command, environment):
         except OSError:
             pass
     timed_out = False
-    try:
-        process.wait(timeout=command.get("timeout", 600))
-    except subprocess.TimeoutExpired:
-        timed_out = True
+    silent = None
+    deadline = started + command.get("timeout", 600)
+    while True:
+        left = deadline - time.monotonic()
+        try:
+            process.wait(timeout=max(0.0, left if quiet is None else min(left, 1.0)))
+            break
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                timed_out = True
+                break
+            if quiet is not None and quiet.silent():
+                silent = what_runs()
+                print(
+                    f"sandbox-step: {command['name']} printed nothing for "
+                    f"{int(quiet.seconds)} seconds with nothing of its own under way, and "
+                    f"is ended. What ran in this sandbox at that moment:\n{silent}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                break
+    if timed_out or silent is not None:
         try:
             os.killpg(process.pid, 15)
             process.wait(timeout=10)
@@ -143,7 +240,7 @@ def run(command, environment):
             process.wait()
     for reader in readers:
         reader.join(timeout=10)
-    return {
+    result = {
         "name": command["name"],
         "exit_code": process.returncode,
         "timed_out": timed_out,
@@ -151,6 +248,9 @@ def run(command, environment):
         "stdout": tail(out, STDOUT_TAIL),
         "stderr": tail(err, STDERR_TAIL),
     }
+    if silent is not None:
+        result["silent"] = {"seconds": int(quiet.seconds), "ran": silent}
+    return result
 
 
 def wait_for_way_out(environment):

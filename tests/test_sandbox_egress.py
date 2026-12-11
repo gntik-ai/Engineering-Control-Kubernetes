@@ -387,3 +387,78 @@ def test_a_step_does_not_wait_for_ever_and_one_without_a_way_out_does_not_wait()
         ran = _step(environment)
         assert ran.returncode == 0 and "way out" not in ran.stdout
         assert time.monotonic() - started < 5
+
+
+# --- a client that has gone silent -------------------------------------------------------
+
+_CLIENT = """
+import json, sys, time
+def say(kind, item):
+    event = {"type": kind, "item": {"id": item, "type": "command_execution"}}
+    print(json.dumps(event), flush=True)
+say("item.started", "item_1")
+time.sleep(float(sys.argv[1]))
+say("item.completed", "item_1")
+time.sleep(float(sys.argv[2]))
+print(json.dumps({"type": "turn.completed"}), flush=True)
+"""
+
+
+def _client(working: float, afterwards: float, quiet: dict[str, Any] | None) -> dict[str, Any]:
+    command: dict[str, Any] = {
+        "name": "agent",
+        "argv": [sys.executable, "-c", _CLIENT, str(working), str(afterwards)],
+        "timeout": 30,
+        "allow_failure": True,
+    }
+    if quiet:
+        command["quiet"] = quiet
+    ran = subprocess.run(  # noqa: S603 - the repository's own step runner
+        [sys.executable, str(STEP)],
+        env={"PATH": "/usr/bin:/bin", "SANDBOX_JOB": json.dumps({"commands": [command]})},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert ran.returncode == 0, ran.stderr
+    line = next(row for row in ran.stdout.splitlines() if row.startswith("::sandbox-result::"))
+    (result,) = json.loads(base64.b64decode(line.removeprefix("::sandbox-result::")))["commands"]
+    return {**result, "said": ran.stderr}
+
+
+def test_a_client_silent_with_nothing_under_way_is_ended_before_its_time_is_up() -> None:
+    """11 December: three steps of the ChatGPT client sat silent after their last command,
+    for 16 to 27 minutes, until their 50 minutes were over."""
+    ended = _client(0.2, 25, {"seconds": 2})
+    assert ended["silent"]["seconds"] == 2 and not ended["timed_out"]
+    assert ended["seconds"] < 12 and ended["exit_code"] != 0
+    assert "turn.completed" not in ended["stdout"] and "item.completed" in ended["stdout"]
+    # What ran at that moment is kept, for whoever looks for the cause.
+    assert "state" in ended["silent"]["ran"] and "printed nothing for 2 seconds" in ended["said"]
+
+
+def test_silence_while_the_client_runs_something_of_its_own_is_work() -> None:
+    worked = _client(4, 0.2, {"seconds": 2})
+    assert "silent" not in worked and worked["exit_code"] == 0
+    assert "turn.completed" in worked["stdout"]
+    # Without the rule nothing changes: a command has its time and no more is asked.
+    plain = _client(0.2, 3, None)
+    assert "silent" not in plain and plain["exit_code"] == 0
+
+
+def test_a_client_ended_for_silence_is_said_so_and_its_work_is_kept() -> None:
+    from engineering_control.sandbox import deliver
+    from engineering_control.sandbox.flows import why_no_answer
+
+    job = deliver.implement_job("chatgpt", 1, "Do the work.", "A change")
+    (agent,) = [c for c in job["commands"] if c["name"] == "agent"]
+    assert agent["quiet"] == {"seconds": deliver.AGENT_QUIET_SECONDS} and agent["timeout"] == 3000
+    # Claude's client reports differently and has not been seen to sit silent: no rule.
+    claude = deliver.implement_job("claude", 1, "Do the work.", "A change")
+    assert all("quiet" not in c for c in claude["commands"])
+    ended = {"name": "agent", "exit_code": -15, "timed_out": False, "silent": {"seconds": 480}}
+    assert why_no_answer("chatgpt", [ended]) == (
+        "its client said nothing more for 8 minutes after its last command and was ended"
+    )
+    assert why_no_answer("chatgpt", [{**ended, "timed_out": True}]) == "it ran out of time"
