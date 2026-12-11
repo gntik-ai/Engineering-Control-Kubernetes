@@ -135,7 +135,15 @@ def what_runs():
     measured over a few seconds as well: a client whose model still sends reads bytes
     meanwhile, and one whose connection is dead reads none."""
     lines = []
-    names = [n for n in os.listdir("/proc") if n.isdigit()]
+    # This user's processes: in a sandbox that is all of them, and elsewhere the rest
+    # are none of the step's.
+    names = []
+    for name in os.listdir("/proc"):
+        try:
+            if name.isdigit() and os.stat(f"/proc/{name}").st_uid == os.getuid():
+                names.append(name)
+        except OSError:
+            continue
     before = {name: _carried(name) for name in names}
     time.sleep(WATCH_SECONDS)
     try:
@@ -144,7 +152,7 @@ def what_runs():
             up = float(handle.read().split()[0])
     except (OSError, ValueError):
         return "nothing could be read"
-    for name in sorted((n for n in os.listdir("/proc") if n.isdigit()), key=int):
+    for name in sorted(names, key=int):
         try:
             with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as handle:
                 stat = handle.read()
