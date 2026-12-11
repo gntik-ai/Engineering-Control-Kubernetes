@@ -2316,6 +2316,10 @@ class Runs:
                     "Something is added to a sandbox before a step that runs in one; this "
                     "run failed at a task of the platform's own"
                 )
+            if not first and begins is not None and last is not None:
+                # Nobody named anything, and the way the step failed shows what its
+                # sandbox lacks: the platform adds it first, as it would have by itself.
+                first = provide.first_shown(last.detail, run.data)
             # The time it lay failed is not time it was under way: what its flow allows
             # is counted without it.
             lay = (

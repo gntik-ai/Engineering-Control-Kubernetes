@@ -1624,7 +1624,9 @@ class Toolbox:
             stands = self.runs.taking_up(UUID(run["id"]))
             if not stands["can"]:
                 raise ProjectConflict(str(stands["why_not"]))
-            first = self._first(arguments)
+            first = self._first(arguments) or provide.first_shown(
+                run.get("detail"), run.get("data")
+            )
             self._room(run["project"])
             confirm = self._unsure(arguments)
             if confirm is None and stands["times"] >= TAKEN_UP_AT_MOST:

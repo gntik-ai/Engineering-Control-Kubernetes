@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from engineering_control.sandbox.deliver import MAX_COMMANDS, REPO, TOOLS, commands_of
-from engineering_control.sandbox.pods import HOME, WORKSPACE
+from engineering_control.sandbox.pods import HOME, TMP, WORKSPACE
 
 # Where what is added lives: on the run's volume, so that every later step finds it.
 ROOT: Final = f"{WORKSPACE}/.provided"
@@ -116,6 +116,8 @@ class Provision:
     programs: tuple[str, ...] = ()
     # Added before the project is installed, not after: installing needs it already.
     first: bool = False
+    # How much the /tmp of every later step may hold, where that is what it gives.
+    tmp: str | None = None
 
 
 _BROWSERS: Final = f"{ROOT}/ms-playwright"
@@ -198,6 +200,10 @@ _PYTHON_312: Final = (
     f"ln -sf /usr/local/bin/python3.12 {_PYTHON}/bin/python\n"
     f"{_PYTHON}/bin/python3 --version\n"
 )
+
+# What a step's /tmp may hold once a run was given more room: a build that keeps its
+# target folder there (Rust's is several gigabytes) passes what a step has otherwise.
+ROOMY: Final = "12Gi"
 
 CATALOGUE: Final[dict[str, Provision]] = {
     provision.key: provision
@@ -344,6 +350,21 @@ CATALOGUE: Final[dict[str, Provision]] = {
                 r"\bpython ?3\.12\b[^.;\n]{0,60}"
                 r"\b(unavailable|not available|not installed|is missing|is required|is needed)",
             ),
+        ),
+        Provision(
+            "tmp-room",
+            "More room for temporary files",
+            f"Every later step's /tmp may hold {ROOMY} instead of {TMP}, where the cluster "
+            "ends a step that writes more.",
+            f"Added to this sandbox for this run: /tmp may hold {ROOMY}. An earlier step "
+            f"was ended by the cluster when it had written more than {TMP} there, and its "
+            "work was lost. Remove what a build left under /tmp (a target folder, a copy of "
+            "the workspace) once it is no longer needed, and do not start such a build "
+            "several times at once.",
+            tmp=ROOMY,
+            # What the cluster says when it ends a pod for it. Nothing a command prints:
+            # the step is gone by then, with what it had to say.
+            signs=(r"Usage of EmptyDir volume \"tmp\" exceeds the limit",),
         ),
     )
 }
@@ -549,6 +570,7 @@ def wanted(params: dict[str, Any]) -> list[dict[str, Any]]:
                 "env": dict(provision.env),
                 "path": list(provision.path),
                 "service": provision.service.as_dict() if provision.service else None,
+                **({"tmp": provision.tmp} if provision.tmp else {}),
                 "own": False,
             }
         )
@@ -618,6 +640,7 @@ def kept(entry: dict[str, Any], *, step: str | None) -> dict[str, Any]:
         "service": entry.get("service") or None,
         "own": bool(entry.get("own")),
         **({"of": list(entry["of"])} if entry.get("of") else {}),
+        **({"tmp": str(entry["tmp"])} if entry.get("tmp") else {}),
         "at": step,
     }
 
@@ -683,6 +706,29 @@ def services(data: Any) -> list[dict[str, Any]]:
         if isinstance(service, dict) and service.get("name") and service.get("image"):
             found.setdefault(str(service["name"]), service)
     return list(found.values())
+
+
+def _gibibytes(size: Any) -> int:
+    found = re.fullmatch(r"(\d{1,3})Gi", str(size or ""))
+    return int(found.group(1)) if found else 0
+
+
+def room(data: Any) -> str | None:
+    """How much the /tmp of a step of the run may hold, where the run was given more
+    than a step has otherwise: the most of what it was given."""
+    most = max((_gibibytes(entry.get("tmp")) for entry in _provided(data)), default=0)
+    return f"{most}Gi" if most > _gibibytes(TMP) else None
+
+
+def first_shown(detail: Any, data: Any) -> dict[str, Any] | None:
+    """What a run that failed is given first as it is taken up again, where nobody named
+    anything: what the way its step failed shows that its sandbox lacks, of what the
+    platform adds by itself and the run was not given yet. As the settings of the task
+    that adds it; the project keeps it."""
+    found = [lack["key"] for lack in lacks(shown=str(detail or "")) if not has(data, lack["key"])]
+    if not found or len(_provided(data)) + len(found) > AT_MOST:
+        return None
+    return {"add": ", ".join(found), "keep": True}
 
 
 def told(data: Any) -> list[str]:

@@ -20,6 +20,7 @@ from engineering_control.db.models import (
     ProjectRecord,
     RunEvent,
     SandboxRun,
+    SandboxStep,
     WorkQueue,
     WorkQueueEntry,
 )
@@ -325,6 +326,49 @@ async def test_a_run_is_taken_up_with_what_it_lacked_added_before_the_step_that_
     done = toolbox._perform("take_up_run", asked)
     assert done == {"run": failed["id"], "state": "running", "at": "implement"}
     assert world.run(failed["id"])["steps"][-1]["name"] == "provide-2"
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_run_the_cluster_ended_for_a_full_tmp_is_taken_up_with_more_room(
+    world: Any,  # noqa: F811
+) -> None:
+    # On 11 December a run lay failed twice with what the cluster had said of its step,
+    # and whoever took it up again had to know what to add. Now the way it failed says it.
+    full = 'Usage of EmptyDir volume "tmp" exceeds the limit "4Gi". '
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.detail = full
+        last = session.scalars(
+            select(SandboxStep)
+            .where(SandboxStep.run_id == run_id)
+            .order_by(SandboxStep.position.desc())
+        ).first()
+        last.detail = full
+    toolbox = toolbox_from(world.sessions, None)
+    asked = {"run": failed["id"], "reason": "Its /tmp was full.", "confidence": "high"}
+    intent = toolbox._intent("take_up_run", asked)
+    assert intent.summary.endswith(
+        "where it failed. More room for temporary files is added to its sandbox first."
+    )
+    done = toolbox._perform("take_up_run", asked)
+    assert done == {"run": failed["id"], "state": "running", "at": "implement"}
+    again = world.run(failed["id"])
+    assert again["detail"] == (
+        "Taken up again at implement by the supervisor. provide-1 adds to its sandbox first."
+    )
+    await world.launcher.tick()
+    assert _pod(world) == "provide-1"
+    world.fake.finish(_log([_ran("provide folder")]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "implement"
+    volumes = world.fake.only_pod()["spec"]["volumes"]
+    assert next(v for v in volumes if v["name"] == "tmp")["emptyDir"]["sizeLimit"] == "12Gi"
+    (kept,) = SandboxAdditions(world.sessions).of("falcone-workflow")["kept"]
+    assert kept["key"] == "tmp-room"
     await world.github.aclose()
 
 

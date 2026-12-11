@@ -178,6 +178,92 @@ async def test_an_installation_that_could_not_start_cargo_is_taken_again_with_ru
     await world.github.aclose()
 
 
+FULL = 'Usage of EmptyDir volume "tmp" exceeds the limit "4Gi". '
+ROOM = _log([_ran("provide folder")])
+
+
+def _evict(world: Any) -> None:  # noqa: F811
+    """The cluster ends the step's pod because its /tmp is full: no result is left."""
+    pod = world.fake.only_pod()
+    pod["status"] = {"phase": "Failed", "reason": "Evicted", "message": FULL}
+    world.fake.logs[pod["metadata"]["name"]] = "Compiling falcone-serverless-worker\n"
+
+
+def _tmp(world: Any) -> str:  # noqa: F811
+    volumes = world.fake.only_pod()["spec"]["volumes"]
+    return str(next(v for v in volumes if v["name"] == "tmp")["emptyDir"]["sizeLimit"])
+
+
+def test_more_room_for_temporary_files_is_something_the_platform_adds() -> None:
+    assert [lack["key"] for lack in provide.lacks(shown=FULL)] == ["tmp-room"]
+    # Another volume of the step that is full is not this.
+    other = 'Usage of EmptyDir volume "home" exceeds the limit "2Gi". '
+    assert provide.lacks(shown=other) == []
+    (entry,) = provide.wanted({"add": "tmp-room"})
+    assert entry["commands"] == [] and entry["tmp"] == "12Gi"
+    given = [provide.kept(entry, step="provide-1")]
+    assert provide.room(given) == "12Gi"
+    assert provide.room([]) is None and provide.room({"provided": [{"key": "rust"}]}) is None
+    assert "may hold 12Gi" in provide.told(given)[0]
+    # What a failed step's own words show is what a run is given first as it is taken up.
+    assert provide.first_shown(FULL, {}) == {"add": "tmp-room", "keep": True}
+    assert provide.first_shown(FULL, {"provided": given}) is None
+    assert provide.first_shown(f"Installing the project failed: {NO_CARGO}", {}) == {
+        "add": "rust",
+        "keep": True,
+    }
+    assert provide.first_shown("The implementer could not resolve the issue.", {}) is None
+
+
+@pytest.mark.asyncio
+async def test_a_step_the_cluster_ended_for_a_full_tmp_is_taken_again_with_more_room(
+    world: Any,  # noqa: F811
+) -> None:
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.launcher.tick()
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "install"
+    assert _tmp(world) == "4Gi"
+    _evict(world)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    after = world.run(run["id"])
+    assert after["state"] == "running", after["detail"]
+    assert _pod(world) == "provide-1"
+    lacked = after["steps"][-2]
+    assert (lacked["name"], lacked["outcome"]) == ("install", "lacks")
+    assert FULL.strip() in lacked["detail"]
+    assert "Its sandbox lacks More room for temporary files" in lacked["detail"]
+    (made,) = world.runs.amendments(UUID(run["id"]))["made"]
+    assert "A fixed rule, no model asked" in made["why"]
+    # Nothing is fetched for it: the step that adds it only says so.
+    assert [command["name"] for command in world.job()["commands"]] == ["provide folder"]
+    world.fake.finish(ROOM)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    # The step is taken again, in a pod whose /tmp may hold three times as much.
+    assert _pod(world) == "install"
+    assert _tmp(world) == "12Gi"
+    with world.sessions.begin() as session:
+        project = session.query(ProjectRecord).filter_by(name="falcone-workflow").one()
+        assert commands_of_project(project, {"prepare": []})["additions"] == ["tmp-room"]
+    # Full again, with the room it was given: that is said, and nothing more is added.
+    _evict(world)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    failed = world.run(run["id"])
+    assert failed["state"] == "failed"
+    assert FULL.strip() in failed["detail"]
+    assert "More room for temporary files had been added" in failed["detail"]
+    names = [step["name"] for step in failed["steps"]]
+    assert names == ["prepare", "install", "provide-1", "install"]
+    await world.github.aclose()
+
+
 @pytest.mark.asyncio
 async def test_what_the_supervisor_installs_itself_does_not_wait_and_the_project_keeps_it(
     world: Any,  # noqa: F811

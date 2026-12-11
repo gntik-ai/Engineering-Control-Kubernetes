@@ -432,6 +432,30 @@ class Engine:
 
     # --- what a step lacks ---------------------------------------------------------------
 
+    async def ended_by_cluster(self, item: StepWork, said: str) -> Result | None:
+        """A step the cluster ended before it gave a result, with what the cluster says
+        of it. Where that shows something the platform adds by itself (more room for
+        temporary files, when the step's /tmp was full), it is added and the step is
+        taken again. None otherwise: the step then fails with what the cluster says."""
+        try:
+            ctx = self._context(item)
+        except ValueError:
+            return None
+        if ctx.dry or ctx.node.task == provide.TASK:
+            return None
+        found = provide.lacks(shown=said)
+        lacking = [lack for lack in found if not provide.has(item.run_data, lack["key"])]
+        if lacking:
+            return await self._provide(ctx, Failed("failed", said), lacking)
+        if found:
+            # It was added already, and the cluster says the same: nothing more to add.
+            return _failed(
+                "failed",
+                f"{said.strip()} {provide.titles(found)} had been added to this run's "
+                "sandbox before this step.",
+            )
+        return None
+
     @staticmethod
     def _lacking(
         ctx: Context, concluded: Any, commands: list[dict[str, Any]]

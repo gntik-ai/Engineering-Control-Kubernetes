@@ -960,6 +960,7 @@ class Launcher:
             identity_secret=plan.identity_secret,
             # What the run was given to stand beside its steps.
             services=provide.services(item.run_data),
+            tmp=provide.room(item.run_data),
         )
         await self.cluster.create_pod(manifest)
         await asyncio.to_thread(self.runs.step_started, item.step_id, manifest["metadata"]["name"])
@@ -1014,10 +1015,19 @@ class Launcher:
                     provider=item.provider,
                     said=deliver.agent_model(item.provider, commands),
                 )
-        result = await self.flows[item.run_kind].conclude(item, commands, log)
-        verdict = result.verdict
-        if commands is None and said:
-            verdict = steps.Verdict(False, "failed", said)
+        flow = self.flows[item.run_kind]
+        # A step the cluster ended left no result. What the cluster says of it may show
+        # something the platform adds by itself: then it is added and the step is taken
+        # again, as for a step that said so in its own output.
+        ended = getattr(flow, "ended_by_cluster", None) if commands is None and said else None
+        result = await ended(item, said) if ended is not None else None
+        if result is not None:
+            verdict = result.verdict
+        else:
+            result = await flow.conclude(item, commands, log)
+            verdict = result.verdict
+            if commands is None and said:
+                verdict = steps.Verdict(False, "failed", said)
         last = commands[-1] if commands else {}
         await self._settle(
             item,

@@ -120,6 +120,10 @@ def _way_out(sandboxes: Sandboxes, egress: Egress) -> list[dict[str, str]]:
     ]
 
 
+# How much a step's own /tmp may hold: the cluster ends a step that writes more there.
+TMP: Final = "4Gi"
+
+
 def step_pod(
     sandboxes: Sandboxes,
     *,
@@ -138,12 +142,14 @@ def step_pod(
     browser_grant: str | None = None,
     identity_secret: str | None = None,
     services: list[dict[str, Any]] | None = None,
+    tmp: str | None = None,
 ) -> dict[str, Any]:
     """The pod of one step. ``job`` is what the runner inside executes. It holds no
     credential of an account or of GitHub's that outlives the step: at most a token the
     platform issued for this step alone and takes back when the step ends. ``services``
     are what the run was given to stand beside its steps: each starts before the step,
-    is reached on the pod's own address only, and ends with it."""
+    is reached on the pod's own address only, and ends with it. ``tmp`` is how much the
+    step's own /tmp may hold, where the run was given more than a step has otherwise."""
     labels = {
         **(labels or {}),
         **PART_OF,
@@ -159,7 +165,7 @@ def step_pod(
     ]
     volumes: list[dict[str, Any]] = [
         {"name": "home", "emptyDir": {"sizeLimit": "2Gi"}},
-        {"name": "tmp", "emptyDir": {"sizeLimit": "4Gi"}},
+        {"name": "tmp", "emptyDir": {"sizeLimit": tmp or TMP}},
         {"name": "workspace", "persistentVolumeClaim": {"claimName": workspace}}
         if workspace
         else {"name": "workspace", "emptyDir": {"sizeLimit": "1Gi"}},

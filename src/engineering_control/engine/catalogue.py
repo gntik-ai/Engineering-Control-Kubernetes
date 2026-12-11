@@ -484,7 +484,8 @@ _TASKS: Final = (
         "Add to the sandbox",
         "Add to the run's sandbox what a step found missing, for this run alone: the "
         "sandbox image is not changed. What the platform knows how to add is named "
-        "(playwright-chromium, postgres, redis, rust, go, python312); anything else is commands "
+        "(playwright-chromium, postgres, redis, rust, go, python312, tmp-room); anything else is "
+        "commands "
         "written here, run in the repository's folder with the network open to package "
         "registries, which put what they fetch on the run's own volume. Every later step "
         "is given it. A toolchain the project's own commands start and the image does "
