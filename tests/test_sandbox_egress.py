@@ -432,10 +432,13 @@ def test_a_client_silent_with_nothing_under_way_is_ended_before_its_time_is_up()
     for 16 to 27 minutes, until their 50 minutes were over."""
     ended = _client(0.2, 25, {"seconds": 2})
     assert ended["silent"]["seconds"] == 2 and not ended["timed_out"]
-    assert ended["seconds"] < 12 and ended["exit_code"] != 0
+    assert ended["seconds"] < 15 and ended["exit_code"] != 0
     assert "turn.completed" not in ended["stdout"] and "item.completed" in ended["stdout"]
     # What ran at that moment is kept, for whoever looks for the cause.
     assert "state" in ended["silent"]["ran"] and "printed nothing for 2 seconds" in ended["said"]
+    # Each process is measured for a few seconds: a sleeping client carried nothing.
+    ran = ended["silent"]["ran"]
+    assert ran.count("bytes in 5s") >= 2 and "read 0 and wrote 0 bytes in 5s" in ran
 
 
 def test_silence_while_the_client_runs_something_of_its_own_is_work() -> None:

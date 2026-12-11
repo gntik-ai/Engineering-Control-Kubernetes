@@ -48,6 +48,8 @@ STDOUT_TAIL = 512 * 1024
 STDERR_TAIL = 64 * 1024
 # How long a step waits for its way out before it runs its commands anyway.
 WAY_OUT_SECONDS = 60.0
+# How long the processes of a silent client are measured before it is ended.
+WATCH_SECONDS = 5.0
 
 
 def fail(message):
@@ -116,10 +118,26 @@ class Quiet:
         return not self.under_way and time.monotonic() - self.seen > self.seconds
 
 
+def _carried(name):
+    """The bytes a process has read and written so far, from anything: files, pipes and
+    connections alike."""
+    try:
+        with open(f"/proc/{name}/io", encoding="ascii") as handle:
+            cells = dict(row.split(": ") for row in handle.read().splitlines())
+        return int(cells["rchar"]), int(cells["wchar"])
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def what_runs():
     """The processes of this sandbox and its open connections, in a few lines: what a
-    client that went silent was waiting for is read from here afterwards."""
+    client that went silent was waiting for is read from here afterwards. Each process is
+    measured over a few seconds as well: a client whose model still sends reads bytes
+    meanwhile, and one whose connection is dead reads none."""
     lines = []
+    names = [n for n in os.listdir("/proc") if n.isdigit()]
+    before = {name: _carried(name) for name in names}
+    time.sleep(WATCH_SECONDS)
     try:
         ticks = os.sysconf("SC_CLK_TCK")
         with open("/proc/uptime", encoding="ascii") as handle:
@@ -136,7 +154,15 @@ def what_runs():
             continue
         after = stat[stat.rfind(")") + 2 :].split()
         age = max(0, int(up - int(after[19]) / ticks))
-        lines.append(f"pid {name} parent {after[1]} state {after[0]} for {age}s: {words[:160]}")
+        was, now = before.get(name), _carried(name)
+        moved = (
+            f"read {now[0] - was[0]} and wrote {now[1] - was[1]} bytes in {int(WATCH_SECONDS)}s"
+            if was and now
+            else "bytes not readable"
+        )
+        lines.append(
+            f"pid {name} parent {after[1]} state {after[0]} for {age}s, {moved}: {words[:160]}"
+        )
     for table in ("tcp", "tcp6"):
         try:
             with open(f"/proc/net/{table}", encoding="ascii") as handle:
