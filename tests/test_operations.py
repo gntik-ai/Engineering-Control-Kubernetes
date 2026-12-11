@@ -23,6 +23,7 @@ from engineering_control.supervisor.operations import (
     INSTRUCTIONS,
     MAX_LOOKS,
     NEWS_MINUTES,
+    PLACE_AGAIN,
     STALL_MINUTES,
     Operations,
 )
@@ -265,6 +266,59 @@ def test_a_supervisor_that_cannot_look_leaves_the_incident_to_the_administrator(
     assert site.operations.dispatch() is None
     (entry,) = [e for e in site.toolbox.inbox_entries() if e["kind"] == "incident"]
     assert "could not look at this" in entry["diagnosis"]
+
+
+def test_a_turn_that_found_no_place_on_the_node_is_no_look_and_comes_back(site: Any) -> None:
+    """The night of 11 December: the supervisor's own sandbox found no place, twice, and
+    five incidents stayed with the administrator after the node took pods again."""
+    failed = _failed_run(site)
+    site.operations.watch()
+    turns = []
+    for _ in range(MAX_LOOKS + 1):
+        turn = site.operations.dispatch()
+        assert turn is not None
+        turns.append(turn)
+        _fail(site, str(turn), detail="Waiting for a place on the sandbox node.")
+        site.operations.settle()
+        (incident,) = _incidents(site)
+        # Shown to the administrator, whose node it is, and not counted as a look.
+        assert (incident.state, incident.facts["needs"]) == ("waiting", "administrator")
+        assert incident.facts["looks"] == 0 and "found no place" in incident.diagnosis
+        assert site.operations.dispatch() is None
+        # An hour on, the platform sees whether a turn finds a place now.
+        with site.sessions.begin() as session:
+            run = session.get(SandboxRun, turn)
+            run.finished_at = datetime.now(UTC) - PLACE_AGAIN - timedelta(minutes=1)
+            run.created_at = run.finished_at - timedelta(minutes=30)
+        site.operations.settle()
+        (incident,) = _incidents(site)
+        assert incident.state == "open" and "needs" not in incident.facts
+    # A step that succeeds on the node brings it back at once.
+    turn = site.operations.dispatch()
+    assert turn is not None
+    _fail(site, str(turn), detail="Waiting for a place on the sandbox node.")
+    site.operations.settle()
+    assert _incidents(site)[0].state == "waiting"
+    with site.sessions.begin() as session:
+        step = session.scalar(select(SandboxStep).where(SandboxStep.run_id == UUID(failed)))
+        step.state, step.finished_at = "succeeded", datetime.now(UTC) + timedelta(seconds=5)
+    site.operations.settle()
+    (incident,) = _incidents(site)
+    assert incident.state == "open" and incident.diagnosis is None
+    # A turn that ran and gave no answer is still a look, and two of them the administrator's.
+    for _ in range(MAX_LOOKS):
+        turn = site.operations.dispatch()
+        assert turn is not None
+        site.runs.run_finished(turn, state="failed", outcome="no_answer", detail="No answer.")
+        with site.sessions.begin() as session:
+            for step in session.scalars(select(SandboxStep).where(SandboxStep.run_id == turn)):
+                step.state, step.outcome = "failed", "no_answer"
+        site.operations.settle()
+    (incident,) = _incidents(site)
+    assert (incident.state, incident.facts["needs"]) == ("waiting", "administrator")
+    assert "ended without an answer" in incident.diagnosis
+    site.operations.settle()
+    assert _incidents(site)[0].state == "waiting"
 
 
 # --- what the supervisor may do ----------------------------------------------------------

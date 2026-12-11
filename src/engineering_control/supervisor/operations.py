@@ -52,6 +52,17 @@ INCIDENTS_PER_TURN: Final = 5
 # How often the supervisor is asked about the same incident before it is left to the
 # administrator.
 MAX_LOOKS: Final = 2
+# A turn of the supervisor's whose sandbox found no place on the node: nothing was looked
+# at, so it is no look. The incident is shown to the administrator, whose node it is, and
+# goes back to the supervisor once a step has run on the node again, or after this long
+# to see whether one can.
+NOT_PLACED: Final = ("not_started", "node_low_on_disk")
+PLACE_AGAIN: Final = timedelta(hours=1)
+NO_PLACE: Final = (
+    "The supervisor could not look at this: its turn found no place on the sandbox node. "
+    "It is given to the supervisor again once a step has run there, and tried every hour "
+    "until then."
+)
 OPEN: Final = ("open", "looking", "waiting")
 # What is no trouble: the supervisor is given a turn of its own for it, after the trouble,
 # and nothing of it is put before the administrator while it waits.
@@ -690,6 +701,38 @@ class Operations:
             incident.state = "handled"
             incident.closed_at = datetime.now(UTC)
 
+    @staticmethod
+    def _not_placed(session: Session, turn: SandboxRun) -> bool:
+        """Whether a turn ended because its sandbox found no place on the node: every
+        step of it ended that way, so the supervisor's client never ran."""
+        if turn.state != "failed":
+            return False
+        outcomes = session.scalars(
+            select(SandboxStep.outcome).where(SandboxStep.run_id == turn.id)
+        ).all()
+        return bool(outcomes) and all(outcome in NOT_PLACED for outcome in outcomes)
+
+    def _placed_again(self, session: Session, incident: SupervisorIncident) -> bool:
+        """Whether an incident left to the administrator only because the supervisor's
+        turn found no place goes back to the supervisor: a step has succeeded on the node
+        since that turn ended, or it is time to see whether one can."""
+        turn = session.get(SandboxRun, incident.turn_run_id) if incident.turn_run_id else None
+        if turn is None or not self._not_placed(session, turn):
+            return False
+        since = turn.finished_at or turn.updated_at
+        if since is None:
+            return False
+        if datetime.now(UTC) - _aware(since) >= PLACE_AGAIN:
+            return True
+        return (
+            session.scalar(
+                select(SandboxStep.id)
+                .where(SandboxStep.state == "succeeded", SandboxStep.finished_at > since)
+                .limit(1)
+            )
+            is not None
+        )
+
     def settle(self) -> None:
         """Called by the launcher. Incidents whose turn has ended are closed by what the
         supervisor said, or go back to be looked at again, a limited number of times; and
@@ -704,6 +747,15 @@ class Operations:
                 if incident.state == "waiting":
                     if facts.get("needs") == "decision":
                         self._close(session, incident)
+                    elif facts.get("needs") == "administrator" and self._placed_again(
+                        session, incident
+                    ):
+                        incident.state, incident.diagnosis = "open", None
+                        incident.facts = {
+                            key: value
+                            for key, value in facts.items()
+                            if key not in ("needs", "looks")
+                        }
                     continue
                 turn = (
                     session.get(SandboxRun, incident.turn_run_id) if incident.turn_run_id else None
@@ -732,6 +784,14 @@ class Operations:
                     # Work that still waits is found again at the next look.
                     incident.state, incident.closed_at = "handled", datetime.now(UTC)
                     incident.diagnosis = standing.NO_ANSWER
+                elif turn is not None and self._not_placed(session, turn):
+                    incident.state = "waiting"
+                    incident.facts = {
+                        **facts,
+                        "needs": "administrator",
+                        "looks": max(0, int(facts.get("looks") or 0) - 1),
+                    }
+                    incident.diagnosis = NO_PLACE
                 elif int(facts.get("looks") or 0) >= MAX_LOOKS:
                     incident.state = "waiting"
                     incident.facts = {**facts, "needs": "administrator"}
