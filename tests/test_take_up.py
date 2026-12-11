@@ -372,6 +372,88 @@ async def test_a_run_the_cluster_ended_for_a_full_tmp_is_taken_up_with_more_room
     await world.github.aclose()
 
 
+LOW = (
+    "The node was low on resource: ephemeral-storage. Threshold quantity: 25090482140, "
+    "available: 25737952Ki. Container step was using 228Ki, request is 0, has larger "
+    "consumption of ephemeral-storage. "
+)
+NO_PLACE = (
+    "0/4 nodes are available: 2 node(s) didn't match Pod's node affinity/selector, "
+    "2 node(s) had untolerated taint(s)."
+)
+
+
+@pytest.mark.asyncio
+async def test_a_node_low_on_disk_is_given_back_what_the_platform_keeps_on_it(
+    world: Any,  # noqa: F811
+) -> None:
+    # On 11 December the sandbox node ran low on disk. The cluster ended two steps for
+    # it and placed no third, while the platform kept the volumes of four failed runs
+    # on that same disk for a day.
+    failed = await _failed_at_implement(world)
+    kept = pods.workspace_claim(UUID(failed["id"]))
+    assert kept in world.fake.claims
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.launcher.tick()
+    assert _pod(world) == "prepare"
+    pod = world.fake.only_pod()
+    pod["status"] = {"phase": "Failed", "reason": "Evicted", "message": LOW}
+    await world.launcher.tick()
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("failed", "node_low_on_disk")
+    assert ended["detail"].startswith("The sandbox node ran low on disk")
+    assert "Threshold quantity: 25090482140" in ended["detail"]
+    # Its own volume is not kept, and the one that was kept goes at the next look.
+    assert pods.workspace_claim(UUID(run["id"])) not in world.fake.claims
+    await world.launcher.tick()
+    assert kept not in world.fake.claims
+    with world.sessions() as session:
+        assert session.scalars(select(KeptVolume)).all() == []
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_step_that_finds_no_place_on_the_node_waits_while_the_platform_makes_room(
+    world: Any,  # noqa: F811
+) -> None:
+    failed = await _failed_at_implement(world)
+    kept = pods.workspace_claim(UUID(failed["id"]))
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.launcher.tick()
+    pod = world.fake.only_pod()
+    pod["status"] = {
+        "phase": "Pending",
+        "conditions": [{"type": "PodScheduled", "status": "False", "message": NO_PLACE}],
+    }
+
+    def waited(minutes: int) -> None:
+        with world.sessions.begin() as session:
+            step = session.scalars(
+                select(SandboxStep).where(SandboxStep.run_id == UUID(run["id"]))
+            ).one()
+            step.started_at = datetime.now(UTC) - timedelta(minutes=minutes)
+
+    waited(5)
+    await world.launcher.tick()
+    assert kept in world.fake.claims
+    # Past the time a sandbox is given to start, with every node passed over for a
+    # taint: the kept volumes are let go, and the step waits on instead of failing.
+    waited(11)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert kept not in world.fake.claims
+    assert world.run(run["id"])["state"] == "running"
+    assert _pod(world) == "prepare"
+    # Half an hour without a place is the end of it, as ten minutes were before.
+    waited(31)
+    await world.launcher.tick()
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("failed", "not_started")
+    assert "untolerated taint" in ended["detail"]
+    assert pods.workspace_claim(UUID(run["id"])) not in world.fake.claims
+    await world.github.aclose()
+
+
 @pytest.mark.asyncio
 async def test_a_kept_volume_is_let_go_when_its_time_is_up_and_the_run_says_so(
     world: Any,  # noqa: F811

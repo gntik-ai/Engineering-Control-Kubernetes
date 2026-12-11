@@ -86,6 +86,12 @@ the run up with take_up_run and add, or with commands of your own that install i
 (commands, environment, title). The project keeps it for its next runs. Only when what \
 is needed cannot be fetched from a host the sandbox reaches, say which host the \
 administrator has to let through.
+   - The sandbox node was low on disk (node_low_on_disk, or a step that found no place \
+on the node): nothing of the run's or the project's. The platform lets go the volumes it \
+kept of failed runs by itself. Try the run again once with retry_run, and requeue_item \
+what a queue passed over for it; never pause a project for it. If the next run ends the \
+same way, tell the administrator that the sandbox node needs room, and leave the queues \
+of every project standing until it has.
    - A cause in the project (its tests fail before any change, its repository cannot be \
 checked out): do not try again; say what the administrator has to fix. When a queue will \
 only repeat the failure, pause it with pause_queue; when several runs of the project \

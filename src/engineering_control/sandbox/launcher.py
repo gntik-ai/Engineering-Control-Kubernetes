@@ -89,6 +89,17 @@ WORKSPACE_GIBIBYTES: Final = 10
 PROXY_LOOKUP_SECONDS: Final = 60.0
 WATCH_SECONDS: Final = 20.0
 TRIGGERS_EVERY: Final = 60.0
+# What the cluster says when it ends a pod because the node's disk is nearly full, and for
+# how long after it the platform keeps no volume of a failed run on that disk and waits
+# for a place on the node instead of failing the step that waits.
+LOW_DISK: Final = "low on resource: ephemeral-storage"
+LOW_DISK_SECONDS: Final = 1800
+LOW_DISK_SAID: Final = (
+    "The sandbox node ran low on disk and the cluster ended this step for it: nothing the "
+    "step did is the reason. The platform let go the volumes it kept of failed runs, which "
+    "lie on that disk, and keeps none for half an hour. The run can be tried again; if it "
+    "ends the same way, the node needs room that only the administrator can give it."
+)
 # How often the pull requests of runs that failed after they opened one are looked at.
 LEFT_EVERY: Final = 600.0
 # How much of a running step's output is shown, and how far back the result is looked for.
@@ -206,6 +217,8 @@ class Launcher:
         self.keep_failed_hours = keep_failed_hours
         self.keep_failed_volumes = keep_failed_volumes
         self._volumes_looked = float("-inf")
+        # When the cluster last showed that the sandbox node is low on disk.
+        self._low_disk = float("-inf")
         self._left_looked = float("-inf")
         self._calls: dict[UUID, asyncio.Task[Reply]] = {}
         # The runs whose volume was let go while they wait for something outside.
@@ -980,7 +993,19 @@ class Launcher:
         progress, said = pod_progress(pod)
         if progress == "starting":
             waited = (datetime.now(UTC) - _aware(item.started_at or datetime.now(UTC))).seconds
-            if waited > START_SECONDS:
+            if (
+                START_SECONDS < waited <= LOW_DISK_SECONDS
+                and not self._node_low()
+                and said
+                and "untolerated taint" in said
+                and "Insufficient" not in said
+            ):
+                # The node takes no pod, and the cluster does not say for what. Where it
+                # is its disk, what the platform keeps there is what it can give back:
+                # it does, and the step waits on for a place instead of failing.
+                self._node_is_low()
+                LOG.warning("sandbox_node_takes_no_pod", run=str(item.run_id), step=item.name)
+            if waited > (LOW_DISK_SECONDS if self._node_low() else START_SECONDS):
                 await self.cluster.delete_pod(item.pod_name)
                 await self._fail_step(
                     item, "not_started", said or "The sandbox did not start in time."
@@ -997,8 +1022,34 @@ class Launcher:
         await self.cluster.delete_pod(item.pod_name)
         await self.flows[item.run_kind].ended(item)
 
+    def _node_low(self) -> bool:
+        return asyncio.get_running_loop().time() - self._low_disk < LOW_DISK_SECONDS
+
+    def _node_is_low(self) -> None:
+        """The sandbox node showed that it is low on disk: the kept volumes go at the
+        next look, which is now, and none is kept for a while."""
+        self._low_disk = asyncio.get_running_loop().time()
+        self._volumes_looked = float("-inf")
+
     async def _conclude(self, item: StepWork, log: str, said: str | None) -> None:
         commands = steps.parse_result(log)
+        if commands is None and said and LOW_DISK in said:
+            # Nothing of the step's or the run's doing, and nothing a model is asked
+            # about: the run ends saying what it was, and its volume goes too.
+            self._node_is_low()
+            detail = f"{LOW_DISK_SAID} The cluster says: {' '.join(said.split())[:400]}"
+            await asyncio.to_thread(
+                lambda: self.runs.step_finished(
+                    item.step_id,
+                    state="failed",
+                    outcome="node_low_on_disk",
+                    detail=detail,
+                    log=log[-SHOWN_CHARACTERS:],
+                )
+            )
+            await self._finish(item, state="failed", outcome="node_low_on_disk", detail=detail)
+            LOG.warning("sandbox_node_low_on_disk", run=str(item.run_id), step=item.name)
+            return
         if item.provider and commands:
             used = deliver.agent_usage(item.provider, commands)
             if used is not None:
@@ -1121,7 +1172,12 @@ class Launcher:
         )
         kept = False
         keep = getattr(self.runs, "keep_volume", None)
-        if state == "failed" and keep is not None and self.keep_failed_volumes > 0:
+        if (
+            state == "failed"
+            and keep is not None
+            and self.keep_failed_volumes > 0
+            and not self._node_low()
+        ):
             # What a run that failed had made stays for a while: it can be taken up
             # again at the step it failed at.
             try:
@@ -1266,14 +1322,16 @@ class Launcher:
 
     async def _let_volumes_go(self) -> None:
         """Let go the volumes of failed runs whose time is up, whose run is gone, or that
-        are more than are kept. Looked at once a minute."""
+        are more than are kept: all of them while the node is low on disk. Looked at once
+        a minute."""
         due = getattr(self.runs, "volumes_to_let_go", None)
         now = asyncio.get_running_loop().time()
         if due is None or now - self._volumes_looked < TRIGGERS_EVERY:
             return
         self._volumes_looked = now
         try:
-            claims = await asyncio.to_thread(lambda: due(at_most=self.keep_failed_volumes))
+            at_most = 0 if self._node_low() else self.keep_failed_volumes
+            claims = await asyncio.to_thread(lambda: due(at_most=at_most))
             for claim in claims:
                 await self.cluster.delete_claim(claim)
                 await asyncio.to_thread(self.runs.volume_let_go, claim)
