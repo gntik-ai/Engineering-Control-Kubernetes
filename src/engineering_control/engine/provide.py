@@ -736,6 +736,21 @@ def told(data: Any) -> list[str]:
     return [str(entry["told"]) for entry in _provided(data) if entry.get("told")]
 
 
+def failed_of(entries: list[dict[str, Any]], name: Any) -> str:
+    """Which of what was asked for could not be added, by the name of the command that
+    failed, and that nothing asked for with it was added either: the step adds all of
+    it or none."""
+    found = re.fullmatch(r"provide (\d+)\.\d+", str(name or ""))
+    number = int(found.group(1)) if found else 0
+    if not 1 <= number <= len(entries):
+        return f"{titles(entries)} could not be added to the sandbox"
+    said = f"{entries[number - 1].get('title')} could not be added to the sandbox"
+    others = [entry for index, entry in enumerate(entries, start=1) if index != number]
+    if others:
+        said += f", and so nothing asked for with it was ({titles(others)})"
+    return said
+
+
 def titles(entries: list[dict[str, Any]]) -> str:
     names = [str(entry.get("title")) for entry in entries]
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" and {names[-1]}"

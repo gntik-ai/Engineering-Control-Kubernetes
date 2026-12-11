@@ -720,7 +720,7 @@ class Provide:
         if failed is not None:
             return Failed(
                 "provide_failed",
-                f"{provide.titles(entries)} could not be added to the sandbox: {_tail(failed)}",
+                f"{provide.failed_of(entries, failed.get('name'))}: {_tail(failed)}",
             )
         before = [entry for entry in ctx.data.get("provided") or [] if isinstance(entry, dict)]
         own = sum(1 for entry in before if entry.get("own"))

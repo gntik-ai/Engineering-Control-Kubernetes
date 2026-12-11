@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from engineering_control.dashboard.project_records import ProjectConflict, ProjectNotFound
 from engineering_control.db.models import (
+    ModelLine,
     ProjectConnection,
     ProjectRecord,
     ReviewEvidenceJob,
@@ -407,12 +408,26 @@ class Operations:
             .order_by(SandboxStep.created_at)
             .limit(50)
         ).all()
+        # The line of calls is the administrator's switch: a step that asks a model waits
+        # on purpose while it is being emptied, and its wait is counted from the moment
+        # the line was let go again.
+        line = session.get(ModelLine, 1)
+        emptied = bool(line is not None and line.draining)
+        let_go = _aware(line.since) if line is not None and line.since is not None else None
         found = []
         for run, step in rows:
             if pause_of(run.data) is not None:
                 # Held on purpose: it waits for whoever paused it, not for an account.
                 continue
-            minutes = int((now - _aware(step.created_at)).total_seconds() // 60)
+            since = _aware(step.created_at)
+            if step.provider is not None:
+                if emptied:
+                    continue
+                if let_go is not None and let_go > since:
+                    since = let_go
+            minutes = int((now - since).total_seconds() // 60)
+            if minutes < STALL_MINUTES:
+                continue
             found.append(
                 SupervisorIncident(
                     kind="run_stalled",

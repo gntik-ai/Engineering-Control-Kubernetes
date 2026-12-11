@@ -95,6 +95,23 @@ def test_what_is_added_is_named_or_written_and_never_the_platforms_own_settings(
     assert set(provide.HOSTS) <= set(Settings.model_fields["sandbox_egress_hosts"].default)
 
 
+def test_what_could_not_be_added_is_named_and_not_everything_asked_for_with_it() -> None:
+    entries = provide.wanted({"add": "tmp-room, python312, go, rust"})
+    names = [command["name"] for command in provide.job(entries)["commands"]]
+    go = next(i for i, entry in enumerate(entries, start=1) if entry["key"] == "go")
+    assert f"provide {go}.1" in names
+    said = provide.failed_of(entries, f"provide {go}.1")
+    assert said.startswith("The Go the project asks for could not be added to the sandbox")
+    assert "nothing asked for with it was (More room for temporary files, " in said
+    assert "The Go the project asks for" not in said.split("nothing asked for")[1]
+    # Asked for alone, or a command that is none of theirs: said as before.
+    (alone,) = provide.wanted({"add": "rust"})
+    assert provide.failed_of([alone], "provide 1.1") == (
+        "The Rust toolchain could not be added to the sandbox"
+    )
+    assert provide.failed_of(entries, "provide folder").startswith(provide.titles(entries))
+
+
 def test_every_later_step_is_given_what_the_run_was_given() -> None:
     entries = provide.wanted(
         {"add": "playwright-chromium, postgres", "commands": ["true"], "title": "a tool"}

@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from engineering_control.db.models import (
+    ModelLine,
     SandboxRun,
     SandboxStep,
     SupervisorIncident,
@@ -114,6 +115,36 @@ def test_a_failed_run_is_one_incident_however_often_it_is_seen(site: Any) -> Non
     trial = site.runs.start_account_check(account)
     _fail(site, trial["id"])
     assert site.operations.watch() == 0
+
+
+def test_a_step_that_waits_while_the_line_is_emptied_is_not_stuck(site: Any) -> None:
+    run = site.runs.start_item(site.item_id, toolchain={})
+    long_ago = datetime.now(UTC) - timedelta(minutes=STALL_MINUTES + 30)
+    with site.sessions.begin() as session:
+        step = session.scalar(select(SandboxStep).where(SandboxStep.run_id == UUID(run["id"])))
+        step.created_at, step.provider = long_ago, "chatgpt"
+        step.detail = "The line of calls is being emptied: nothing new is sent."
+        session.merge(ModelLine(id=1, draining=True, since=long_ago))
+    assert site.operations.watch() == 0, "the administrator holds the line: nothing is stuck"
+    # Let go a moment ago: the wait is counted from then, not from when the step was made.
+    with site.sessions.begin() as session:
+        line = session.get(ModelLine, 1)
+        line.draining, line.since = False, datetime.now(UTC) - timedelta(minutes=3)
+    assert site.operations.watch() == 0
+    with site.sessions.begin() as session:
+        session.get(ModelLine, 1).since = datetime.now(UTC) - timedelta(minutes=STALL_MINUTES + 2)
+    assert site.operations.watch() == 1
+    (stalled,) = _incidents(site)
+    assert f"has waited {STALL_MINUTES + 2} minutes to start its step" in stalled.summary
+    # A step that asks no model is not held by the line: its wait is its own.
+    with site.sessions.begin() as session:
+        for incident in session.scalars(select(SupervisorIncident)):
+            session.delete(incident)
+        step = session.scalar(select(SandboxStep).where(SandboxStep.run_id == UUID(run["id"])))
+        step.provider = None
+        line = session.get(ModelLine, 1)
+        line.draining, line.since = True, datetime.now(UTC)
+    assert site.operations.watch() == 1
 
 
 def test_a_step_that_waits_too_long_and_a_queue_that_paused_itself_are_incidents(
