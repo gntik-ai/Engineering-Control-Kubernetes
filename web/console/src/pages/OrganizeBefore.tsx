@@ -8,7 +8,8 @@ import { useWaiting } from './ReviewCounts';
 /**
  * What the checks that came before the two buttons still hold, beside them: changes that
  * wait for approval, what the code says of an Issue's User Story, and the reviews of
- * single records. Each is closed until it is opened, and says how much waits in it.
+ * single records. Each says how much waits in it, and is closed until it is opened or
+ * something waits in it.
  */
 export function OrganizeBefore({ project }: { project: string }) {
   const beside = useWaiting(project).data?.beside;
@@ -37,7 +38,10 @@ export function OrganizeBefore({ project }: { project: string }) {
         </details>
       </Anchor>
       <Anchor id="review-evidence">
-        <details className="rounded-xl border border-border bg-card p-5" open={opened('review-evidence')}>
+        <details
+          className="rounded-xl border border-border bg-card p-5"
+          open={opened('review-evidence') || Boolean(beside?.evidence)}
+        >
           <summary className="cursor-pointer text-base font-semibold text-foreground">
             What the code says
             <span className="text-sm font-normal text-muted-foreground">{waits(beside?.evidence)}</span>
@@ -48,7 +52,10 @@ export function OrganizeBefore({ project }: { project: string }) {
         </details>
       </Anchor>
       <Anchor id="planning-reviews">
-        <details className="rounded-xl border border-border bg-card p-5" open={opened('planning-reviews')}>
+        <details
+          className="rounded-xl border border-border bg-card p-5"
+          open={opened('planning-reviews') || Boolean(beside?.planning)}
+        >
           <summary className="cursor-pointer text-base font-semibold text-foreground">
             Records reviewed as they arrive
             <span className="text-sm font-normal text-muted-foreground">{waits(beside?.planning)}</span>

@@ -1326,6 +1326,36 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 
 **Falcone stood still from the evening of 11 December, and why.** Three Falcone changes were merged that evening (#1314, #1285, #1278) and the last two ended "not deployed" after the two hours the platform waits. Staging's own synchronization in Argo CD has been under way since 20:05 UTC on 11 December and waits for two secrets it creates after everything else (`flows-execution-token`, `platform-function-invocation`). They have no status at all: the cluster's secrets operator has written none. The secrets it already kept, which it reads again every hour, were last read at 18:02 UTC that day. So the operator stopped between 18:02 and 19:02, and every merge since waits behind a synchronization that cannot end. The operator is the administrator's own (namespace `external-secrets`), outside what the platform installs or may read; what stopped it is not known here.
 
+### Q22. The supervisor raises a limit of tokens or of money itself, and what waits under Organize is seen (built 13 December)
+
+**What the administrator said, on 13 December 2026.** "I would like the supervisor to be able to independently take responsibility for increasing the budget if there are token or money limits. I authorize the supervisor to do this." And: "when I go into Organize, nothing comes up."
+
+**What was seen.** Falcone's reviews may cost $15.00 a month and had cost $15.08 by 13 December. From then on every review of the project that asks a model was held: typing a new issue, weighing a bug, sorting, the checks of Organize, the supervisor's question to a specialist. A bug with no type cannot be queued, so the limit held delivery too, and it waited for the administrator to open Reviews, Settings. The notice of it is of the kind that is told to the administrator only; the supervisor was never told, and had no tool for it.
+
+**The limits it raises.** The five that hold a project's reviews: what they may cost a month (`review_dollars`), the tokens they may use in all (`review_tokens`), the most one run of a check uses (`review_run_tokens`), the most one run of Review evidence uses (`evidence_run_tokens`), and what the third model may cost a month (`doubt_dollars`). Two tools: `list_limits` reads how each stands (set to, used, reached, what it holds back, the most one raise may set it to), and `raise_limit` raises one. Both are on for every definition; `raise_limit` acts at once unless the administrator sets it to be confirmed.
+
+**The rules, decided by the platform and not by a model** (`supervisor/limits.py`):
+
+- A limit is raised, never lowered. One the administrator set to nothing is a decision, not a limit that ran out: it is refused.
+- The dollars a month and the tokens in all are raised only when four fifths are used. Not ahead of need.
+- One raise at most doubles a limit. Where a question waits that needs more than that (the tokens in all), it is given what it needs and the same again.
+- Nothing goes beyond what the form under Reviews, Settings takes ($1,000 a month; the most of each number).
+- The supervisor raises the same limit of a project twice within a day by itself. A third time within the day waits for the administrator: a limit doubled twice and reached again was not set too low, something spends. This is the one case that still asks, and it is a constant (`A_DAY`).
+- The raise does not forgive what was spent: the month's sum counts on from where it was.
+
+**How it comes to know.** The standing work reads the project by rule every few minutes. A limit that holds its reviews back is now part of what it reads (`limits_held`), calls for a turn of the supervisor, and is the seventh step of its standing order: read the limits, raise the one that holds work to what the work needs, and say in the report which, from what to what, and what goes on for it. A limit it cannot raise (set to nothing, or at its most) calls for no turn. A limit raised and reached again is a new state of things and calls again. This holds for a project that lets the supervisor work by itself (Q16); in the conversation the two tools are there for every project.
+
+**What is written down.** Every raise is an action in the supervisor's record with its reason and the two values, and the day's digest counts them ("limits of tokens or money raised"). It is undone by setting the number back under Reviews, Settings.
+
+**What this does not give.**
+
+- What was on hold goes on by itself where its worker asks again (typing, weighing a bug, sorting, the reviews of records). A run of a check of Organize that stands as "held" is still resumed on its page by hand.
+- The budget of one run of work (the minutes, tokens and dollars of its flow, which end it as "over budget") is not raised by this. A run that ended so kept nothing to go on with, and the delivery flows carry no limit of tokens or dollars; none of the last 50 runs ended that way. More minutes or rounds for a run than its flow gives still ask the administrator (Q7).
+- How many runs may be under way at once or start in a day (Queue, budgets) are counts of runs, set by the administrator and empty today. They stay theirs.
+- A subscription's own limits at its provider, and the credit of an API account, are outside the platform.
+
+**Organize showed nothing while six reviews waited.** Engineering Control has no Epics and no User Stories, and six of its issues (the drafts the supervisor wrote about the process) each had a review that asked a question. The list of what waits was not read for a project without a plan: it said only "make its first plan", so the count beside Organize was zero and every panel said "nothing waits". The panel the reviews are in, "Records reviewed as they arrive", stayed closed even when opened from the inbox, because the notice led to the top of the page. Now: a review that asks or failed is counted whether the project has a plan or not; the panel opens by itself when something waits in it, as "Changes to approve" already did, and so does "What the code says"; and the notice in the inbox leads to the panel itself.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |

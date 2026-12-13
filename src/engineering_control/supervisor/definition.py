@@ -729,6 +729,59 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         modes=MODES,
     ),
     Tool(
+        "list_limits",
+        "read",
+        "Read a project's limits of tokens and money",
+        "The limits of tokens and of money of a project's reviews (typing an issue, "
+        "weighing a bug, sorting, the checks of Organize, what the code says): what each "
+        "is set to, what was used where that is counted, whether it is reached, what it "
+        "holds back right now (holds), the most one raise may set it to (most; none, "
+        "with why_not, where it is not yours to raise now), and how often you raised it "
+        "within a day. No model is called.",
+        _schema({"project": _PROJECT}, ("project",)),
+    ),
+    Tool(
+        "raise_limit",
+        "operate",
+        "Raise a limit of tokens or of money",
+        "Raise one limit of tokens or of money of a project's reviews, where it holds "
+        "work back. The administrator gave you this on 13 December 2026: you raise it "
+        "yourself and answer for it. It holds at once, and your record says what the "
+        "limit was, what it is and why. ``limit`` names it, as list_limits gives it: "
+        "review_dollars (what the reviews may cost a month), review_tokens (the tokens "
+        "they may use in all), review_run_tokens (the most one run of a check uses), "
+        "evidence_run_tokens (the most one run of Review evidence uses), doubt_dollars "
+        "(what the third model may cost a month). ``to`` is the new value: more than it "
+        "is now, and at most what list_limits gives as most. One raise at most doubles a "
+        "limit; the dollars a month and the tokens in all are raised only when four "
+        "fifths of them are used; a limit the administrator set to nothing is theirs. "
+        "You raise the same limit of a project twice within a day by yourself: a third "
+        "time within the day waits for the administrator, because a limit that is "
+        "reached again so soon was not set too low, something spends. Raise by what the "
+        "work that waits needs, and say in the reason what is held and what the raise "
+        "lets go on. What was on hold goes on by itself as its worker asks again; a run "
+        "of a check that stands as held is resumed on its page.",
+        _schema(
+            {
+                "project": _PROJECT,
+                "limit": {
+                    "type": "string",
+                    "enum": [
+                        "review_dollars",
+                        "review_tokens",
+                        "review_run_tokens",
+                        "evidence_run_tokens",
+                        "doubt_dollars",
+                    ],
+                },
+                "to": {"type": "number", "exclusiveMinimum": 0},
+                "reason": _REASON,
+            },
+            ("project", "limit", "to", "reason"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
         "cancel_run",
         "operate",
         "Stop a run",

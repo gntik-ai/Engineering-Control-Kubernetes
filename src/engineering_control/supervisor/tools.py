@@ -80,7 +80,7 @@ from engineering_control.github_app import GitHubApp, GitHubAppError
 from engineering_control.sandbox.deliver import ROUNDS_CEILING, rounds_of, toolchain_for
 from engineering_control.sandbox.queues import Queues
 from engineering_control.sandbox.runs import Runs, pause_of
-from engineering_control.supervisor import advice, queue_making
+from engineering_control.supervisor import advice, limits, queue_making
 from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.definition import TOOLS
 from engineering_control.supervisor.following import Following
@@ -892,6 +892,14 @@ class Toolbox:
                 }
                 for record in self.projects.active()
             ]
+        if name == "list_limits":
+            with self.sessions() as db:
+                about = active_project(db, str(arguments.get("project") or ""))
+                return {
+                    "project": about.name,
+                    "limits": limits.shown(db, about),
+                    "you_raise_one_limit_within_a_day": limits.A_DAY,
+                }
         if name == "get_project":
             project = str(arguments.get("project") or "")
             sections = self.sections.of_project(project)
@@ -1698,6 +1706,30 @@ class Toolbox:
                 project=project,
                 confirm=confirm,
             )
+        if name == limits.TOOL:
+            key = str(arguments.get("limit") or "")
+            with self.sessions() as db:
+                about = active_project(db, str(project or ""))
+                found = limits.one(db, about, key)
+                # Refused here where it cannot be, before anyone is asked.
+                value = limits.wanted(found, arguments.get("to"))
+                times = limits.raised_lately(db, about, key, datetime.now(UTC))
+                shown_as = about.display_name
+                named = about.name
+            limit = limits.LIMITS[key]
+            return Intent(
+                f"Raise a limit of {shown_as} ({limit.what.rstrip('.')}) from "
+                f"{limits.said(limit, found['set_to'])} to {limits.said(limit, value)}: "
+                f"{_words(arguments.get('reason'), 240)}",
+                project=named,
+                confirm=(
+                    f"The supervisor raised this limit {times} times within a day "
+                    "already. Reached again so soon, it was not set too low: something "
+                    "spends, and a further raise is yours to decide."
+                    if times >= limits.A_DAY
+                    else None
+                ),
+            )
         if name == "resume_project":
             project = str(arguments.get("project") or "")
             record = next((r for r in self.projects.active() if r.name == project), None)
@@ -2116,6 +2148,13 @@ class Toolbox:
                 by="supervisor",
             )
             return {"project": paused["project"], "paused": True}
+        if name == limits.TOOL:
+            return limits.raise_to(
+                self.sessions,
+                str(arguments["project"]),
+                str(arguments["limit"]),
+                arguments.get("to"),
+            )
         if name == "resume_project":
             resumed = self.projects.resume(str(arguments["project"]))
             return {"project": resumed["project"], "paused": False}

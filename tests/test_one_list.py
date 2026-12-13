@@ -198,3 +198,38 @@ def test_doubt_that_decides_nothing_is_listed_apart_and_is_no_step(
         assert links["says"] not in said and found["doubt:story_epic"]["says"] in said
     finally:
         client.close()
+
+
+def test_a_review_that_asks_waits_also_where_the_project_has_no_plan(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        with repo.sessions.begin() as db:
+            pid = db.scalars(select(ProjectRecord.id).where(ProjectRecord.name == "falcone")).one()
+            for title in ("A process issue", "Another"):
+                db.add(
+                    PlanningReview(
+                        project_id=pid,
+                        kind="issues",
+                        record_id=uuid4(),
+                        title=title,
+                        scope="record",
+                        status="needs_input",
+                    )
+                )
+        found = listed(client)
+        assert found["planned"] is False
+        by_key = {row["key"]: row for row in found["rows"]}
+        # It has no plan yet, and says so; what asks a question waits all the same.
+        assert by_key["discovery"]["group"] == "start"
+        asking = by_key["planning:asking"]
+        assert (asking["group"], asking["count"], asking["view"], asking["anchor"]) == (
+            "decide",
+            2,
+            "organize",
+            "planning-reviews",
+        )
+        waiting = client.get(BASE + "reviews/waiting").json()
+        assert waiting["beside"]["planning"] == 2
+        assert waiting["organize"] == 2
+    finally:
+        client.close()

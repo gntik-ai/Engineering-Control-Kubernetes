@@ -843,6 +843,10 @@ class NeedsYou:
                     "Until then there is nothing to organize.",
                 )
             ]
+            # The review a record gets as it arrives needs no plan: where one asks a
+            # question or failed, that waits for the administrator all the same.
+            with self.sessions() as db:
+                rows.extend(_planning_reviews(db, active_project(db, name)))
         else:
             # The batches bring the records of the links in step first, so that every
             # number below counts the plan as it is.

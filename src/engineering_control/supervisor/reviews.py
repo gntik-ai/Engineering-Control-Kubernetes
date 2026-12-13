@@ -56,8 +56,9 @@ def destination(project: str, action: str) -> str:
     path = {
         "execution": "queue",
         "connections": "settings/connections",
-        "automatic": "reviews/planning",
-        "evidence": "reviews/related-work",
+        # The panel of Organize the review is in, not the top of the page.
+        "automatic": "reviews/organize#planning-reviews",
+        "evidence": "reviews/organize#review-evidence",
         "supervisor": "supervisor",
     }.get(action, "reviews/discovery")
     return f"/console/workspace/{project}/{path}"

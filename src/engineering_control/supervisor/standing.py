@@ -56,6 +56,7 @@ from engineering_control.engine.library import plan_for_item
 from engineering_control.flow_library import WORK_KINDS
 from engineering_control.sandbox.queues import UNDER_WAY, Budgets
 from engineering_control.sandbox.runs import is_produced, pause_of
+from engineering_control.supervisor import limits
 from engineering_control.supervisor.by_rule import plan_record
 
 KIND: Final = "standing_work"
@@ -145,6 +146,13 @@ begun).
 you gave): one you skipped because it is done on the branch is closed (close_issue), naming \
 the merged pull request that did it. One you skipped for another reason stays open: say in \
 a line what it waits for.
+7. Limits of tokens or of money that hold the project's reviews back ("limits_held", each \
+with what it says): the administrator gave you these to raise by yourself, on 13 December \
+2026, and you answer for it. Read how the limits stand (list_limits) and raise the one that \
+holds work (raise_limit), to what the work that waits needs and at most what one raise \
+gives. Say in your report which limit you raised, from what to what, and what goes on for \
+it. Where a raise waits for the administrator (the third within a day), say what spends, \
+as far as the reviews say it (list_reviews).
 Where "room" names a reason, the budgets leave no room: start nothing, and do the rest. \
 You never approve, publish, merge or deploy; the platform merges what is green.
 Then close the incident with conclude_incident: what you did, one line each, and what is \
@@ -533,6 +541,8 @@ def survey(db: Session, project: ProjectRecord, now: datetime | None = None) -> 
         **_issues(db, project, held),
         **_skipped(db, project),
         "connected": connected(db, project),
+        # The limits of tokens or of money that hold the project's reviews back now.
+        "limits_held": limits.held(db, project),
     }
 
 
@@ -583,6 +593,11 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
         reasons.append(f"{found['enhancements_ready_count']} enhancement(s) are ready")
     if found.get("skipped_open_count"):
         reasons.append(f"{found['skipped_open_count']} issue(s) it skipped are open on GitHub")
+    # A limit it cannot raise (set to nothing, or at the most the form takes) calls for
+    # nothing: that one is the administrator's.
+    raisable = [held for held in found.get("limits_held") or [] if held.get("most") is not None]
+    if raisable:
+        reasons.append(f"{len(raisable)} limit(s) of tokens or money hold its reviews back")
     return reasons
 
 
@@ -608,6 +623,12 @@ def signature(found: dict[str, Any]) -> str:
         told["skipped"] = found["skipped_open_count"]
     if found.get("project_paused"):
         told["project_paused"] = True
+    if found.get("limits_held"):
+        # With what each is set to: a limit that was raised and is reached again is
+        # another state of things.
+        told["limits"] = sorted(
+            f"{held['limit']}:{held['set_to']}" for held in found["limits_held"]
+        )
     return hashlib.sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:24]
 
 
@@ -775,6 +796,7 @@ SAYS: Final = {
     "skip_item": "items skipped",
     "add_run_note": "notes for a run",
     "amend_run": "runs changed",
+    "raise_limit": "limits of tokens or money raised",
     "cancel_run": "runs stopped",
     "pause_queue": "queues paused",
     "propose_items": "proposals of items",

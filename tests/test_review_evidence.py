@@ -324,7 +324,7 @@ def test_project_hold_and_interrupted_provider_do_not_retry(tmp_path: Path) -> N
                 db.add(incident)
         (entry,) = [e for e in repo.operations.inbox() if e["kind"] == "incident"]
         assert entry["detail"] == "Review related work in falcone: held"
-        assert entry["url"] == "/console/workspace/falcone/reviews/related-work"
+        assert entry["url"] == "/console/workspace/falcone/reviews/organize#review-evidence"
         assert entry["reason"].startswith("The project's review tokens are used up: 1 are left")
         # Nothing is tried while the project has no room, also where it is resumed by hand.
         assert review_evidence.next_job(repo.sessions) is None
