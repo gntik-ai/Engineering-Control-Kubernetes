@@ -883,7 +883,13 @@ class Operations:
                         "queue_id": (incident.facts or {}).get("queue_id"),
                         "diagnosis": incident.diagnosis,
                         # A review that needs a look: where it is, and why it stands.
-                        "url": (incident.facts or {}).get("url")
+                        # Where it is is worked out now, so that a notice written
+                        # before a page was moved still leads to the review.
+                        "url": (
+                            destination(project.name, str((incident.facts or {})["action"]))
+                            if project is not None and (incident.facts or {}).get("action")
+                            else (incident.facts or {}).get("url")
+                        )
                         if incident.kind == "review_attention"
                         else None,
                         "reason": (incident.facts or {}).get("why"),
