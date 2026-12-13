@@ -137,6 +137,38 @@ def test_no_more_than_three_heavy_calls_work_at_once() -> None:
     assert most == 3
 
 
+def test_one_project_does_not_take_every_turn() -> None:
+    import asyncio
+
+    lane = memory.Lane(at_once=3)
+    ended: list[str] = []
+    working: dict[str, int] = {"big": 0, "small": 0}
+    most = {"big": 0, "all": 0}
+
+    async def heavy(project: str) -> None:
+        async with lane.turn(f"/api/dashboard/projects/{project}/needs-you"):
+            working[project] += 1
+            most["big"] = max(most["big"], working["big"])
+            most["all"] = max(most["all"], sum(working.values()))
+            await asyncio.sleep(0.02)
+            working[project] -= 1
+            ended.append(project)
+
+    async def all_of_them() -> None:
+        calls = [asyncio.create_task(heavy("big")) for _ in range(8)]
+        # The large project's calls are all asked before the small one's.
+        await asyncio.sleep(0.005)
+        calls.append(asyncio.create_task(heavy("small")))
+        await asyncio.gather(*calls)
+
+    asyncio.run(all_of_them())
+    # The small project's call did not wait behind the eight: a turn was left for it.
+    assert ended.index("small") <= 2, ended
+    assert (most["big"], most["all"]) == (2, 3)
+    # Nothing is kept of a project once none of its calls is under way.
+    assert lane._own == {}  # noqa: SLF001
+
+
 def test_a_heavy_call_waits_its_turn_and_a_light_one_does_not(
     tmp_path: Path, monkeypatch: Any
 ) -> None:

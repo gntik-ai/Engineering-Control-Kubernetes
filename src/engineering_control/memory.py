@@ -9,8 +9,10 @@ the kernel and says it in the log when it moves, and after an API call that it g
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
+from collections.abc import AsyncIterator
 from typing import Final
 
 import structlog
@@ -136,6 +138,12 @@ HEAVY: Final = (
 )
 # How many of them work at once; the others wait their turn, holding nothing.
 AT_ONCE: Final = 3
+# How many of those turns one project takes. Seen on 13 December 2026: the page of a small
+# project, whose calls each answer in a fifth of a second, stayed grey for ten seconds
+# and more, because three reads of a large project (five to sixteen seconds each) held
+# every turn. One turn is always left for the others.
+OF_ONE_PROJECT: Final = 2
+_PROJECT: Final = re.compile(r"/api/dashboard/projects/([^/]+)/")
 
 
 def _pattern(route: str) -> re.Pattern[str]:
@@ -152,6 +160,8 @@ class Lane:
         self.patterns = [_pattern(route) for route in routes]
         self.at_once = at_once or AT_ONCE
         self._turns: asyncio.Semaphore | None = None
+        # The turns of each project that has a heavy call under way or waiting.
+        self._own: dict[str, tuple[asyncio.Semaphore, int]] = {}
 
     def heavy(self, method: str, path: str) -> bool:
         asked = f"{method.upper()} {path.rstrip('/')}"
@@ -163,3 +173,30 @@ class Lane:
         if self._turns is None:
             self._turns = asyncio.Semaphore(self.at_once)
         return self._turns
+
+    @contextlib.asynccontextmanager
+    async def turn(self, path: str) -> AsyncIterator[None]:
+        """A heavy call's turn: among the calls of its own project first, then among
+        all of them. A project that asks much waits on itself, and leaves a turn to the
+        others."""
+        named = _PROJECT.match(path)
+        if named is None:
+            async with self.turns:
+                yield
+            return
+        project = named.group(1)
+        own, calls = self._own.get(project) or (
+            asyncio.Semaphore(max(1, min(OF_ONE_PROJECT, self.at_once - 1))),
+            0,
+        )
+        self._own[project] = (own, calls + 1)
+        try:
+            async with own, self.turns:
+                yield
+        finally:
+            own, calls = self._own[project]
+            if calls <= 1:
+                # Nothing of the project is under way or waits: it is not kept.
+                del self._own[project]
+            else:
+                self._own[project] = (own, calls - 1)

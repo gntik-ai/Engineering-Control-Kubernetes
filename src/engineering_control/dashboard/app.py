@@ -805,14 +805,15 @@ def create_app(
     @app.middleware("http")
     async def memory_of_calls(request: Request, call_next: Any) -> Response:
         """The heavy calls of the API work a few at a time, so that several of them
-        side by side cannot take the process past its memory. An API call after which
+        side by side cannot take the process past its memory, and one project takes
+        not all of the turns. An API call after which
         the process holds much more memory, or that took or waited long, is named in
         the log, by its route and not its address."""
         if not request.url.path.startswith("/api/"):
             return cast(Response, await call_next(request))
         asked = time.monotonic()
         heavy = lane.heavy(request.method, request.url.path)
-        async with lane.turns if heavy else contextlib.nullcontext():
+        async with lane.turn(request.url.path) if heavy else contextlib.nullcontext():
             before, started = memory.resident(), time.monotonic()
             response = cast(Response, await call_next(request))
         route = request.scope.get("route")
