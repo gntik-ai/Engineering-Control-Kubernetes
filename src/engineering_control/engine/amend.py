@@ -199,6 +199,20 @@ def back_to(document: Document, step: str | None) -> Node:
     return node
 
 
+def reached(document: Document, standing: set[str]) -> set[str]:
+    """The tasks a run can still come to from where it stands: what follows the tasks
+    named, by any of their outcomes, as far as the flow leads."""
+    found: set[str] = set()
+    todo = [name for name in standing if name]
+    while todo:
+        node = document.node(todo.pop())
+        for target in node.next.values() if node is not None else ():
+            if target and target not in found:
+                found.add(str(target))
+                todo.append(str(target))
+    return found
+
+
 _EFFORTS: Final = ("default", "low", "medium", "high", "xhigh", "max")
 
 

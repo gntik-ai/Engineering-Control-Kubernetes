@@ -8,7 +8,9 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from sqlalchemy import select
 
+from engineering_control.db.models import SandboxRun, SandboxStep
 from engineering_control.engine import amend, parts, validate
 from engineering_control.engine.builtin import BUILTIN
 from engineering_control.engine.document import parse
@@ -267,6 +269,33 @@ async def test_a_run_of_each_type_takes_a_note_a_setting_and_a_passed_step(stage
         assert of[task]["settings"]["minutes"] == 15 and of["prepare"]["next"] is True
         kinds = [event.kind for event in _feed(stage, run_id)]
         assert kinds.count("amended") == 2
+
+
+async def test_a_run_at_the_platforms_own_task_is_not_sent_back_unseen(world: Any) -> None:  # noqa: F811
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    run_id = UUID(run["id"])
+    # As a run stands while GitHub's checks are waited for: its steps have all ended.
+    with world.sessions.begin() as session:
+        for step in session.scalars(select(SandboxStep).where(SandboxStep.run_id == run_id)):
+            step.state = "succeeded"
+        row = session.get(SandboxRun, run_id)
+        row.data = {**(row.data or {}), "at": "checks"}
+    # Accepted, it would never begin, and the pull request would be merged all the same.
+    with pytest.raises(Exception, match="Refused by the rule stands: the run stands at checks"):
+        world.runs.amend(run_id, kind="back", step="review", value={}, by="supervisor", why=WHY)
+    assert not world.run(run["id"])["data"].get("send_back")
+    assert world.runs.amendments(run_id)["made"] == []
+    # A note for a step the run cannot come to again is told to nobody.
+    with pytest.raises(Exception, match="cannot come to review again from where it stands"):
+        world.runs.add_note(
+            run_id, text="Read the migration twice.", by="supervisor", step="review"
+        )
+    # One for the step that reads a repair, should a check fail, is kept.
+    kept = world.runs.add_note(
+        run_id, text="Read the migration twice.", by="supervisor", step="reread"
+    )
+    assert kept["step"] == "reread"
+    await world.github.aclose()
 
 
 def _feed(world: Any, run_id: UUID) -> list[Any]:  # noqa: F811

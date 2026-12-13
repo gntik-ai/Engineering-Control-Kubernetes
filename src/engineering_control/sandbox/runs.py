@@ -2475,6 +2475,26 @@ class Runs:
                 raise ProjectConflict(
                     f"{NOTES_WAITING} notes wait for the run's steps already: take one back"
                 )
+            named = (str(step).strip()[:40] or None) if step else None
+            started = self._started_with(session, run) if named else None
+            if named and started is not None:
+                # A note for a step the run cannot come to again would be told to
+                # nobody: it is refused, not kept unseen.
+                made = self._amendments(session, run_id)
+                current = amend.apply(started, [_note_row(row) for row in made])
+                running, pending = self._under_way(session, run)
+                sent = {
+                    str(row.step) for row in made if row.kind == amend.BACK and row.used_at is None
+                }
+                to_come = pending | sent | amend.reached(current, running | pending | sent)
+                # Between two steps nothing says where the run stands: the note is kept.
+                stood = bool(running | pending)
+                if stood and current.node(named) is not None and named not in to_come:
+                    stands = ", ".join(sorted(running | pending))
+                    raise ProjectConflict(
+                        f"The run cannot come to {named} again from where it stands "
+                        f"({stands}): the note would be told to no step"
+                    )
             about = session.scalar(
                 select(func.max(SandboxStep.position)).where(
                     SandboxStep.run_id == run_id, SandboxStep.started_at.is_not(None)
@@ -2483,7 +2503,7 @@ class Runs:
             note = RunAmendment(
                 run_id=run_id,
                 kind="note",
-                step=(str(step).strip()[:40] or None) if step else None,
+                step=named,
                 about=about,
                 text=said,
                 by=by[:16],
@@ -2723,6 +2743,18 @@ class Runs:
                 node = amend.back_to(current, name)
                 if any(row.kind == amend.BACK and row.used_at is None for row in made):
                     raise ProjectConflict("The run is sent back already: take that back first")
+                at = str(data.get("at") or "")
+                if at and not pending and running <= {at}:
+                    # A run goes back as one of its steps ends. At a task of the
+                    # platform's own none is to end: it would be accepted, never begin,
+                    # and the run would go on (to the merge, from the checks) all the same.
+                    raise amend.Refused(
+                        "stands",
+                        f"the run stands at {at}, a task of the platform's own, and no "
+                        "step of it is under way or next. A run is sent back as a step "
+                        f"of it ends, and none is to end before {at} goes on: it would "
+                        "not go back. Only a pause holds the run where it stands.",
+                    )
                 name = node.id
             else:
                 if name in running:
