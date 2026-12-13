@@ -1360,6 +1360,8 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 
 **Read on live after the deployment (13 December, 10:15 UTC).** Engineering Control's Organize says "Records reviewed as they arrive · 6 wait for you", with the panel open and the six reviews in it, and the menu shows 6 beside Organize. Its reads took between half a second and under four, opened straight after a page of Falcone. The supervisor's settings hold the two tools, both on and acting at once. The notices written before this still carried the page's former address; the inbox now works out where a review is when it is read (built 13 December, with the next deployment).
 
+**The first raise, on live (13 December, 10:28 UTC).** The standing work gave the supervisor a turn for Falcone at 10:27:32 with the reason "1 limit(s) of tokens or money hold its reviews back". Within the minute it raised what Falcone's reviews may cost a month from $15.00 to $20.00, not to the $30.00 one raise allows, and gave as its reason what was spent ($15.08) and the review that had stood since 01:01 UTC. The project's reviews are no longer held. Nobody was asked.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
