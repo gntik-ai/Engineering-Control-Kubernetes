@@ -856,6 +856,25 @@ def test_the_ready_issues_no_turn_has_read_are_given_first(site: Any) -> None:  
         left = standing.survey(db, db.get_one(ProjectRecord, project_id), now)
     assert left["enhancements_ready_count"] == 30 and left["enhancements_unread_count"] == 0
     assert standing.calls_for(left, now) == []
+    # What was left under another standing order is read anew, ten minutes after the
+    # last turn: what could not run then may run now.
+    with site.sessions.begin() as db:
+        for incident in db.scalars(
+            select(SupervisorIncident).where(SupervisorIncident.kind == standing.KIND)
+        ):
+            incident.facts = {**incident.facts, "order": "an earlier one"}
+    with site.sessions() as db:
+        anew = standing.survey(db, db.get_one(ProjectRecord, project_id), now)
+    assert anew["enhancements_unread_count"] == 30
+    site.operations.watch(now + timedelta(minutes=96))
+    assert len(_standing(site)) == 4
+    with site.sessions.begin() as db:
+        for incident in db.scalars(
+            select(SupervisorIncident).where(SupervisorIncident.kind == standing.KIND)
+        ):
+            if incident.facts.get("order") == standing.ORDER:
+                db.delete(incident)
+    assert "merged when its checks are green like every other" in standing.INSTRUCTIONS
     # A day after, they are put before it again.
     site.operations.watch(now + timedelta(hours=25))
     assert sorted(incident.facts["unread"] for incident in _standing(site)) == [6, 18, 30, 30]

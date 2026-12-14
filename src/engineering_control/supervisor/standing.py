@@ -81,6 +81,10 @@ LIGHT: Final = (defer(BacklogItem.description), defer(BacklogItem.classification
 BUG_FLOW: Final = "fix-bug"
 IN_NO_SECTION: Final = "are in no section"
 ARE_READY: Final = "enhancement(s) are ready"
+# Which standing order a turn read its ready issues under. What a turn left under another
+# order is read again: what could not run then may run now. Changed whenever the order
+# says something else about which issues can run.
+ORDER: Final = "2026-12-14.r3"
 NO_ANSWER: Final = "The supervisor's turn for this ended without an answer."
 
 # Why a project that the supervisor paused itself calls for a turn: nothing of it moves
@@ -146,7 +150,13 @@ begun). You are given a few of the ready ones at a time, first the ones no turn 
 given within the last day ("enhancements_unread_count" says how many of those there are in \
 all). Queue the ones of the listed that can run as they are written. Where none can, make \
 no queue and say for each in a line what it waits for: the platform gives you the next ones \
-in a turn that follows this one, so what is listed is never the whole of what is ready.
+in a turn that follows this one, so what is listed is never the whole of what is ready. \
+An issue rated R3, or one whose text asks for a second reviewer or for an operator's \
+approval before the merge, runs and is merged when its checks are green like every other: \
+the administrator decided so on 14 December 2026 (everything is installed on staging, with \
+no users), whatever an approach you remembered says. That rating or that sentence is no \
+reason to leave an issue out, and no question for the administrator any more. Where a step \
+of its run could stop at that sentence, tell it the decision beforehand (add_run_note).
 6. Issues you skipped that are still open on GitHub ("skipped_open", each with the reason \
 you gave): one you skipped because it is done on the branch is closed (close_issue), naming \
 the merged pull request that did it. One you skipped for another reason stays open: say in \
@@ -356,7 +366,8 @@ def given_lately(
     if apart is not None:
         query = query.where(SupervisorIncident.id != apart)
     for facts in db.scalars(query):
-        found.update(str(value) for value in (facts or {}).get("listed") or [])
+        if (facts or {}).get("order") == ORDER:
+            found.update(str(value) for value in facts.get("listed") or [])
     return found
 
 
@@ -729,7 +740,11 @@ class Standing:
                 if isinstance(before, int) and 0 < unsorted < before:
                     going += [reason for reason in reasons if reason.endswith(IN_NO_SECTION)]
                 before = kept.get("unread")
-                if isinstance(before, int) and 0 < unread < before:
+                if unread and (
+                    (isinstance(before, int) and unread < before)
+                    # The order says something else now about what can run.
+                    or (before is not None and kept.get("order") != ORDER)
+                ):
                     going += [reason for reason in reasons if reason.endswith(ARE_READY)]
                 reasons = going
             if not reasons:
@@ -762,6 +777,7 @@ class Standing:
                         **(
                             {
                                 "unread": unread,
+                                "order": ORDER,
                                 "listed": [entry["item"] for entry in read["enhancements_ready"]],
                             }
                             if any(reason.endswith(ARE_READY) for reason in reasons)
