@@ -539,6 +539,12 @@ async def test_a_version_is_written_only_over_an_older_one_that_the_file_names(
     ) in ended["detail"]
     assert hub.file_writes == [] and hub.dispatched == [], "what is built is not built again"
 
+    # Read on live on 14 December: Rust and Go were asked for before taking it up. The
+    # run stands at a task of the platform's own: there is no sandbox to add them to.
+    with pytest.raises(ProjectInvalid, match="in no sandbox. Take it up again without"):
+        world.runs.take_up(UUID(run["id"]), by="administrator", first={"add": "rust, go"})
+    assert world.run(run["id"])["state"] == "failed"
+
     # What staging would install is not from before what was built: nothing is written.
     hub.files[key] = VALUES
     hub.holding.clear()

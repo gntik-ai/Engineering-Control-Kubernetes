@@ -2299,8 +2299,9 @@ class Runs:
         the task that follows its pull request, whatever step failed after it."""
         if first and at_pull_request:
             raise ProjectInvalid(
-                "Something is added to a sandbox before a step that runs in one; at its "
-                "pull request the run begins with a task of the platform's own"
+                "Nothing can be added to a sandbox there: at its pull request the run "
+                "begins with a task the platform carries out itself, in no sandbox. Take "
+                "it up again without additions."
             )
         if first:
             try:
@@ -2340,8 +2341,10 @@ class Runs:
                 begins = None
             if first and begins is None:
                 raise ProjectInvalid(
-                    "Something is added to a sandbox before a step that runs in one; this "
-                    "run failed at a task of the platform's own"
+                    f"Nothing can be added to a sandbox there: the run stopped at "
+                    f"{stands['at'] or 'a task of the platform'}, which the platform "
+                    "carries out itself, in no sandbox. Take it up again without "
+                    "additions; what a later step lacks is added when that step shows it."
                 )
             if not first and begins is not None and last is not None:
                 # Nobody named anything, and the way the step failed shows what its
