@@ -1039,3 +1039,27 @@ async def test_the_tasks_work_on_a_real_repository_through_the_real_workbench(
             bench.stop()
     assert len(started) == 1, "one workbench for the run"
     await world.github.aclose()
+
+
+def test_what_a_run_was_given_is_written_where_the_workbench_lets_a_job_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read on live on 14 December: every step of falcone-serverless's bug flow that the
+    workbench carries out ended "without a result" since the run's additions put their
+    folders on the search path in the step's home, which the workbench refused to write."""
+    import importlib
+
+    from engineering_control.engine import provide
+    from engineering_control.sandbox import pods
+    from engineering_control.sandbox.bench import server
+
+    monkeypatch.delenv("BENCH_WRITABLE", raising=False)
+    fresh = importlib.reload(server)
+    try:
+        assert f"{pods.HOME}/" in fresh.WRITABLE
+        given = {"provided": [{"key": "rust", "path": ["/workspace/.provided/rust/cargo/bin"]}]}
+        job = provide.equip({"commands": [{"name": "c", "argv": ["true"]}]}, given)
+        written = [entry["path"] for entry in job["files"]]
+        assert written and all(path.startswith(fresh.WRITABLE) for path in written)
+    finally:
+        importlib.reload(server)

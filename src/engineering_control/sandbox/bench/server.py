@@ -42,9 +42,14 @@ SWEEP = os.environ.get("BENCH_SWEEP", "") == "1"
 KEPT_JOBS = 40
 KEPT_OUTPUT = 6 * 1024 * 1024
 MAX_BODY = 8 * 1024 * 1024
-# Where a job may have files written before it runs.
+# Where a job may have files written before it runs: the pod's own empty volumes, and
+# the run's folders of the platform's. The step's home is one of those volumes: what a
+# run was given puts its folders on the search path there, for login shells.
 WRITABLE = tuple(
-    os.environ.get("BENCH_WRITABLE", "/tmp/:/workspace/.run/:/workspace/.cache/").split(":")  # noqa: S108
+    os.environ.get(
+        "BENCH_WRITABLE",
+        "/tmp/:/workspace/.run/:/workspace/.cache/:/home/agent/",  # noqa: S108
+    ).split(":")
 )
 
 
