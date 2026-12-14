@@ -161,6 +161,10 @@ def test_kubectl_is_something_the_platform_adds_checked_against_its_release() ->
         f"https://dl.k8s.io/release/{provide.KUBECTL_VERSION}/bin/linux/$arch/kubectl"
         in (script[2])
     )
+    # With a sign-in the step says whether the cluster answers and what the account may
+    # do; without one it says so and is done all the same.
+    assert "kubectl auth can-i create pods" in script[2] and "|| true" in script[2]
+    assert "has no sign-in to a cluster" in script[2]
     # Nothing is used that does not have the sum written here.
     assert script[2].count("sha256sum --check --status") == 2
     assert all(len(sum_) == 64 for sum_ in provide._KUBECTL_SUMS.values())

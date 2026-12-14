@@ -227,6 +227,18 @@ _KUBECTL_FETCH: Final = (
     f"  mv {_KUBECTL}/bin/kubectl.part {_KUBECTL}/bin/kubectl\n"
     "fi\n"
     f"{_KUBECTL}/bin/kubectl version --client\n"
+    # Where the sandbox was given a sign-in, say at once whether the cluster answers and
+    # what the account may do there: a later step that fails then has not to be guessed at.
+    'if [ -n "${KUBECONFIG:-}" ] && [ -f "$KUBECONFIG" ]; then\n'
+    f"  {_KUBECTL}/bin/kubectl version --request-timeout=20s "
+    '|| echo "The cluster\'s API did not answer this sandbox." >&2\n'
+    f'  echo "May create pods in its namespace: '
+    f'$({_KUBECTL}/bin/kubectl auth can-i create pods --request-timeout=20s 2>&1 || true)"\n'
+    f'  echo "May create namespaces: '
+    f'$({_KUBECTL}/bin/kubectl auth can-i create namespaces --request-timeout=20s 2>&1 || true)"\n'
+    "else\n"
+    '  echo "This sandbox has no sign-in to a cluster (KUBECONFIG is not set)."\n'
+    "fi\n"
 )
 
 # What a step's /tmp may hold once a run was given more room: a build that keeps its
