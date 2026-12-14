@@ -8,7 +8,9 @@ metadata:
   name: engineering-control
   namespace: argocd
 spec:
-  description: Engineering Control platform. Its own repository and its own namespaces only.
+  description: >-
+    Engineering Control platform. Its own repository, its own namespaces, and the one
+    namespace its sandboxes were given to work in.
   sourceRepos:
     - git@github.com:gntik-ai/Engineering-Control-Kubernetes.git
   destinations:
