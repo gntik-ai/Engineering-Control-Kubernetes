@@ -69,11 +69,15 @@ GATEWAY_LABEL: Final = {"engineering-control/gateway": "client"}
 # What the sandbox of a project that works in a namespace of the cluster carries: the
 # namespace's rules let it reach the cluster's API (deploy/sandboxes/cluster-access.yaml).
 CLUSTER_LABEL: Final = {"engineering-control/cluster": "api"}
-# Where such a sandbox finds its sign-in to the cluster, and where the cluster mounts
-# what the sign-in names: the account's token, renewed by the kubelet, and the
-# certificate the API is checked against.
+# Where such a sandbox finds its sign-in to the cluster, and where what the sign-in names
+# is put: the account's token, renewed by the kubelet, and the certificate the API is
+# checked against. Not where the cluster puts them by itself (/var/run/secrets): software
+# that must never run with an identity looks there and refuses, rightly, to start; a
+# project's own tests of that refusal would fail in every run (falcone-serverless's
+# compiler did, 14 December).
 KUBECONFIG: Final = f"{HOME}/kubeconfig"
-_MOUNTED: Final = "/var/run/secrets/kubernetes.io/serviceaccount"
+CLUSTER_FILES: Final = "/etc/engineering-control/cluster"
+CLUSTER_VOLUME: Final = "cluster-access"
 
 
 def cluster_account(namespace: str) -> str:
@@ -110,11 +114,11 @@ class ClusterAccess:
                         "name": "cluster",
                         "cluster": {
                             "server": self.server,
-                            "certificate-authority": f"{_MOUNTED}/ca.crt",
+                            "certificate-authority": f"{CLUSTER_FILES}/ca.crt",
                         },
                     }
                 ],
-                "users": [{"name": "sandbox", "user": {"tokenFile": f"{_MOUNTED}/token"}}],
+                "users": [{"name": "sandbox", "user": {"tokenFile": f"{CLUSTER_FILES}/token"}}],
                 "contexts": [
                     {
                         "name": self.namespace,
@@ -146,6 +150,25 @@ class ClusterAccess:
             **job,
             "commands": commands,
             "files": [*files, {"path": KUBECONFIG, "content": self.kubeconfig()}],
+        }
+
+    def volume(self) -> dict[str, Any]:
+        """The token of the namespace's account and the cluster's certificate, as the
+        cluster would mount them by itself, but for the step alone and where it says."""
+        return {
+            "name": CLUSTER_VOLUME,
+            "projected": {
+                "defaultMode": 0o440,
+                "sources": [
+                    {"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}},
+                    {
+                        "configMap": {
+                            "name": "kube-root-ca.crt",
+                            "items": [{"key": "ca.crt", "path": "ca.crt"}],
+                        }
+                    },
+                ],
+            },
         }
 
     def environment(self) -> list[dict[str, str]]:
@@ -299,6 +322,9 @@ def step_pod(
                     "persistentVolumeClaim": {"claimName": account.home_claim},
                 }
             )
+    if cluster is not None:
+        mounts.append({"name": CLUSTER_VOLUME, "mountPath": CLUSTER_FILES, "readOnly": True})
+        volumes.append(cluster.volume())
     beside = [_beside(service, volumes) for service in services or []]
     return {
         "apiVersion": "v1",
@@ -314,9 +340,10 @@ def step_pod(
             "terminationGracePeriodSeconds": 10,
             # No identity towards the cluster, and no list of the cluster's services:
             # but for a project that works in a namespace of the cluster, whose sandboxes
-            # are that namespace's account and nothing more.
+            # are that namespace's account and nothing more. Its token is never mounted
+            # by the cluster itself: the step is given it where its sign-in names it.
             "serviceAccountName": cluster.account if cluster else sandboxes.service_account,
-            "automountServiceAccountToken": cluster is not None,
+            "automountServiceAccountToken": False,
             "enableServiceLinks": False,
             # Only on the node reserved for sandboxes, which nothing else may use.
             "nodeSelector": {NODE_LABEL: "true"},

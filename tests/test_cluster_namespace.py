@@ -69,9 +69,9 @@ def test_a_sandbox_has_no_identity_towards_the_cluster_unless_its_project_was_gi
     assert "files" not in json.loads(_env(plain)["SANDBOX_JOB"])
 
     given = _step(cluster=ACCESS)
-    # The account of that namespace, with its token mounted by the cluster itself.
+    # The account of that namespace. Its token is not mounted by the cluster itself.
     assert given["spec"]["serviceAccountName"] == "namespace-in-falcone-staging"
-    assert given["spec"]["automountServiceAccountToken"] is True
+    assert given["spec"]["automountServiceAccountToken"] is False
     # What the namespace's rule for the network selects it by, beside the way out.
     assert given["metadata"]["labels"]["engineering-control/cluster"] == "api"
     assert given["metadata"]["labels"]["engineering-control/egress"] == "internet"
@@ -93,15 +93,45 @@ def test_the_sign_in_names_files_and_one_namespace_and_holds_no_secret() -> None
     (cluster,) = config["clusters"]
     assert cluster["cluster"] == {
         "server": "https://10.43.0.1:443",
-        "certificate-authority": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+        "certificate-authority": "/etc/engineering-control/cluster/ca.crt",
     }
     (user,) = config["users"]
-    assert user["user"] == {"tokenFile": "/var/run/secrets/kubernetes.io/serviceaccount/token"}
+    assert user["user"] == {"tokenFile": "/etc/engineering-control/cluster/token"}
     (context,) = config["contexts"]
     assert context["context"]["namespace"] == STAGING
     assert config["current-context"] == context["name"] == STAGING
     # The job's own commands are as they were.
     assert job["commands"] == [{"name": "tests", "argv": ["cargo", "test"]}]
+
+
+def test_the_token_is_given_to_the_step_alone_and_nowhere_under_var_run_secrets() -> None:
+    """Read on live on 14 December: falcone-serverless's compiler refuses to start where
+    an identity of the cluster is mounted (/var/run/secrets, /run/secrets), and its own
+    test of that refusal failed in every run of the project's signed-in sandboxes."""
+    pod = _step(
+        cluster=ACCESS, services=[{"name": "postgres", "image": "postgres:16", "port": 5432}]
+    )
+    spec = pod["spec"]
+    assert spec["automountServiceAccountToken"] is False
+    (volume,) = [v for v in spec["volumes"] if v["name"] == pods.CLUSTER_VOLUME]
+    sources = volume["projected"]["sources"]
+    assert sources[0] == {"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}}
+    assert sources[1]["configMap"]["name"] == "kube-root-ca.crt"
+    step, *_ = spec["containers"]
+    (mount,) = [m for m in step["volumeMounts"] if m["name"] == pods.CLUSTER_VOLUME]
+    assert mount == {"name": pods.CLUSTER_VOLUME, "mountPath": pods.CLUSTER_FILES, "readOnly": True}
+    every = [*spec["containers"], *spec.get("initContainers", [])]
+    paths = [m["mountPath"] for c in every for m in c.get("volumeMounts", [])]
+    assert not [p for p in paths if p.startswith(("/var/run/secrets", "/run/secrets"))]
+    # The service beside the step is not given the token.
+    for service in spec.get("initContainers", []):
+        assert pods.CLUSTER_VOLUME not in [m["name"] for m in service.get("volumeMounts", [])]
+    # The sign-in names what is mounted.
+    config = yaml.safe_load(json.loads(_env(pod)["SANDBOX_JOB"])["files"][0]["content"])
+    named = config["users"][0]["user"]["tokenFile"]
+    assert named == f"{mount['mountPath']}/token"
+    # A sandbox given no namespace has no such volume.
+    assert pods.CLUSTER_VOLUME not in [v["name"] for v in _step()["spec"]["volumes"]]
 
 
 def test_a_command_that_reaches_the_gateway_directly_reaches_the_api_the_same_way() -> None:
@@ -247,7 +277,8 @@ async def test_the_sandboxes_of_its_runs_work_there_from_the_next_step_on(
     await world.launcher.tick()
     pod = world.fake.only_pod()
     assert pod["spec"]["serviceAccountName"] == "namespace-in-falcone-staging"
-    assert pod["spec"]["automountServiceAccountToken"] is True
+    assert pod["spec"]["automountServiceAccountToken"] is False
+    assert pods.CLUSTER_VOLUME in [v["name"] for v in pod["spec"]["volumes"]]
     assert pod["metadata"]["labels"]["engineering-control/cluster"] == "api"
     assert _env(pod)["KUBECONFIG"] == "/home/agent/kubeconfig"
     job = world.job()
