@@ -1362,7 +1362,7 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 
 **The first raise, on live (13 December, 10:28 UTC).** The standing work gave the supervisor a turn for Falcone at 10:27:32 with the reason "1 limit(s) of tokens or money hold its reviews back". Within the minute it raised what Falcone's reviews may cost a month from $15.00 to $20.00, not to the $30.00 one raise allows, and gave as its reason what was spent ($15.08) and the review that had stood since 01:01 UTC. The project's reviews are no longer held. Nobody was asked.
 
-### Q23. The campaigns go on: a queue with nothing left finishes, and the supervisor is given the ready issues it has not read (built 14 December)
+### Q23. The campaigns go on: a queue with nothing left finishes, and the supervisor is given the ready issues it has not read (built and deployed, 14 December, 06:58 UTC)
 
 **What the administrator said, 14 December:** "continue with falcone, falcone-serverless and falcone-workflow issues campaigns".
 
@@ -1381,6 +1381,8 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 - **The instruction says so.** Step 5 of the standing order tells the supervisor that what is listed is never the whole of what is ready, to queue the ones that can run as written, and where none can, to say for each what it waits for.
 
 **What this does not decide.** Whether an issue can run is still the supervisor's reading of its text. What it named as the administrator's on 13 and 14 December stays theirs: a cluster for the sandbox of falcone-serverless; whether Falcone's issues rated R3, whose texts ask for a second reviewer and an operator's approval before the merge, are merged when their checks are green; where Falcone's contract tests may live; and the third raise within a day of Falcone's review money, which the daily review of project connections spends.
+
+**Read on live after the deployment (14 December, 06:57 to 07:03 UTC).** The two queues that stood finished at the launcher's first pass. In the same minute a turn was opened for each project, with what the supervisor had not been told before: 659 enhancements ready in Falcone, 153 in falcone-serverless, 249 in falcone-workflow, twelve of them written down for each turn. Falcone's turn read its twelve and made no queue: nine are rated R3, the others lack a predecessor or a place for their test; the next twelve follow.
 
 **Checks.** `tests/test_queues.py::test_a_queue_whose_last_items_failed_finishes`, `tests/test_standing.py::test_the_ready_issues_no_turn_has_read_are_given_first`, `tests/test_standing.py::test_a_paused_queue_with_nothing_to_go_on_with_holds_no_other_work_back`.
 
