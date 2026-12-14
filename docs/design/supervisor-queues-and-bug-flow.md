@@ -1388,7 +1388,7 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 
 **Checks.** `tests/test_queues.py::test_a_queue_whose_last_items_failed_finishes`, `tests/test_standing.py::test_the_ready_issues_no_turn_has_read_are_given_first`, `tests/test_standing.py::test_a_paused_queue_with_nothing_to_go_on_with_holds_no_other_work_back`.
 
-### Q24. A project's sandboxes work in a namespace of the cluster (built, 14 December)
+### Q24. A project's sandboxes work in a namespace of the cluster (built and deployed, 14 December)
 
 **Asked on 14 December.** "About falcone-serverless and falcone-workflow, use the same namespace used in falcone. Better if you can test integration between falcone and those two projects." And, the same morning: raise the supervisor's turns within an hour.
 
@@ -1411,6 +1411,13 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 **What it does not do.** It creates no namespace and gives no right outside the one. It builds and pushes no image: the tests of falcone-serverless that need an image of the worker in a registry still need one from the project's own publishing. It does not change the two projects' rules or their tests' harness (`FS_TEST_NAMESPACE` must be an `fs-test-*` name today): those are changes in their repositories, which their runs make. `falcone-charts` is still no project of the platform.
 
 **Checks.** `tests/test_cluster_namespace.py`: a sandbox has no identity unless its project was given one; the sign-in names files and one namespace; a command that reaches the gateway directly reaches the API the same way; what the account may do is in one file; kubectl is checked against its release; the administrator names the namespace of those offered, with the password; the next step's sandbox works there; the supervisor is told and reads anew. `tests/test_standing.py`: the supervisor takes up again what it set aside.
+
+**Deployed on 14 December, 08:27 UTC** (image `9eae5255`). The sandboxes' application was synchronized first (the account, the binding in `in-falcone-staging` and the network rule were created), and the Argo CD project was given `in-falcone-staging` as a destination. The namespace was then set on falcone-serverless and falcone-workflow from the console, with the password; both keep kubectl.
+
+**Read on live.**
+
+- The review steps of the two runs that were under way (falcone-serverless #140, falcone-workflow #107) started after the release as the account `namespace-in-falcone-staging`, with the token mounted, the label `engineering-control/cluster: api`, `KUBECONFIG=/home/agent/kubeconfig` and the API's address in `NO_PROXY`. The implement step of Falcone's run, started in the same minute, is the account `sandbox` with no token and no label: a project that was given nothing gets nothing.
+- The supervisor's first turn under the new order took up again, with `reopen_item`, the two issues of falcone-workflow it had set aside for the lack of a cluster: #81 ("`pnpm run test` needs real PostgreSQL and a cluster namespace and the sandbox had neither") and #74 ("no kubectl and no access to in-falcone-staging"). Both held at once.
 
 ## Order, and what each phase needs from the administrator
 
