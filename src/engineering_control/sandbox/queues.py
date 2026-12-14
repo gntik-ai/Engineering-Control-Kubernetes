@@ -805,8 +805,10 @@ class Queues:
                     continue
                 concluded = True
             if queue.state != "running":
+                # A paused queue that holds nothing to go on with has finished: it cannot
+                # be resumed, and standing paused it kept the next queue from being made.
                 if (
-                    concluded
+                    entries
                     and queue.state == "paused"
                     and all(e.state not in ("waiting", "running") for e in entries)
                 ):
@@ -827,10 +829,14 @@ class Queues:
                 if entry.state in ("done", "failed")
                 and _since(self._ended_at(session, entry), since)
             ]
+            running = sum(1 for entry in entries if entry.state == "running")
+            waiting = [entry for entry in entries if entry.state == "waiting"]
             if (
                 concluded
                 and len(ended) >= FAILURES_IN_A_ROW
                 and all(entry.state == "failed" for entry in ended[-FAILURES_IN_A_ROW:])
+                # Where they were its last, there is nothing to hold back: it finishes.
+                and (waiting or running)
             ):
                 queue.state = "paused"
                 queue.pause_reason = (
@@ -838,8 +844,6 @@ class Queues:
                     "resume the queue."
                 )
                 return 0
-            running = sum(1 for entry in entries if entry.state == "running")
-            waiting = [entry for entry in entries if entry.state == "waiting"]
             if not waiting and not running:
                 queue.state = "finished"
                 queue.finished_at = datetime.now(UTC)

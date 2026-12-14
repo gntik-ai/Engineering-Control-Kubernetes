@@ -782,6 +782,109 @@ def test_sorting_goes_on_turn_after_turn_while_it_gets_somewhere(site: Any) -> N
     assert len(_standing(site)) == 3
 
 
+def test_the_ready_issues_no_turn_has_read_are_given_first(site: Any) -> None:  # noqa: F811
+    """On 13 December a turn for falcone-serverless read the twelve oldest of the 153
+    enhancements that were ready, found each waiting for something, and made no queue;
+    the next turn was given the same twelve, and the campaign stood."""
+    project_id = _project(site)
+    with site.sessions.begin() as db:
+        first = db.get_one(BacklogItem, site.item_id)
+        first.issue_labels, first.issue_state = ["enhancement"], "open"
+        for number in range(300, 329):
+            db.add(
+                BacklogItem(
+                    project_id=project_id,
+                    section_id=first.section_id,
+                    title=f"Change request {number}",
+                    source="github",
+                    state="accepted",
+                    issue_number=number,
+                    issue_state="open",
+                    issue_labels=["enhancement"],
+                )
+            )
+    _let(site, work_unasked=True)
+    now = datetime.now(UTC)
+
+    def ends(at: datetime) -> None:
+        with site.sessions.begin() as db:
+            for open_one in db.scalars(
+                select(SupervisorIncident).where(
+                    SupervisorIncident.kind == standing.KIND,
+                    SupervisorIncident.state == "open",
+                )
+            ):
+                open_one.state, open_one.created_at = "handled", at
+
+    site.operations.watch(now)
+    (one,) = _standing(site)
+    assert one.facts["reasons"] == ["30 enhancement(s) are ready"]
+    assert one.facts["unread"] == 30 and len(one.facts["listed"]) == standing.LISTED
+    with site.sessions() as db:
+        project = db.get_one(ProjectRecord, project_id)
+        # The turn is given the ones that were written down for it, not the ones after.
+        given = standing.survey(db, project, now, apart=one.id)
+        after = standing.survey(db, project, now)
+    assert [entry["item"] for entry in given["enhancements_ready"]] == one.facts["listed"]
+    assert given["enhancements_unread_count"] == 30 and after["enhancements_unread_count"] == 18
+    assert not {entry["item"] for entry in after["enhancements_ready"]} & set(one.facts["listed"])
+    ends(now)
+
+    # It made no queue: the next twelve follow ten minutes after, and not sooner.
+    site.operations.watch(now + timedelta(minutes=6))
+    assert len(_standing(site)) == 1
+    site.operations.watch(now + timedelta(minutes=12))
+    one, two = _standing(site)
+    assert two.facts["reasons"] == ["30 enhancement(s) are ready"] and two.facts["unread"] == 18
+    assert not set(two.facts["listed"]) & set(one.facts["listed"])
+    ends(now + timedelta(minutes=12))
+    site.operations.watch(now + timedelta(minutes=24))
+    assert len(_standing(site)) == 3
+    ends(now + timedelta(minutes=24))
+    three = _standing(site)[-1]
+    assert three.facts["unread"] == 6
+    # The six it had not read stand first; the list is filled with ones it had.
+    read_before = set(one.facts["listed"]) | set(two.facts["listed"])
+    assert not set(three.facts["listed"][:6]) & read_before
+    assert set(three.facts["listed"][6:]) <= read_before
+
+    # Every one was read and left: nothing calls for a turn, the next hour's neither.
+    site.operations.watch(now + timedelta(minutes=36))
+    site.operations.watch(now + timedelta(minutes=90))
+    assert len(_standing(site)) == 3
+    with site.sessions() as db:
+        left = standing.survey(db, db.get_one(ProjectRecord, project_id), now)
+    assert left["enhancements_ready_count"] == 30 and left["enhancements_unread_count"] == 0
+    assert standing.calls_for(left, now) == []
+    # A day after, they are put before it again.
+    site.operations.watch(now + timedelta(hours=25))
+    assert sorted(incident.facts["unread"] for incident in _standing(site)) == [6, 18, 30, 30]
+
+
+def test_a_paused_queue_with_nothing_to_go_on_with_holds_no_other_work_back(site: Any) -> None:  # noqa: F811
+    with site.sessions.begin() as db:
+        item = db.get_one(BacklogItem, site.item_id)
+        item.issue_labels, item.issue_state = ["enhancement"], "open"
+    now = datetime.now(UTC)
+    with site.sessions() as db:
+        read = standing.survey(db, db.get_one(ProjectRecord, _project(site)), now)
+    stands = {
+        "queue": "q",
+        "name": "Enhancements, 13 December (4)",
+        "kind": "enhancements",
+        "state": "paused",
+        "made_by": "supervisor",
+        "waiting": 0,
+        "running": 0,
+        "failed": 2,
+        "paused_because": "2 items in a row failed.",
+    }
+    assert standing.calls_for({**read, "queues": [stands]}, now) == ["1 enhancement(s) are ready"]
+    assert standing.calls_for({**read, "queues": [{**stands, "waiting": 1}]}, now) == [
+        "1 queue(s) stand"
+    ]
+
+
 def test_by_rule_a_closed_issue_is_kept_where_its_labels_or_its_type_say(site: Any) -> None:  # noqa: F811
     from engineering_control.dashboard.backlog_items import (
         KEPT_AS_CLOSED_BUG,

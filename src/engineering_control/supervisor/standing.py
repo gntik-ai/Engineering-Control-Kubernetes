@@ -80,6 +80,7 @@ SORT_EVERY: Final = timedelta(minutes=10)
 LIGHT: Final = (defer(BacklogItem.description), defer(BacklogItem.classification_reason))
 BUG_FLOW: Final = "fix-bug"
 IN_NO_SECTION: Final = "are in no section"
+ARE_READY: Final = "enhancement(s) are ready"
 NO_ANSWER: Final = "The supervisor's turn for this ended without an answer."
 
 # Why a project that the supervisor paused itself calls for a turn: nothing of it moves
@@ -141,7 +142,11 @@ and no bug waits that you queue in this turn: make a queue of at most five and s
 bug whose fix failed and that waits for the administrator does not hold the other work back. \
 Put first what other work depends on, and what a connection ties to work of another project \
 ("connected": work the other project has done or has under way comes before work it has not \
-begun).
+begun). You are given a few of the ready ones at a time, first the ones no turn of yours was \
+given within the last day ("enhancements_unread_count" says how many of those there are in \
+all). Queue the ones of the listed that can run as they are written. Where none can, make \
+no queue and say for each in a line what it waits for: the platform gives you the next ones \
+in a turn that follows this one, so what is listed is never the whole of what is ready.
 6. Issues you skipped that are still open on GitHub ("skipped_open", each with the reason \
 you gave): one you skipped because it is done on the branch is closed (close_issue), naming \
 the merged pull request that did it. One you skipped for another reason stays open: say in \
@@ -337,7 +342,27 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
     }
 
 
-def _issues(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any]:
+def given_lately(
+    db: Session, project: ProjectRecord, now: datetime, apart: UUID | None = None
+) -> set[str]:
+    """The ready enhancements the turns of the last day were given to read, each turn
+    having written down its own. ``apart``: the turn that is being given its own now."""
+    found: set[str] = set()
+    query = select(SupervisorIncident.facts).where(
+        SupervisorIncident.kind == KIND,
+        SupervisorIncident.project_id == project.id,
+        SupervisorIncident.created_at > now - SAME_AGAIN,
+    )
+    if apart is not None:
+        query = query.where(SupervisorIncident.id != apart)
+    for facts in db.scalars(query):
+        found.update(str(value) for value in (facts or {}).get("listed") or [])
+    return found
+
+
+def _issues(
+    db: Session, project: ProjectRecord, held: set[UUID], given: set[str] | None = None
+) -> dict[str, Any]:
     """The open issues that are no bugs: the ones in no section, the ones of no type,
     and the enhancements a queue could be made of."""
     bugs = issue_types.bugs_with_optional_stories(db, project.id)
@@ -403,6 +428,13 @@ def _issues(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, A
             runs[key] = plan_for_item(db, key[0], produced=key[2], version=key[1]) is not None
         if runs[key]:
             ready.append(item)
+    # The ones no turn was given within the day stand first. Listed the oldest first and
+    # nothing else, a turn was given the same twelve every time: on 13 December it read
+    # twelve of the 153 that were ready in falcone-serverless, found each waiting for
+    # something, and made no queue, turn after turn, with 141 it had never seen.
+    given = given or set()
+    unread = [item for item in ready if str(item.id) not in given]
+    ready = unread + [item for item in ready if str(item.id) in given]
     return {
         "unrouted": [
             {**_named(item), **({"type": types[item.id][0]} if types[item.id][0] else {})}
@@ -413,6 +445,7 @@ def _issues(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, A
         "untyped_count": len(untyped),
         "enhancements_ready": [_named(item) for item in ready[:LISTED]],
         "enhancements_ready_count": len(ready),
+        "enhancements_unread_count": len(unread),
     }
 
 
@@ -523,8 +556,15 @@ def connected(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
     return found[:LISTED]
 
 
-def survey(db: Session, project: ProjectRecord, now: datetime | None = None) -> dict[str, Any]:
-    """What waits in the project and nobody took up, read by rule. No model is asked."""
+def survey(
+    db: Session,
+    project: ProjectRecord,
+    now: datetime | None = None,
+    *,
+    apart: UUID | None = None,
+) -> dict[str, Any]:
+    """What waits in the project and nobody took up, read by rule. No model is asked.
+    ``apart``: the turn this is read for, whose own list is the one to give it."""
     now = now or datetime.now(UTC)
     queues, held = _queues(db, project)
     return {
@@ -538,7 +578,7 @@ def survey(db: Session, project: ProjectRecord, now: datetime | None = None) -> 
         **_runs(db, project, now),
         "queues": queues,
         **_bugs(db, project, held),
-        **_issues(db, project, held),
+        **_issues(db, project, held, given_lately(db, project, now, apart)),
         **_skipped(db, project),
         "connected": connected(db, project),
         # The limits of tokens or of money that hold the project's reviews back now.
@@ -578,8 +618,13 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
         reasons.append(f"{found['bugs_ready_count']} bug(s) can be fixed and are in no queue")
     if found.get("unrouted_count"):
         reasons.append(f"{found['unrouted_count']} issue(s) {IN_NO_SECTION}")
+    # A paused queue that holds nothing to go on with keeps no other work back.
     enhancements_run = any(
-        queue["kind"] == "enhancements" and queue["state"] in ("draft", "running", "paused")
+        queue["kind"] == "enhancements"
+        and (
+            queue["state"] in ("draft", "running")
+            or (queue["state"] == "paused" and (queue["waiting"] or queue.get("running")))
+        )
         for queue in found["queues"]
     )
     if (
@@ -589,8 +634,11 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
         # A bug whose fix failed waits for what a new run would lack as well: it is not
         # to keep every other piece of work of the project standing.
         and not found.get("bugs_untried_count", found.get("bugs_ready_count"))
+        # Where every ready one was given to a turn within the day and left, they are
+        # not put before it again until that day has passed.
+        and found.get("enhancements_unread_count", found["enhancements_ready_count"])
     ):
-        reasons.append(f"{found['enhancements_ready_count']} enhancement(s) are ready")
+        reasons.append(f"{found['enhancements_ready_count']} {ARE_READY}")
     if found.get("skipped_open_count"):
         reasons.append(f"{found['skipped_open_count']} issue(s) it skipped are open on GitHub")
     # A limit it cannot raise (set to nothing, or at the most the form takes) calls for
@@ -623,6 +671,10 @@ def signature(found: dict[str, Any]) -> str:
         told["skipped"] = found["skipped_open_count"]
     if found.get("project_paused"):
         told["project_paused"] = True
+    if found.get("enhancements_unread_count"):
+        # Ready ones no turn has read are another state of things than the same number
+        # of ready ones that were all read and left.
+        told["unread"] = found["enhancements_unread_count"]
     if found.get("limits_held"):
         # With what each is set to: a limit that was raised and is reached again is
         # another state of things.
@@ -665,13 +717,21 @@ class Standing:
             read = survey(db, project, now)
             reasons = calls_for(read, now)
             unsorted = int(read.get("unrouted_count") or 0)
+            unread = int(read.get("enhancements_unread_count") or 0)
             if since is not None and since < EVERY:
-                # Within the hour only sorting goes on, and only while it gets somewhere:
-                # fewer issues stand in no section than when the last turn was given.
-                before = (last.facts or {}).get("unsorted") if last is not None else None
-                if not (isinstance(before, int) and 0 < unsorted < before):
-                    continue
-                reasons = [reason for reason in reasons if reason.endswith(IN_NO_SECTION)]
+                # Within the hour only two things go on, and only while they get
+                # somewhere. Sorting: fewer issues stand in no section than when the last
+                # turn was given. Reading what is ready: the last turn made no queue of
+                # the ones it was given, and ready ones it has not read are left.
+                kept = (last.facts or {}) if last is not None else {}
+                going = []
+                before = kept.get("unsorted")
+                if isinstance(before, int) and 0 < unsorted < before:
+                    going += [reason for reason in reasons if reason.endswith(IN_NO_SECTION)]
+                before = kept.get("unread")
+                if isinstance(before, int) and 0 < unread < before:
+                    going += [reason for reason in reasons if reason.endswith(ARE_READY)]
+                reasons = going
             if not reasons:
                 continue
             mark = signature(read)
@@ -697,6 +757,16 @@ class Standing:
                         "reasons": reasons,
                         "project": project.name,
                         "unsorted": unsorted,
+                        # What this turn is given to read of what is ready, where it is
+                        # asked to queue it: the next turn is given the others first.
+                        **(
+                            {
+                                "unread": unread,
+                                "listed": [entry["item"] for entry in read["enhancements_ready"]],
+                            }
+                            if any(reason.endswith(ARE_READY) for reason in reasons)
+                            else {}
+                        ),
                     },
                 )
             )
@@ -712,7 +782,7 @@ def asked(db: Session, incident: SupervisorIncident) -> str:
             + f"\n\nIncident {incident.id}. The project is not there any more: close the "
             "incident and say so."
         )
-    read = survey(db, project)
+    read = survey(db, project, apart=incident.id)
     return (
         INSTRUCTIONS
         + f"\n\nIncident {incident.id}. Project: {project.name}.\n\nWhat waits:\n"

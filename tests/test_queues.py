@@ -32,6 +32,7 @@ from engineering_control.db.models import (
     ProjectSection,
     SandboxRun,
     SandboxStep,
+    WorkQueue,
     WorkQueueEntry,
     WorkspaceSource,
 )
@@ -390,6 +391,37 @@ def test_several_at_once_failures_in_a_row_and_items_that_cannot_start(world: An
     world.queues.discard(queue_id)
 
 
+def test_a_queue_whose_last_items_failed_finishes(world: Any) -> None:
+    """A queue that paused itself with nothing left waiting could not be resumed ("No
+    item of the queue waits to be worked on") and never finished: two such stood on
+    14 December, and while they stood no further queue of enhancements was called for."""
+    queue = world.queue(0, 2)
+    queue_id = UUID(queue["id"])
+    world.queues.start(queue_id)
+    assert world.queues.advance() == 1
+    world.end(0, "failed", "The tests failed.")
+    assert world.queues.advance() == 1
+    world.end(2, "failed", "Out of rounds.")
+    world.queues.advance()
+    ended = world.queues.get(queue_id)
+    assert ended["state"] == "finished" and ended["pause_reason"] is None
+    assert world.queues.inbox() == []
+
+    # One that stands paused with nothing to go on with, as those two did, finishes too.
+    other = world.queue(3)
+    other_id = UUID(other["id"])
+    world.queues.start(other_id)
+    assert world.queues.advance() == 1
+    world.end(3, "failed", "The agent declined.")
+    with world.sessions.begin() as session:
+        stood = session.get(WorkQueue, other_id)
+        stood.state, stood.pause_reason = "paused", "2 items in a row failed."
+        entry = session.query(WorkQueueEntry).filter_by(queue_id=other_id).one()
+        entry.state = "failed"
+    world.queues.advance()
+    assert world.queues.get(other_id)["state"] == "finished"
+
+
 def test_failures_looked_at_before_a_resume_do_not_pause_the_queue_again(world: Any) -> None:
     queue = world.queue(0, 2, 3)
     queue_id = UUID(queue["id"])
@@ -418,11 +450,12 @@ def test_failures_looked_at_before_a_resume_do_not_pause_the_queue_again(world: 
     world.queues.advance()
     going = world.queues.get(queue_id)
     assert going["state"] == "running" and going["pause_reason"] is None
-    # Two that fail after the resume stop it, as before.
+    # Two that fail after the resume stop it, as before; these were its last, so there
+    # is nothing to hold back and it finishes.
     world.end(3, "failed", "The tests failed.")
     world.queues.advance()
-    paused = world.queues.get(queue_id)
-    assert paused["state"] == "paused" and "2 items in a row failed" in paused["pause_reason"]
+    ended = world.queues.get(queue_id)
+    assert ended["state"] == "finished" and ended["pause_reason"] is None
 
 
 def test_budgets_hold_back_what_the_platform_starts_by_itself(world: Any) -> None:

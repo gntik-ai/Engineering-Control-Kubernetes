@@ -1362,6 +1362,28 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 
 **The first raise, on live (13 December, 10:28 UTC).** The standing work gave the supervisor a turn for Falcone at 10:27:32 with the reason "1 limit(s) of tokens or money hold its reviews back". Within the minute it raised what Falcone's reviews may cost a month from $15.00 to $20.00, not to the $30.00 one raise allows, and gave as its reason what was spent ($15.08) and the review that had stood since 01:01 UTC. The project's reviews are no longer held. Nobody was asked.
 
+### Q23. The campaigns go on: a queue with nothing left finishes, and the supervisor is given the ready issues it has not read (built 14 December)
+
+**What the administrator said, 14 December:** "continue with falcone, falcone-serverless and falcone-workflow issues campaigns".
+
+**What was seen.** At 06:34 UTC nothing ran in any of the three. Falcone's last run had ended at 03:54, falcone-serverless's at 22:10 the evening before, falcone-workflow's at 12:59 the day before. The supervisor had been given its turns and had closed each with "made no queue". Two causes were the platform's own.
+
+- **A queue that could neither be resumed nor finish.** A queue pauses itself when two items in a row fail. Where those two were its last, nothing waited in it: resuming it was refused ("No item of the queue waits to be worked on"), and it finished only when an item of it concluded after the pause, which could not happen. Falcone had one such queue since 13 December 02:13 and falcone-serverless one since 20:59. While a queue of enhancements stood paused, the ready enhancements called for no turn of the supervisor.
+- **The same twelve issues every turn.** A turn was given the twelve oldest of the enhancements that were ready. On 13 December at 22:58 the turn for falcone-serverless read those twelve of 153 (and six that a connection names), found each waiting for something (a cluster the sandbox lacks, a predecessor not merged), and made no queue. The next turn would have been given the same twelve, and the same state of things is not put before the supervisor again within a day.
+
+**What is built.**
+
+- **A paused queue that holds nothing to go on with finishes**, at the launcher's next pass. A queue whose last two items failed finishes at once and does not pause: there is nothing to hold back. A queue that pauses with items still waiting pauses as before.
+- **Such a queue holds no other work back.** A paused queue of enhancements keeps the next one from being called for only while it has an item waiting or running.
+- **The ready issues no turn has read stand first.** Each turn that is asked to queue what is ready writes down which issues it was given. The next turn is given the others first, the oldest first; the number of ready issues no turn was given within a day is said beside them ("enhancements_unread_count").
+- **Reading goes on while it gets somewhere.** Where a turn made no queue of what it was given and ready issues it has not read are left, the next turn follows ten minutes after, for that only. This is the rule that sorting issues into sections already had.
+- **Where every ready issue was read and left, nothing calls for a turn** until a day has passed since it was given. Then it is put before the supervisor again: a predecessor may have been merged since.
+- **The instruction says so.** Step 5 of the standing order tells the supervisor that what is listed is never the whole of what is ready, to queue the ones that can run as written, and where none can, to say for each what it waits for.
+
+**What this does not decide.** Whether an issue can run is still the supervisor's reading of its text. What it named as the administrator's on 13 and 14 December stays theirs: a cluster for the sandbox of falcone-serverless; whether Falcone's issues rated R3, whose texts ask for a second reviewer and an operator's approval before the merge, are merged when their checks are green; where Falcone's contract tests may live; and the third raise within a day of Falcone's review money, which the daily review of project connections spends.
+
+**Checks.** `tests/test_queues.py::test_a_queue_whose_last_items_failed_finishes`, `tests/test_standing.py::test_the_ready_issues_no_turn_has_read_are_given_first`, `tests/test_standing.py::test_a_paused_queue_with_nothing_to_go_on_with_holds_no_other_work_back`.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
