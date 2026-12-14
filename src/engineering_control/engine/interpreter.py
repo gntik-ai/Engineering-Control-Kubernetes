@@ -31,7 +31,15 @@ import structlog
 
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.staging import Staging
-from engineering_control.engine import amend, catalogue, conditions, parts, provide, routing
+from engineering_control.engine import (
+    amend,
+    catalogue,
+    conditions,
+    parts,
+    provide,
+    routing,
+    stages,
+)
 from engineering_control.engine.agents import Agents
 from engineering_control.engine.asking import MODEL
 from engineering_control.engine.bench_tasks import BENCH
@@ -73,6 +81,26 @@ INSTALLS: Final = ("workspace.install", "workspace.checkout")
 # Every task that is a step in a sandbox: one of its own, or the one the run keeps.
 STEPS: Final = {**SANDBOX, **BENCH}
 Documents = Callable[[str, int], Document | None]
+
+
+def _named(steps: list[Node]) -> tuple[set[str], set[str]]:
+    """What steps that add to the sandbox name: the entries of the platform's list, and
+    the names a project keeps commands of somebody's writing under (the ones a step says
+    it runs, and the one its own commands and settings would be kept under)."""
+    keys: set[str] = set()
+    own: set[str] = set()
+    for step in steps:
+        try:
+            keys.update(provide.keys_of(step.params.get("add")))
+        except provide.Unknown:
+            pass
+        own.update(provide.OWN.findall(str(step.params.get("kept") or "")))
+        raw = step.params.get("commands")
+        lines = [str(line) for line in raw] if isinstance(raw, list) else []
+        settings = str(step.params.get("environment") or "")
+        if lines or settings.strip():
+            own.add(provide.own_key(lines, settings))
+    return keys, own
 
 
 def _failed(outcome: str, detail: str, output: dict[str, Any] | None = None) -> Result:
@@ -315,14 +343,26 @@ class Engine:
         if result.wait is not None or node.task == provide.TASK:
             return result
         follow = result.follow[0]
-        following = document.node(follow.name)
+        first = document.node(follow.name)
+        # Steps that add to the sandbox may stand there already, put in for this run by
+        # the supervisor or by this rule: what they name is theirs to add, and what the
+        # project keeps beyond that is given before them all the same.
+        ahead: list[Node] = []
+        following = first
+        while following is not None and following.task == provide.TASK:
+            if following in ahead:
+                return result
+            ahead.append(following)
+            way = stages.expected(following.task)
+            following = document.node(str(following.next.get(str(way)) or "")) if way else None
         if (
-            following is None
-            or following.task == provide.TASK
+            first is None
+            or following is None
             or following.task not in TASKS
             or TASKS[following.task].loops
         ):
             return result
+        named, own_named = _named(ahead)
         data = {**item.run_data, **(result.data or {})}
         keep = False
         sign = ""
@@ -379,6 +419,8 @@ class Engine:
             keep = True
         else:
             return result
+        keys = [key for key in keys if key not in named]
+        written = [entry for entry in written if entry["key"] not in own_named]
         given = [e for e in data.get("provided") or [] if isinstance(e, dict)]
         own = provide.own_settings(written)
         if not (keys or own) or len(given) + len(keys) + bool(own) > provide.AT_MOST:
@@ -398,7 +440,7 @@ class Engine:
                 lambda: change(
                     item.run_id,
                     kind=amend.BEFORE,
-                    step=following.id,
+                    step=first.id,
                     value={
                         "id": new_id,
                         "task": provide.TASK,
@@ -423,7 +465,7 @@ class Engine:
             verdict=Verdict(
                 True,
                 verdict.outcome,
-                f"{verdict.detail or ''} Before {following.id}, {names} is added to this "
+                f"{verdict.detail or ''} Before {first.id}, {names} is added to this "
                 f"run's sandbox: {says}.".strip(),
             ),
             # The step that would have followed is taken after it, with what it was given.

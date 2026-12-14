@@ -374,3 +374,55 @@ def test_a_stored_skill_for_trouble_that_was_never_changed_reads_as_the_present_
     # One the administrator wrote stays as written.
     (own,) = definition.current_skills([{"key": "handle-trouble", "body": "Ask me first."}])
     assert own["body"] == "Ask me first."
+
+
+@pytest.mark.asyncio
+async def test_what_the_project_keeps_is_given_before_a_step_the_supervisor_put_there(
+    world: Any,  # noqa: F811
+) -> None:
+    """Read on live on 14 December: the supervisor put a PostgreSQL before the tests of a
+    run as it began, and the run was not given the kubectl its project keeps, because the
+    step after the installation was one that adds to the sandbox already."""
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    toolchain = {**world.toolchain, "additions": ["kubectl", "postgres"]}
+    run = world.runs.start_delivery(world.item_id, toolchain=toolchain)
+    put = {
+        "id": "provide-postgres",
+        "task": provide.TASK,
+        "with": {"add": "postgres", "environment": "FW_TEST_NAMESPACE_MODE=shared"},
+    }
+    world.runs.amend(
+        UUID(run["id"]),
+        kind="before",
+        step="tests",
+        value=put,
+        by="supervisor",
+        why="The engine's persistence suite needs a database beside it.",
+    )
+    await world.launcher.tick()
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "install"
+    world.fake.finish(_log([_ran("install 1")]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    # kubectl is added first; PostgreSQL is the supervisor's step's to add, not twice.
+    assert _pod(world) == "provide-1"
+    installed = world.run(run["id"])["steps"][-2]
+    assert "Before provide-postgres, kubectl is added to this run's sandbox" in installed["detail"]
+    made = world.runs.amendments(UUID(run["id"]))["made"]
+    assert made[-1]["text"] == "kubectl is added to the sandbox before provide-postgres."
+    world.fake.finish(_log([_ran("provide folder"), _ran("provide 1.1")]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "provide-postgres"
+    world.fake.finish(_log([_ran("provide folder")]))
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "tests"
+    names = [step["name"] for step in world.run(run["id"])["steps"]]
+    assert names == ["prepare", "install", "provide-1", "provide-postgres", "tests"]
+    assert world.job()["commands"][-1]["env"]["PATH"].startswith("/workspace/.provided/kubectl/bin")
+    await world.github.aclose()
