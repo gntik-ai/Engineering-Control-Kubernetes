@@ -1423,6 +1423,10 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 
 **A gap that run showed, closed the same day.** The supervisor had put its PostgreSQL before the tests of #81 as the run began, and the run was then not given the kubectl its project keeps: the rule that gives what a project keeps after the installation stopped wherever the next step was one that adds to the sandbox already. It now looks past such steps, leaves to them what they name, and puts the rest before them (`tests/test_toolchains.py`: what the project keeps is given before a step the supervisor put there). Deployed at 09:54 UTC (image `70f6c533`), with the line of calls emptied from 09:34 until then.
 
+**The first test on the cluster.** falcone-serverless #103 ran its own cluster qualification in the namespace: `FS_TEST_CLUSTER=1 FS_TEST_NAMESPACE_MODE=shared FS_TEST_NAMESPACE=in-falcone-staging go -C controller test ./internal/writer -run TestClusterOwnership`. It failed once, passed seven times after the agent's correction, and the change was merged as pull request #472. By the evening the cluster was no longer the reason for a block: falcone-serverless #136 waited for a worker image (`FS_TEST_WAS02_IMAGE`), falcone-workflow #74 found no workflow run on staging to observe, and #81 was blocked because GitHub's own CI has no database or cluster.
+
+**A second gap, closed on 14 December at 19:27 UTC** (image `02e7cfc6`). Two runs of falcone-serverless's bug flow (#476) ended at `staging.version` and `check.reproduction` "without a result" in under a second. What a run was given puts its folders on the search path in the step's home, for login shells (since 10 December); the workbench, which carries out those steps, let a job write only under `/tmp/`, `/workspace/.run/` and `/workspace/.cache/`, and refused the whole job. The home is the workbench pod's own empty volume, like any step's, and is now among those folders (`tests/test_workbench.py`: what a run was given is written where the workbench lets a job write).
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
