@@ -1,0 +1,70 @@
+# A project can be given a namespace of the cluster to work in (the console, on the
+# project's page, under "What its runs are given"). The sandboxes of its runs are then the
+# account below instead of the account with no rights, with that account's token mounted,
+# and carry the label engineering-control/cluster: api. Everything a sandbox may do on the
+# cluster is said in this file: one namespace, one account, one rule for the network.
+#
+# The namespace has to be named here and in ENGINEERING_SANDBOX_CLUSTER_NAMESPACES
+# (deploy/base/configuration.yaml), and the project of Argo CD has to list it as a
+# destination (deploy/argocd/project.yaml). A project's record alone gives nothing.
+#
+# in-falcone-staging is where Falcone's staging is installed. The administrator decided
+# on 14 December 2026 that falcone-serverless and falcone-workflow run their cluster tests
+# there, beside Falcone, instead of in namespaces of their own.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: namespace-in-falcone-staging
+  namespace: engineering-control-sandboxes
+# Only a pod that asks for the token gets it: the sandboxes of a project that was given
+# the namespace. Nothing else in this namespace runs as this account.
+automountServiceAccountToken: false
+---
+# What the account may do: what the cluster's own role "admin" allows in one namespace.
+# That is every object of the namespace, its Secrets and its roles included, since the
+# tests of the two projects install what they test with an account and a role of its own.
+# It is nothing outside the namespace: no other namespace, no node, no object of the
+# cluster's own, and it cannot create a namespace or change this one's labels.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: engineering-control-sandboxes
+  namespace: in-falcone-staging
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admin
+subjects:
+  - kind: ServiceAccount
+    name: namespace-in-falcone-staging
+    namespace: engineering-control-sandboxes
+---
+# A sandbox with the label may open connections to the cluster's API and, as every
+# sandbox, to nothing else of the cluster: no pod, no service, no node. What runs in the
+# namespace it works in is reached through the API (logs, exec, a forwarded port). The
+# API is named twice, as the service every pod knows it by and as the address behind it,
+# since a rule is applied to whichever of the two the node sees. If the control plane is
+# renumbered, the second address changes with it (kubectl -n default get endpoints
+# kubernetes).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cluster-api
+  namespace: engineering-control-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      engineering-control/cluster: api
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock: {cidr: 10.43.0.1/32}
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock: {cidr: 100.64.0.1/32}
+      ports:
+        - protocol: TCP
+          port: 6443

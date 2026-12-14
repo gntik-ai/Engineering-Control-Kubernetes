@@ -1,5 +1,6 @@
 # The Argo CD project for Engineering Control. It limits the platform to its own repository
-# and its own namespace; the only cluster-scoped kind it may create is a Namespace.
+# and its own namespaces, and to the one namespace its sandboxes were given to work in; the
+# only cluster-scoped kind it may create is a Namespace.
 # Applied through the Argo CD API (the cluster API is not reachable from where this is built).
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
@@ -16,6 +17,11 @@ spec:
     # Where the sandboxes run (deploy/sandboxes).
     - server: https://kubernetes.default.svc
       namespace: engineering-control-sandboxes
+    # Where the sandboxes of a project that was given the namespace may work: the one
+    # object the platform keeps there is the binding of their account
+    # (deploy/sandboxes/cluster-access.yaml).
+    - server: https://kubernetes.default.svc
+      namespace: in-falcone-staging
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace

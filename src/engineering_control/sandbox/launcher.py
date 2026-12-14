@@ -58,7 +58,7 @@ from engineering_control.models.service import ModelError, Models, Question, Rep
 from engineering_control.platform_metrics import platform_metrics, unavailable
 from engineering_control.sandbox import deliver, pods, steps
 from engineering_control.sandbox.egress import grant, read_grant_key
-from engineering_control.sandbox.flows import AccountCheck, Flow, Follow, Result
+from engineering_control.sandbox.flows import AccountCheck, Flow, Follow, Plan, Result
 from engineering_control.sandbox.question import Asked
 from engineering_control.sandbox.queues import Budgets, Queues
 from engineering_control.sandbox.runs import (
@@ -859,6 +859,25 @@ class Launcher:
             self._addresses[url] = known
         return known[0]
 
+    async def _cluster(self, item: StepWork, plan: Plan) -> pods.ClusterAccess | None:
+        """The namespace of the cluster the step's sandbox works in: the one its project
+        was given, where the installation offers it, for a step that works on the run's
+        volume. Never for a turn of the supervisor, which holds the platform's tools."""
+        namespace, server = item.namespace, self.sandboxes.cluster_server
+        if (
+            namespace is None
+            or server is None
+            or namespace not in self.sandboxes.cluster_namespaces
+            or not plan.workspace
+            or "engineering-control/tools" in plan.labels
+        ):
+            return None
+        # As with the proxy: a sandbox has no name server, so the API is an address.
+        host, _, port = server.removeprefix("https://").partition(":")
+        address = await self._address(f"http://{host}:{port or 443}")
+        assert address is not None
+        return pods.ClusterAccess(namespace, "https://" + address.removeprefix("http://"))
+
     async def _sandboxes(self) -> pods.Sandboxes:
         """The sandboxes' settings with the proxy as an address."""
         if self.sandboxes.proxy is None:
@@ -974,6 +993,7 @@ class Launcher:
             # What the run was given to stand beside its steps.
             services=provide.services(item.run_data),
             tmp=provide.room(item.run_data),
+            cluster=await self._cluster(item, plan),
         )
         await self.cluster.create_pod(manifest)
         await asyncio.to_thread(self.runs.step_started, item.step_id, manifest["metadata"]["name"])
@@ -1383,6 +1403,8 @@ def sandboxes_from(settings: Settings) -> pods.Sandboxes:
         image=settings.sandbox_image,
         pull_secret=settings.sandbox_pull_secret,
         proxy=settings.sandbox_egress_proxy,
+        cluster_namespaces=tuple(settings.sandbox_cluster_namespaces),
+        cluster_server=settings.cluster_api_server,
     )
 
 

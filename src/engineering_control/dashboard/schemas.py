@@ -1002,6 +1002,17 @@ class SandboxAdditionInput(DashboardModel):
     kept: bool = True
 
 
+class ClusterNamespaceInput(DashboardModel):
+    """The namespace of the cluster the sandboxes of a project's runs work in, or none.
+    Confirmed with the password: it lets what runs in a sandbox act on the cluster."""
+
+    csrf_token: str = Field(min_length=20, max_length=200)
+    current_password: str = Field(min_length=1, max_length=128)
+    namespace: str | None = Field(
+        default=None, max_length=63, pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    )
+
+
 class StagingSyncsInput(DashboardModel):
     """Whether the platform may ask Argo CD to synchronize a project's staging.
     Confirmed with the password: it lets the platform change what runs there."""

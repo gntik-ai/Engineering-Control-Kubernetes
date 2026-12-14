@@ -1388,6 +1388,30 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 
 **Checks.** `tests/test_queues.py::test_a_queue_whose_last_items_failed_finishes`, `tests/test_standing.py::test_the_ready_issues_no_turn_has_read_are_given_first`, `tests/test_standing.py::test_a_paused_queue_with_nothing_to_go_on_with_holds_no_other_work_back`.
 
+### Q24. A project's sandboxes work in a namespace of the cluster (built, 14 December)
+
+**Asked on 14 December.** "About falcone-serverless and falcone-workflow, use the same namespace used in falcone. Better if you can test integration between falcone and those two projects." And, the same morning: raise the supervisor's turns within an hour.
+
+**What was seen.** The supervisor read the ready issues of the two projects (Q23) and left out every one whose tests need a cluster: falcone-serverless #102, #103, #136 and #137, falcone-workflow #81, and what depends on them. Their own rules say that such tests run in namespaces of their own (`fs-test-*`, `fw-test-*`) which the test creates. No sandbox could do that: a sandbox had no identity towards the cluster and reached nothing of it. The supervisor has no tool either that takes up again an issue it set aside.
+
+**What is built.**
+
+- **A namespace is a setting of the project**, on its page under "What its runs are given": "A namespace of the cluster". The administrator chooses one of those the installation offers and confirms with the password. No run is given this by itself, and the supervisor has no tool for it.
+- **The installation says which namespaces there are and what a sandbox may do there**, in one file (`deploy/sandboxes/cluster-access.yaml`): an account of the sandboxes' namespace (`namespace-in-falcone-staging`), a binding in `in-falcone-staging` to the cluster's own role `admin`, and a rule for the network. `admin` in one namespace is every object of that namespace, its Secrets and its roles included, and nothing outside it: no other namespace, no node, no namespace created. The setting `ENGINEERING_SANDBOX_CLUSTER_NAMESPACES` offers the namespace to the console; a name that is not offered is given to no sandbox, whatever a record says.
+- **The sandbox of a step that works on the run's volume** is then that account instead of the account with no rights. The cluster mounts its token, the step is told where the API is by address, and a sign-in is written that kubectl and every client read (`KUBECONFIG=/home/agent/kubeconfig`). The file names the token's file and holds no secret. The API is reached directly, not by way of the proxy. A turn of the supervisor and the workbench are never given it.
+- **The network rule** lets a sandbox with the label `engineering-control/cluster: api` open connections to the cluster's API and, as before, to nothing else of the cluster. What runs in the namespace is reached through the API: logs, exec, a forwarded port.
+- **kubectl** is on the list of what the platform adds to a run (the cluster's own version, v1.36.1, checked against the sum of its release, from `dl.k8s.io`). A project that is given a namespace keeps it.
+- **The run's agents are told** where they stand, with the project's rules: which namespace, that it is shared, that everything they create carries a name and a label of the run's own and is deleted afterwards, that nothing the run did not create is changed or deleted, and that no Secret's value is printed.
+- **The supervisor is told in its standing order**: where a project works in a namespace (`cluster_namespace` in what it is given), the lack of a cluster is no reason to leave an issue out; the two projects work in `in-falcone-staging`, beside Falcone, and what they build is tested together with Falcone there; an issue's text that asks for a namespace of its own is read as asking for that one; where the tests' own harness refuses the namespace, changing the harness is part of the first issue that needs it. The order's marker changed, so the issues it left out are read anew (Q23).
+- **`reopen_item`**: the supervisor takes up again an item it set aside itself, with the reason. The item is what it was before (`skipped_from`, noted from now on; an issue of GitHub's that was set aside before that was accepted). One the administrator set aside waits for the administrator. In a project that lets the supervisor work by itself it holds at once when the supervisor is fairly sure, as setting aside does.
+- **The turns within an hour** are 20 since 07:31 UTC (version 6 of the supervisor's definition; nothing else in it changed).
+
+**What it costs, said plainly.** Whoever may create a pod in a namespace can read that namespace's Secrets. The agents of the two projects can therefore reach what Falcone's staging keeps there, and can break what is installed there. The administrator decided so: there is no production, nobody uses staging, and Falcone's own runs already put code there that agents wrote. Argo CD puts Falcone back as it is in its charts at the next synchronization.
+
+**What it does not do.** It creates no namespace and gives no right outside the one. It builds and pushes no image: the tests of falcone-serverless that need an image of the worker in a registry still need one from the project's own publishing. It does not change the two projects' rules or their tests' harness (`FS_TEST_NAMESPACE` must be an `fs-test-*` name today): those are changes in their repositories, which their runs make. `falcone-charts` is still no project of the platform.
+
+**Checks.** `tests/test_cluster_namespace.py`: a sandbox has no identity unless its project was given one; the sign-in names files and one namespace; a command that reaches the gateway directly reaches the API the same way; what the account may do is in one file; kubectl is checked against its release; the administrator names the namespace of those offered, with the password; the next step's sandbox works there; the supervisor is told and reads anew. `tests/test_standing.py`: the supervisor takes up again what it set aside.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |

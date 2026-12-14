@@ -103,7 +103,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0122 keeps which failed runs' volumes are kept, and what a project's runs are given.
     # 0123 keeps when a queue was last started or resumed.
     # 0124 keeps how a merge reaches a project's staging.
-    assert (head, parent) == ("0124", "0123")
+    # 0125 keeps the namespace of the cluster a project's sandboxes work in.
+    assert (head, parent) == ("0125", "0124")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -244,7 +245,11 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert "sandbox_additions" in given
     assert "resumed_at" in {c["name"] for c in inspect(engine).get_columns("work_queues")}
     assert "release" in {c["name"] for c in inspect(engine).get_columns("project_environments")}
+    assert "cluster_namespace" in {c["name"] for c in inspect(engine).get_columns("projects")}
     command.downgrade(config, parent)
+    given = {c["name"] for c in inspect(engine).get_columns("projects")}
+    assert "cluster_namespace" not in given and "sandbox_additions" in given
+    command.downgrade(config, "0123")
     kept = {c["name"] for c in inspect(engine).get_columns("project_environments")}
     assert "release" not in kept and "syncs" in kept
     command.downgrade(config, "0122")

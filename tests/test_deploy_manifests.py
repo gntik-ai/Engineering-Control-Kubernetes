@@ -29,6 +29,8 @@ TOOLS_LABELS = {
 PRIVATE_NETWORKS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
 SANDBOXES = BASE.parent / "sandboxes"
 SANDBOX_NAMESPACE = "engineering-control-sandboxes"
+# The namespace of the cluster a project's sandboxes can be given to work in.
+GIVEN_NAMESPACE = "in-falcone-staging"
 
 
 def _documents() -> list[dict[str, Any]]:
@@ -160,9 +162,15 @@ def test_the_sandbox_namespace_refuses_privileged_pods_and_all_traffic() -> None
     namespace = next(d for d in documents if d["kind"] == "Namespace")
     assert namespace["metadata"]["name"] == SANDBOX_NAMESPACE
     assert namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "restricted"
-    for document in documents:
-        if document["kind"] != "Namespace":
-            assert document["metadata"]["namespace"] == SANDBOX_NAMESPACE, document["kind"]
+    # One object lives elsewhere: the binding of the account that the sandboxes of a
+    # project are when the project was given that namespace to work in.
+    elsewhere = [
+        (document["kind"], document["metadata"]["namespace"], document["metadata"]["name"])
+        for document in documents
+        if document["kind"] != "Namespace"
+        and document["metadata"]["namespace"] != SANDBOX_NAMESPACE
+    ]
+    assert elsewhere == [("RoleBinding", GIVEN_NAMESPACE, "engineering-control-sandboxes")]
     policies = {d["metadata"]["name"]: d["spec"] for d in documents if d["kind"] == "NetworkPolicy"}
     # The fourth, the way in to a run's workbench for the launcher alone, is looked at in
     # tests/test_workbench.py.
@@ -172,7 +180,23 @@ def test_the_sandbox_namespace_refuses_privileged_pods_and_all_traffic() -> None
         "supervisor-tools",
         "gateway-client",
         "workbench",
+        "cluster-api",
     }
+    # A sandbox whose project works in a namespace of the cluster reaches the cluster's
+    # API, by its two addresses, and nothing else of the cluster.
+    api = policies["cluster-api"]
+    assert api["podSelector"] == {"matchLabels": {"engineering-control/cluster": "api"}}
+    assert api["policyTypes"] == ["Egress"]
+    assert api["egress"] == [
+        {
+            "to": [{"ipBlock": {"cidr": "10.43.0.1/32"}}],
+            "ports": [{"protocol": "TCP", "port": 443}],
+        },
+        {
+            "to": [{"ipBlock": {"cidr": "100.64.0.1/32"}}],
+            "ports": [{"protocol": "TCP", "port": 6443}],
+        },
+    ]
     assert policies["deny-everything"] == {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}
     # A step that may reach out reaches the platform's proxy and nothing else: no name
     # server, no public address, nothing of the cluster. Nothing is ever let in.
@@ -216,11 +240,16 @@ def test_the_sandbox_namespace_refuses_privileged_pods_and_all_traffic() -> None
     )
     assert settings["data"]["ENGINEERING_SANDBOX_NAMESPACE"] == SANDBOX_NAMESPACE
     Settings(sandbox_namespace=SANDBOX_NAMESPACE)
-    # Argo CD may deploy to the two namespaces of the platform and to no other.
+    # Argo CD may deploy to the two namespaces of the platform, and to the one a
+    # project's sandboxes were given to work in, where it keeps that one binding.
     project = yaml.safe_load((BASE.parent / "argocd" / "project.yaml").read_text())
     assert [d["namespace"] for d in project["spec"]["destinations"]] == [
         "engineering-control",
         SANDBOX_NAMESPACE,
+        GIVEN_NAMESPACE,
+    ]
+    assert json.loads(settings["data"]["ENGINEERING_SANDBOX_CLUSTER_NAMESPACES"]) == [
+        GIVEN_NAMESPACE
     ]
     application = yaml.safe_load(
         (BASE.parent / "argocd" / "sandboxes-application.yaml").read_text()
@@ -255,6 +284,24 @@ def test_the_console_writes_sign_ins_the_launcher_runs_pods_and_neither_reads_a_
             assert "*" not in rule["verbs"] and "*" not in rule["resources"]
             assert "pods/exec" not in rule["resources"]
     bound = {d["roleRef"]["name"]: d["subjects"] for d in documents if d["kind"] == "RoleBinding"}
+    # The one binding to a role of the cluster's own gives it in one namespace, to the
+    # account the sandboxes of a project are when the project was given that namespace.
+    (given,) = [
+        d for d in documents if d["kind"] == "RoleBinding" and d["roleRef"]["kind"] != "Role"
+    ]
+    assert given["metadata"]["namespace"] == GIVEN_NAMESPACE
+    assert given["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "ClusterRole",
+        "name": "admin",
+    }
+    assert bound.pop("admin") == [
+        {
+            "kind": "ServiceAccount",
+            "name": f"namespace-{GIVEN_NAMESPACE}",
+            "namespace": SANDBOX_NAMESPACE,
+        }
+    ]
     assert bound == {
         "account-sign-ins": [
             {"kind": "ServiceAccount", "name": CONSOLE_ACCOUNT, "namespace": "engineering-control"}
@@ -263,10 +310,14 @@ def test_the_console_writes_sign_ins_the_launcher_runs_pods_and_neither_reads_a_
             {"kind": "ServiceAccount", "name": LAUNCHER_ACCOUNT, "namespace": "engineering-control"}
         ],
     }
-    # What a sandbox runs as has no token and no role.
-    (account,) = [d for d in documents if d["kind"] == "ServiceAccount"]
-    assert account["metadata"]["name"] == "sandbox"
-    assert account["automountServiceAccountToken"] is False
+    # What a sandbox runs as has no token and no role. The account of a namespace a
+    # project works in has no token either, unless a pod asks for it.
+    accounts = {
+        d["metadata"]["name"]: d["automountServiceAccountToken"]
+        for d in documents
+        if d["kind"] == "ServiceAccount"
+    }
+    assert accounts == {"sandbox": False, f"namespace-{GIVEN_NAMESPACE}": False}
     # The cluster's ceiling for all sandboxes together leaves the launcher's own limit room
     # and stays within the node (12 processors, 30 GiB).
     (quota,) = [d for d in documents if d["kind"] == "ResourceQuota"]

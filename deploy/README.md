@@ -44,7 +44,9 @@ port; no pod outside the namespace can. Every other port and every other pod acc
 connections from its own namespace only, with three exceptions that `base/network-policy.yaml`
 spells out: a sandbox whose step may reach out reaches the proxy, the sandbox of a
 turn of the supervisor reaches the tools, and the sandbox of a step that is paid by an
-API key reaches the gateway. The node addresses are listed in
+API key reaches the gateway. A sandbox reaches nothing of the cluster itself, unless its
+project was given a namespace to work in: then it reaches the cluster's API and nothing
+else ("A namespace of the cluster for a project", below). The node addresses are listed in
 `base/network-policy.yaml` and, for the sign-in counter, in `base/configuration.yaml`; both
 change if a node is added or renumbered.
 
@@ -508,6 +510,51 @@ bootstrap job generates). The browser presents the grant with its tunnel request
 proxy checks the signature, the host and the time, and knows nothing of projects. The
 address has to be https and resolve to a public address like any other: a grant does not
 open a way into the cluster. Without the key no grant is given or honoured.
+
+### A namespace of the cluster for a project
+
+Tests that need a cluster (a pod started, an account and its role installed, a service of
+another product called) cannot run in a sandbox that reaches nothing of the cluster. A
+project can therefore be given one namespace to work in. Three things have to say so, and
+each alone gives nothing:
+
+1. `sandboxes/cluster-access.yaml` holds, for the namespace, an account of the sandboxes'
+   namespace (`namespace-<name>`), a binding in the namespace that says what the account may
+   do there, and the rule that lets a sandbox with the label
+   `engineering-control/cluster: api` reach the cluster's API. `argocd/project.yaml` lists
+   the namespace as a destination, since the binding is deployed there.
+2. `ENGINEERING_SANDBOX_CLUSTER_NAMESPACES` in `base/configuration.yaml` (a JSON list)
+   offers the namespace to the console.
+3. The administrator chooses it on the project's page, under "What its runs are given",
+   and confirms with the password.
+
+From the next step on, the sandbox of every step of the project's runs that works on the
+run's volume is that account: the cluster mounts its token, and the step finds a sign-in
+at `KUBECONFIG` (`/home/agent/kubeconfig`) that names the API by address, the cluster's
+certificate and the token's file, with the namespace as the one it works in. kubectl is
+added to the run (`dl.k8s.io` is on the proxy's list for that). A turn of the supervisor
+and a run's workbench are never given it.
+
+Today one namespace is offered: `in-falcone-staging`, where Falcone's staging is installed,
+for falcone-serverless and falcone-workflow. The account is bound to the cluster's role
+`admin` there. That is everything in that namespace and nothing outside it, and it means
+that what runs in those sandboxes, agents included, can read the namespace's Secrets and
+change what is installed there. To see what the account may do, and to take it away:
+
+    kubectl auth can-i --list -n in-falcone-staging \
+      --as system:serviceaccount:engineering-control-sandboxes:namespace-in-falcone-staging
+    kubectl -n in-falcone-staging delete rolebinding engineering-control-sandboxes
+
+Taking the namespace away on the project's page holds from the next step; removing the
+binding from `sandboxes/cluster-access.yaml` and releasing takes the right away for good.
+What the runs left behind carries a label of their own; the projects' tests clean up after
+themselves, and after a step that was killed something can be left:
+
+    kubectl -n in-falcone-staging get all,cm,secret,sa,role,rolebinding -l falcone.test/run
+
+The API's address is written twice in the network rule: as the service (`10.43.0.1:443`)
+and as what stands behind it (`100.64.0.1:6443`). If the control plane is renumbered, the
+second changes (`kubectl -n default get endpoints kubernetes`).
 
 ## The supervisor
 

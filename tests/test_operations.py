@@ -459,6 +459,8 @@ async def test_skipping_records_the_reason_and_needs_certainty(site: Any) -> Non
     assert skipped["facts"] == {
         "skipped_by": "supervisor",
         "skipped_reason": "It names an API that is gone.",
+        # What it was, for when the supervisor takes it up again.
+        "skipped_from": "accepted",
     }
 
 

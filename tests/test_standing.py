@@ -1234,6 +1234,7 @@ async def test_what_can_be_undone_holds_when_the_supervisor_is_fairly_sure(
     only in a few delicate cases."""
     with site.sessions.begin() as db:
         db.get_one(BacklogItem, site.item_id).issue_state = "open"
+        before = db.get_one(BacklogItem, site.item_id).state
     turn, token = await site.running_turn("Go on with the queue.")
     skip = {"item": str(site.item_id), "reason": "It needs a decision on the driver first."}
     said, error = site.call(turn, token, "skip_item", **skip, confidence="medium")
@@ -1243,6 +1244,27 @@ async def test_what_can_be_undone_holds_when_the_supervisor_is_fairly_sure(
     assert not error and "Not done" in said and "not sure (confidence: low)" in said
     said, error = site.call(turn, token, "skip_item", **skip, confidence="medium")
     assert not error and said.startswith("Done: Skip")
+    # What it set aside itself it takes up again when the reason is gone, the same way.
+    with site.sessions() as db:
+        kept = db.get_one(BacklogItem, site.item_id)
+        assert kept.state == "skipped" and (kept.facts or {})["skipped_from"] == before
+    back = {"item": str(site.item_id), "reason": "The project works in a namespace now."}
+    said, error = site.call(turn, token, "reopen_item", **back, confidence="low")
+    assert not error and "Not done" in said and "not sure (confidence: low)" in said
+    said, error = site.call(turn, token, "reopen_item", **back, confidence="medium")
+    assert not error and said.startswith("Done: Take")
+    with site.sessions() as db:
+        kept = db.get_one(BacklogItem, site.item_id)
+        assert kept.state == before and (kept.facts or {})["reopened_by"] == "supervisor"
+    # An item that is not set aside is not taken up again, and one the administrator set
+    # aside is theirs.
+    said, error = site.call(turn, token, "reopen_item", **back, confidence="high")
+    assert error and "not set aside" in said
+    with site.sessions.begin() as db:
+        theirs = db.get_one(BacklogItem, site.item_id)
+        theirs.state, theirs.facts = "skipped", {}
+    said, error = site.call(turn, token, "reopen_item", **back, confidence="high")
+    assert not error and "Not done" in said and "The administrator set this item aside" in said
     # What stays the administrator's is written down for the supervisor.
     assert "What stays the administrator's" in definition.DEFAULT_PROMPT
     assert definition.current_prompt(definition._PROMPT_UNTIL_CLOSING) == definition.DEFAULT_PROMPT

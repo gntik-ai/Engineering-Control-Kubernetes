@@ -84,7 +84,7 @@ ARE_READY: Final = "enhancement(s) are ready"
 # Which standing order a turn read its ready issues under. What a turn left under another
 # order is read again: what could not run then may run now. Changed whenever the order
 # says something else about which issues can run.
-ORDER: Final = "2026-12-14.r3"
+ORDER: Final = "2026-12-14.namespace"
 NO_ANSWER: Final = "The supervisor's turn for this ended without an answer."
 
 # Why a project that the supervisor paused itself calls for a turn: nothing of it moves
@@ -156,11 +156,27 @@ approval before the merge, runs and is merged when its checks are green like eve
 the administrator decided so on 14 December 2026 (everything is installed on staging, with \
 no users), whatever an approach you remembered says. That rating or that sentence is no \
 reason to leave an issue out, and no question for the administrator any more. Where a step \
-of its run could stop at that sentence, tell it the decision beforehand (add_run_note).
+of its run could stop at that sentence, tell it the decision beforehand (add_run_note). \
+Where the project works in a namespace of the cluster ("cluster_namespace"), the sandboxes \
+of its runs are signed in to the cluster as an account that may act in that namespace and \
+in no other, with kubectl: tests that need a cluster run there, and the lack of a cluster \
+is no reason to leave an issue out any more. The administrator decided on 14 December 2026 \
+that falcone-serverless and falcone-workflow work in Falcone's own namespace, \
+in-falcone-staging: their cluster tests run there, beside Falcone, and what they build is \
+tested together with Falcone there, instead of in namespaces of their own. An issue's text \
+that asks for a namespace of its own (fs-test-*, fw-test-*) or for creating one is read as \
+asking for that namespace: no sandbox creates a namespace. Where the tests' own harness or \
+the project's rules refuse the namespace (its name, its labels), changing them to accept \
+it is part of the first issue that needs it: tell its run so beforehand (add_run_note). \
+What stays for the administrator is only what the namespace cannot give: an image that has \
+to be built and pushed somewhere, a right outside the namespace.
 6. Issues you skipped that are still open on GitHub ("skipped_open", each with the reason \
 you gave): one you skipped because it is done on the branch is closed (close_issue), naming \
-the merged pull request that did it. One you skipped for another reason stays open: say in \
-a line what it waits for.
+the merged pull request that did it. One you skipped for a reason that is gone is taken up \
+again (reopen_item, with what changed) and is then queued with the ready ones: an issue \
+rated R3 or asking for a second reviewer, and, where the project works in a namespace of \
+the cluster ("cluster_namespace"), one whose tests need a cluster or a namespace. One you \
+skipped for a reason that stands stays open: say in a line what it waits for.
 7. Limits of tokens or of money that hold the project's reviews back ("limits_held", each \
 with what it says): the administrator gave you these to raise by yourself, on 13 December \
 2026, and you answer for it. Read how the limits stand (list_limits) and raise the one that \
@@ -582,6 +598,8 @@ def survey(
         "project": project.name,
         "read_at": now.isoformat(),
         "lets_you": settings_of(project),
+        # The namespace of the cluster the sandboxes of its runs work in, if any.
+        "cluster_namespace": project.cluster_namespace,
         # Since when and why nothing starts on the project, when it is paused.
         "project_paused": paused(project),
         # Why no further run may start right now, as the budgets say it; None: there is room.
@@ -682,6 +700,9 @@ def signature(found: dict[str, Any]) -> str:
         told["skipped"] = found["skipped_open_count"]
     if found.get("project_paused"):
         told["project_paused"] = True
+    if found.get("cluster_namespace"):
+        # Tests that waited for a cluster can run once the project works in a namespace.
+        told["namespace"] = found["cluster_namespace"]
     if found.get("enhancements_unread_count"):
         # Ready ones no turn has read are another state of things than the same number
         # of ready ones that were all read and left.
@@ -880,6 +901,7 @@ SAYS: Final = {
     "retry_run": "runs tried again",
     "requeue_item": "items returned to their queue",
     "skip_item": "items skipped",
+    "reopen_item": "items taken up again",
     "add_run_note": "notes for a run",
     "amend_run": "runs changed",
     "raise_limit": "limits of tokens or money raised",

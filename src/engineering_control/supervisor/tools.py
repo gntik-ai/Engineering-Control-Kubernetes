@@ -161,6 +161,7 @@ BY_ITSELF: Final = {
     # What can be undone and the supervisor is fairly sure of (confidence "medium"), and
     # what it notes for its own later turns.
     "skip_item": "work_unasked",
+    "reopen_item": "work_unasked",
     "remember_approach": "work_unasked",
     "retry_run": "start_unasked",
     "take_up_run": "start_unasked",
@@ -1846,6 +1847,21 @@ class Toolbox:
                 confirm=(unsure := self._unsure(arguments)),
                 lifts=self._fairly(arguments, unsure),
             )
+        if name == "reopen_item":
+            item = self._item(arguments)
+            if item["state"] != "skipped":
+                raise ProjectInvalid("The item is not set aside")
+            if item.get("issue_state") == "closed":
+                raise ProjectConflict("Its issue is closed on GitHub")
+            own = (item.get("facts") or {}).get("skipped_by") == "supervisor"
+            unsure = self._unsure(arguments)
+            return Intent(
+                f"Take “{_words(item['title'], 120)}” up again: "
+                f"{_words(arguments.get('reason'), 240)}",
+                project=item["project"],
+                confirm=unsure if own else "The administrator set this item aside.",
+                lifts=own and self._fairly(arguments, unsure),
+            )
         if name == "requeue_item":
             queue = self._queues().get(_uuid(arguments.get("queue"), "a queue"))
             wanted = str(_uuid(arguments.get("item"), "an item"))
@@ -2220,12 +2236,35 @@ class Toolbox:
             return {"run": stopped["id"], "state": stopped["state"]}
         if name == "skip_item":
             item_id = UUID(str(arguments["item"]))
+            before = str(self.backlog.get(item_id)["state"])
             skipped = self.backlog.set_state(item_id, "skipped")
             self.backlog.note_facts(
                 item_id,
-                {"skipped_by": "supervisor", "skipped_reason": _words(arguments.get("reason"))},
+                {
+                    "skipped_by": "supervisor",
+                    "skipped_reason": _words(arguments.get("reason")),
+                    # What it was, for when it is taken up again.
+                    "skipped_from": before,
+                },
             )
             return {"item": skipped["id"], "state": skipped["state"]}
+        if name == "reopen_item":
+            item_id = UUID(str(arguments["item"]))
+            kept = self.backlog.get(item_id)
+            # What it was before it was set aside. Where that was not noted, an issue of
+            # GitHub's was accepted, and anything else was a proposal.
+            was = str((kept.get("facts") or {}).get("skipped_from") or "")
+            if was not in OPEN_STATES:
+                was = "accepted" if kept.get("source") == "github" else "proposed"
+            reopened = self.backlog.set_state(item_id, was)
+            self.backlog.note_facts(
+                item_id,
+                {
+                    "reopened_by": "supervisor",
+                    "reopened_reason": _words(arguments.get("reason")),
+                },
+            )
+            return {"item": reopened["id"], "state": reopened["state"]}
         if name == "requeue_item":
             queue = self._queues().requeue(
                 UUID(str(arguments["queue"])),

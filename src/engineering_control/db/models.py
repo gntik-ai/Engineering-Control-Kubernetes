@@ -479,6 +479,10 @@ class ProjectRecord(UUIDPrimaryKey, Timestamps, Base):
     # 0122): entries of the platform's list, each with ``key``, since when and the run
     # that showed the lack. A run adds them after its installation.
     sandbox_additions: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    # The namespace of the cluster the sandboxes of the project's runs work in (migration
+    # 0125), of those the installation offers. Not set: its sandboxes have no identity
+    # towards the cluster and reach nothing of it.
+    cluster_namespace: Mapped[str | None] = mapped_column(String(63))
     __table_args__ = (CheckConstraint("origin IN ('registry', 'console')", name="origin"),)
 
 

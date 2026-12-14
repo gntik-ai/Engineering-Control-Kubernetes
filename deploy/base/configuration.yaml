@@ -44,6 +44,11 @@ data:
   # Where the sandboxes run and the sign-ins of subscription accounts are stored
   # (deploy/sandboxes). Only the console has an identity that may write there.
   ENGINEERING_SANDBOX_NAMESPACE: engineering-control-sandboxes
+  # The namespaces of the cluster a project's sandboxes can be given to work in, on the
+  # project's page. Each has an account and what it may do there in
+  # deploy/sandboxes/cluster-access.yaml; a namespace that is not listed there is of no use
+  # here, and one that is not listed here is given to no sandbox.
+  ENGINEERING_SANDBOX_CLUSTER_NAMESPACES: '["in-falcone-staging"]'
   # Steps in sandboxes at the same time. The node takes four agent steps of 6 GiB each;
   # deploy/sandboxes/quota.yaml is the cluster's ceiling behind this number.
   ENGINEERING_SANDBOX_PARALLEL_STEPS: "4"

@@ -95,6 +95,7 @@ from engineering_control.dashboard.schemas import (
     BugUnlinkInput,
     CacheTrialInput,
     CapabilityInput,
+    ClusterNamespaceInput,
     CommandProfileInput,
     CommandSelectionInput,
     ConnectionAcceptAllInput,
@@ -6328,7 +6329,28 @@ def create_app(
     @app.get("/api/dashboard/projects/{name}/sandbox-additions")
     async def project_sandbox_additions_api(name: str, request: Request) -> Response:
         """What the project's runs are given beyond the sandbox image."""
-        return await documents_read(request, lambda: repo(request).sandbox_additions.of(name))
+        return await documents_read(
+            request,
+            lambda: repo(request).sandbox_additions.of(name, resolved.sandbox_cluster_namespaces),
+        )
+
+    @app.post("/api/dashboard/projects/{name}/cluster-namespace")
+    async def project_cluster_namespace_set(name: str, request: Request) -> Response:
+        """Give the sandboxes of the project's runs a namespace of the cluster to work in,
+        of those the installation offers, or none any more. It lets what runs in a
+        sandbox act on the cluster, so it asks for the password."""
+        return await project_change(
+            request,
+            ClusterNamespaceInput,
+            lambda body: asyncio.to_thread(
+                lambda: repo(request).sandbox_additions.set_namespace(
+                    name, body.namespace, resolved.sandbox_cluster_namespaces
+                )
+            ),
+            event="dashboard.project_cluster_namespace_set",
+            subject=name,
+            password=True,
+        )
 
     @app.post("/api/dashboard/projects/{name}/sandbox-additions")
     async def project_sandbox_additions_set(name: str, request: Request) -> Response:
@@ -6336,7 +6358,11 @@ def create_app(
 
         def change(body: SandboxAdditionInput) -> dict[str, Any]:
             kept = repo(request).sandbox_additions
-            return kept.add(name, body.key) if body.kept else kept.remove(name, body.key)
+            done = kept.add(name, body.key) if body.kept else kept.remove(name, body.key)
+            return {
+                **done,
+                "namespace": kept.of(name, resolved.sandbox_cluster_namespaces)["namespace"],
+            }
 
         return await project_change(
             request,

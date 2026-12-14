@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     sandbox_namespace: str | None = Field(
         default=None, pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
     )
+    # The namespaces of the cluster a project's sandboxes can be given to work in. Each
+    # has an account of the sandboxes' namespace with what it may do there
+    # (deploy/sandboxes/cluster-access.yaml); a name that is not here is given to no
+    # project, whatever a record says.
+    sandbox_cluster_namespaces: tuple[str, ...] = ()
     # The image a sandbox runs, pinned to a commit, and the Secret it is pulled with.
     sandbox_image: str | None = Field(
         default=None,
@@ -104,6 +109,9 @@ class Settings(BaseSettings):
         "playwright.download.prss.microsoft.com",
         # Where rustup and the Rust toolchains come from, when a run is given Rust.
         "static.rust-lang.org",
+        # Where kubectl comes from, when a run is given it.
+        "dl.k8s.io",
+        "cdn.dl.k8s.io",
     )
     # The supervisor's tools: the listener of the service that serves them, and where the
     # launcher tells a turn of the supervisor to find it.

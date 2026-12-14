@@ -9,6 +9,10 @@ away, or adds one by its name.
 Names of the platform's list are kept (:data:`provide.CATALOGUE`), and commands the
 supervisor wrote for a run when it asked for them to be kept: those are kept as they were
 written, under a name made of what they say, and run again in the next runs.
+
+One thing no run is given by itself: a namespace of the cluster to work in. The
+administrator names it here, of those the installation offers, and the sandboxes of the
+project's runs are then an account that may act in that namespace and in no other.
 """
 
 from __future__ import annotations
@@ -80,7 +84,7 @@ def keep(
     return new
 
 
-def _read(project: ProjectRecord) -> dict[str, Any]:
+def _read(project: ProjectRecord, offered: tuple[str, ...] = ()) -> dict[str, Any]:
     kept = []
     written = {entry["key"]: entry for entry in provide.own_of(project.sandbox_additions)}
     for entry in _entries(project):
@@ -110,6 +114,13 @@ def _read(project: ProjectRecord) -> dict[str, Any]:
     has = {entry["key"] for entry in kept}
     return {
         "project": project.name,
+        # The namespace of the cluster its sandboxes work in, and the ones the
+        # installation offers. One that is no longer offered is given to no sandbox.
+        "namespace": {
+            "name": project.cluster_namespace,
+            "offered": list(offered),
+            "in_force": bool(project.cluster_namespace) and project.cluster_namespace in offered,
+        },
         "kept": kept,
         "can_add": [
             {"key": known.key, "title": known.title, "adds": known.adds}
@@ -123,9 +134,39 @@ class SandboxAdditions:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self.sessions = sessions
 
-    def of(self, name: str) -> dict[str, Any]:
+    def of(self, name: str, offered: tuple[str, ...] = ()) -> dict[str, Any]:
         with self.sessions() as db:
-            return _read(active_project(db, name))
+            return _read(active_project(db, name), offered)
+
+    def set_namespace(
+        self, name: str, namespace: str | None, offered: tuple[str, ...]
+    ) -> dict[str, Any]:
+        """Give the sandboxes of the project's runs that namespace of the cluster to work
+        in, or with None none any more. It holds from the next step that starts. With a
+        namespace the project's runs are given kubectl as well."""
+        with self.sessions() as db:
+            project = active_project(db, name)
+            if namespace is not None and namespace not in offered:
+                raise ProjectInvalid(
+                    f"{namespace[:63]} is not a namespace this installation offers to "
+                    "sandboxes" + (f": {', '.join(offered)}" if offered else ": it offers none")
+                )
+            if project.cluster_namespace == namespace:
+                raise ProjectConflict(
+                    "The project's sandboxes work there already"
+                    if namespace
+                    else "The project's sandboxes work in no namespace of the cluster"
+                )
+            project.cluster_namespace = namespace
+            if namespace is not None:
+                keep(
+                    project,
+                    ["kubectl"],
+                    by="administrator",
+                    why=f"Its sandboxes work in the namespace {namespace} of the cluster.",
+                )
+            db.commit()
+            return {**_read(project, offered), "namespace_set": namespace or "none"}
 
     def add(self, name: str, key: str) -> dict[str, Any]:
         """Give the project's next runs something of the platform's list."""

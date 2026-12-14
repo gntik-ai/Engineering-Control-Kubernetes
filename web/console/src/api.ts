@@ -176,6 +176,8 @@ export interface CommandCatalog {
 /** What a project's runs are given beyond the sandbox image. */
 export interface SandboxAdditions {
   project: string;
+  /** The namespace of the cluster its sandboxes work in, and the ones the installation offers. */
+  namespace?: { name: string | null; offered: string[]; in_force: boolean };
   kept: { key: string; title: string; adds: string; since: string | null; by: string | null; why: string | null; run: string | null }[];
   can_add: { key: string; title: string; adds: string }[];
 }

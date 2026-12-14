@@ -6,6 +6,10 @@ sandboxes, and sees only what is mounted into it: the run's workspace, and for a
 step the sign-in of the one account leased to it. What it may reach on the network is a
 label the network policies of the namespace act on.
 
+The one exception is a project the administrator gave a namespace of the cluster to work
+in (:class:`ClusterAccess`): the sandboxes of its runs are an account that may act in that
+namespace and in no other, and may reach the cluster's API and nothing else of the cluster.
+
 Everything here is a plain function of its arguments, so that the shape of a sandbox is
 decided, and tested, in one place.
 """
@@ -52,11 +56,105 @@ class Sandboxes:
     # The proxy a step that may reach out goes through, as http://address:port. A sandbox
     # has no name server, so this is an address, not a name.
     proxy: str | None = None
+    # The namespaces of the cluster a project's sandboxes can be given to work in, and
+    # where the cluster's API is.
+    cluster_namespaces: tuple[str, ...] = ()
+    cluster_server: str | None = None
 
 
 # What the sandbox of a step that is paid by an API key carries: it may reach the
 # platform's gateway, and nothing else of the control plane.
 GATEWAY_LABEL: Final = {"engineering-control/gateway": "client"}
+
+# What the sandbox of a project that works in a namespace of the cluster carries: the
+# namespace's rules let it reach the cluster's API (deploy/sandboxes/cluster-access.yaml).
+CLUSTER_LABEL: Final = {"engineering-control/cluster": "api"}
+# Where such a sandbox finds its sign-in to the cluster, and where the cluster mounts
+# what the sign-in names: the account's token, renewed by the kubelet, and the
+# certificate the API is checked against.
+KUBECONFIG: Final = f"{HOME}/kubeconfig"
+_MOUNTED: Final = "/var/run/secrets/kubernetes.io/serviceaccount"
+
+
+def cluster_account(namespace: str) -> str:
+    """The account of the sandboxes' namespace that may act in that namespace. It
+    exists only where the installation says so, with what it may do there."""
+    return f"namespace-{namespace}"
+
+
+@dataclass(frozen=True)
+class ClusterAccess:
+    """The namespace of the cluster a project's sandboxes work in, and where the
+    cluster's API is: an address, since a sandbox has no name server."""
+
+    namespace: str
+    server: str
+
+    @property
+    def account(self) -> str:
+        return cluster_account(self.namespace)
+
+    @property
+    def host(self) -> str:
+        return self.server.removeprefix("https://").rsplit(":", 1)[0]
+
+    def kubeconfig(self) -> str:
+        """The sign-in as a file kubectl and every client of the cluster read. It names
+        files, not secrets: the token is the pod's own and is read anew at every call."""
+        return json.dumps(
+            {
+                "apiVersion": "v1",
+                "kind": "Config",
+                "clusters": [
+                    {
+                        "name": "cluster",
+                        "cluster": {
+                            "server": self.server,
+                            "certificate-authority": f"{_MOUNTED}/ca.crt",
+                        },
+                    }
+                ],
+                "users": [{"name": "sandbox", "user": {"tokenFile": f"{_MOUNTED}/token"}}],
+                "contexts": [
+                    {
+                        "name": self.namespace,
+                        "context": {
+                            "cluster": "cluster",
+                            "user": "sandbox",
+                            "namespace": self.namespace,
+                        },
+                    }
+                ],
+                "current-context": self.namespace,
+            },
+            indent=1,
+        )
+
+    def job(self, job: dict[str, Any]) -> dict[str, Any]:
+        """The job with the sign-in written before its commands start. A command that
+        names the hosts it reaches without the proxy (the gateway's) reaches the
+        cluster's API the same way."""
+        commands = []
+        for command in job.get("commands") or []:
+            env = dict(command.get("env") or {})
+            for name in ("NO_PROXY", "no_proxy"):
+                if env.get(name) and self.host not in str(env[name]).split(","):
+                    env[name] = f"{env[name]},{self.host}"
+            commands.append({**command, "env": env} if env else command)
+        files = [entry for entry in job.get("files") or [] if entry.get("path") != KUBECONFIG]
+        return {
+            **job,
+            "commands": commands,
+            "files": [*files, {"path": KUBECONFIG, "content": self.kubeconfig()}],
+        }
+
+    def environment(self) -> list[dict[str, str]]:
+        return [
+            {"name": "KUBECONFIG", "value": KUBECONFIG},
+            # The API is a neighbour, not the internet: not by way of the proxy.
+            {"name": "NO_PROXY", "value": self.host},
+            {"name": "no_proxy", "value": self.host},
+        ]
 
 
 @dataclass(frozen=True)
@@ -143,15 +241,21 @@ def step_pod(
     identity_secret: str | None = None,
     services: list[dict[str, Any]] | None = None,
     tmp: str | None = None,
+    cluster: ClusterAccess | None = None,
 ) -> dict[str, Any]:
     """The pod of one step. ``job`` is what the runner inside executes. It holds no
     credential of an account or of GitHub's that outlives the step: at most a token the
     platform issued for this step alone and takes back when the step ends. ``services``
     are what the run was given to stand beside its steps: each starts before the step,
     is reached on the pod's own address only, and ends with it. ``tmp`` is how much the
-    step's own /tmp may hold, where the run was given more than a step has otherwise."""
+    step's own /tmp may hold, where the run was given more than a step has otherwise.
+    ``cluster`` is the namespace of the cluster the step's project works in: the pod is
+    then the account of that namespace, with its token mounted, and may reach the API."""
+    if cluster is not None:
+        job = cluster.job(job)
     labels = {
         **(labels or {}),
+        **(CLUSTER_LABEL if cluster is not None else {}),
         **PART_OF,
         "app.kubernetes.io/name": "sandbox",
         "engineering-control/run": str(run_id),
@@ -208,9 +312,11 @@ def step_pod(
             "restartPolicy": "Never",
             "activeDeadlineSeconds": deadline_seconds,
             "terminationGracePeriodSeconds": 10,
-            # No identity towards the cluster, and no list of the cluster's services.
-            "serviceAccountName": sandboxes.service_account,
-            "automountServiceAccountToken": False,
+            # No identity towards the cluster, and no list of the cluster's services:
+            # but for a project that works in a namespace of the cluster, whose sandboxes
+            # are that namespace's account and nothing more.
+            "serviceAccountName": cluster.account if cluster else sandboxes.service_account,
+            "automountServiceAccountToken": cluster is not None,
             "enableServiceLinks": False,
             # Only on the node reserved for sandboxes, which nothing else may use.
             "nodeSelector": {NODE_LABEL: "true"},
@@ -240,6 +346,7 @@ def step_pod(
                             "value": json.dumps(job, separators=(",", ":"), sort_keys=True),
                         },
                         *_way_out(sandboxes, egress),
+                        *(cluster.environment() if cluster is not None else []),
                         # What the browser presents to the proxy to reach the one host
                         # that is the project's application.
                         *(

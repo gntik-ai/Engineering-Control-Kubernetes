@@ -806,6 +806,20 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         modes=MODES,
     ),
     Tool(
+        "reopen_item",
+        "operate",
+        "Take an item up again",
+        "Put an item you set aside yourself (skip_item) back among the open ones, with the "
+        "reason: it can be queued again. For an item whose reason for being set aside is "
+        "gone. One the administrator set aside waits for the administrator, and so does "
+        "one you are not sure of.",
+        _schema(
+            {"item": _ITEM, "reason": _REASON, "confidence": _CONFIDENCE},
+            ("item", "reason", "confidence"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
         "requeue_item",
         "operate",
         "Return an item to its queue",

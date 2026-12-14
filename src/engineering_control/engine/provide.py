@@ -201,6 +201,34 @@ _PYTHON_312: Final = (
     f"{_PYTHON}/bin/python3 --version\n"
 )
 
+# kubectl of the cluster's own version, onto the run's volume: the one file its project
+# publishes, checked against the sum of that release before it is used. It signs in with
+# what the sandbox was given (KUBECONFIG), where the project works in a namespace.
+_KUBECTL: Final = f"{ROOT}/kubectl"
+KUBECTL_VERSION: Final = "v1.36.1"
+_KUBECTL_SUMS: Final = {
+    "amd64": "629d3f410e09bf49b64ae7079f7f0bda1191efed311f7d37fdbab0ad5b0ec2b7",
+    "arm64": "59f7ee8e477fae658447607dc3c8790ac17a1b016c01c622c12070e969e2d4e7",
+}
+_KUBECTL_FETCH: Final = (
+    "set -eu\n"
+    'case "$(uname -m)" in\n'
+    f"  x86_64) arch=amd64; sum={_KUBECTL_SUMS['amd64']} ;;\n"
+    f"  aarch64) arch=arm64; sum={_KUBECTL_SUMS['arm64']} ;;\n"
+    '  *) echo "kubectl is not fetched for $(uname -m)." >&2; exit 3 ;;\n'
+    "esac\n"
+    f"mkdir -p {_KUBECTL}/bin\n"
+    f'if ! echo "$sum  {_KUBECTL}/bin/kubectl" | sha256sum --check --status 2>/dev/null; then\n'
+    "  curl --proto '=https' --tlsv1.2 --silent --show-error --fail --location "
+    f'--output "{_KUBECTL}/bin/kubectl.part" '
+    f'"https://dl.k8s.io/release/{KUBECTL_VERSION}/bin/linux/$arch/kubectl"\n'
+    f'  echo "$sum  {_KUBECTL}/bin/kubectl.part" | sha256sum --check --status\n'
+    f"  chmod 0755 {_KUBECTL}/bin/kubectl.part\n"
+    f"  mv {_KUBECTL}/bin/kubectl.part {_KUBECTL}/bin/kubectl\n"
+    "fi\n"
+    f"{_KUBECTL}/bin/kubectl version --client\n"
+)
+
 # What a step's /tmp may hold once a run was given more room: a build that keeps its
 # target folder there (Rust's is several gigabytes) passes what a step has otherwise.
 ROOMY: Final = "12Gi"
@@ -352,6 +380,29 @@ CATALOGUE: Final[dict[str, Provision]] = {
             ),
         ),
         Provision(
+            "kubectl",
+            "kubectl",
+            f"kubectl {KUBECTL_VERSION}, the cluster's own version, checked against the sum "
+            "of its release.",
+            f"Added to this sandbox for this run: kubectl {KUBECTL_VERSION}. It signs in "
+            "with the file KUBECONFIG names, where the project was given a namespace of "
+            "the cluster; without one it has no cluster to reach.",
+            commands=(("bash", "-c", _KUBECTL_FETCH),),
+            path=(f"{_KUBECTL}/bin",),
+            signs=(
+                r"No such file or directory: '(kubectl)'",
+                r"\bkubectl: (command )?not found",
+                r"/usr/bin/env: ['‘]?kubectl['’]?: No such file or directory",
+                r"failed to (run|spawn|execute) `?kubectl`?[^\n]{0,80}No such file or directory",
+            ),
+            said=(
+                r"\bkubectl\b[^.;\n]{0,60}\b(unavailable|not available|not installed|"
+                r"not found|is missing)",
+                r"\b(no|without) (installed )?kubectl\b",
+            ),
+            programs=("kubectl",),
+        ),
+        Provision(
             "tmp-room",
             "More room for temporary files",
             f"Every later step's /tmp may hold {ROOMY} instead of {TMP}, where the cluster "
@@ -375,6 +426,8 @@ HOSTS: Final = (
     "cdn.playwright.dev",
     "playwright.download.prss.microsoft.com",
     "static.rust-lang.org",
+    "dl.k8s.io",
+    "cdn.dl.k8s.io",
 )
 
 

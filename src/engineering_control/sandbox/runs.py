@@ -134,6 +134,8 @@ class StepWork:
     attempt: int
     started_at: datetime | None
     input: dict[str, Any]
+    # The namespace of the cluster the run's project was given to work in, if any.
+    namespace: str | None = None
 
 
 class LeaseHeld(Exception):
@@ -236,10 +238,33 @@ def _shown(output: dict[str, Any] | None) -> dict[str, Any] | None:
     return {**{key: value for key, value in output.items() if key != "diff"}, "files": files}
 
 
+def cluster_rule(namespace: str) -> str:
+    """What the agents of a run are told when their sandbox works in a namespace of the
+    cluster."""
+    return (
+        f"This sandbox is signed in to the Kubernetes cluster (KUBECONFIG is set) as an "
+        f"account that may act in the namespace {namespace} and in no other; it cannot "
+        "create a namespace. Tests that need a cluster run there: do not report the "
+        f"cluster as missing without having tried. The sandbox reaches the cluster's API "
+        "and nothing else of the cluster: what runs in the namespace is reached through "
+        f"the API (logs, exec, a forwarded port). {namespace} is shared with what is "
+        "installed there. Give everything you create a name and a label of this run's "
+        "own, delete it when you are done, also after a failure, and never change or "
+        "delete an object this run did not create. Never print a Secret's value or the "
+        "account's token."
+    )
+
+
 def commands_of_project(project: ProjectRecord, toolchain: dict[str, Any]) -> dict[str, Any]:
     """What a run is told of how its project is installed and tested: the commands the
     administrator wrote on the project's page when there are any, in place of the ones
     of the platform's file that the caller read."""
+    if project.cluster_namespace:
+        # The run's agents are told where they stand on the cluster, with the project's
+        # own rules.
+        told = cluster_rule(project.cluster_namespace)
+        rules = [str(rule) for rule in toolchain.get("rules") or []]
+        toolchain = {**toolchain, "rules": [*rules, *([told] if told not in rules else [])]}
     kept = provide.additions_of(project.sandbox_additions)
     if kept:
         # What the project's runs are given beyond the image, by name.
@@ -1529,8 +1554,10 @@ class Runs:
                     step, state = last, "done"
                 else:
                     state = step.state
+                project = session.get(ProjectRecord, run.project_id) if run.project_id else None
                 found.append(
                     StepWork(
+                        namespace=project.cluster_namespace if project is not None else None,
                         run_id=run.id,
                         run_kind=run.kind,
                         run_data=dict(run.data or {}),
