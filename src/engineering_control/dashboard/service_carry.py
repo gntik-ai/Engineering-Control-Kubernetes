@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_control.dashboard import parent_choice, review_settings, service_sort, services
 from engineering_control.dashboard.backlog_items import clean_description, clean_title
+from engineering_control.dashboard.issue_types import bugs_with_optional_stories
 from engineering_control.dashboard.parent_choice import THINKING_ROOM, Unusable
 from engineering_control.dashboard.planning import PlanningRecords
 from engineering_control.dashboard.planning_lifecycle import CLOSED_DRAFT
@@ -238,6 +239,62 @@ def _digest(lines: list[dict[str, Any]]) -> str:
     ).hexdigest()[:24]
 
 
+def _said_elsewhere(
+    db: Session, project: UUID, marks: dict[tuple[str, str], str], known: set[str]
+) -> list[dict[str, Any]]:
+    """The records of the project said to be work on the old service that do not name
+    it, in the shape ``services.touched`` lists the others."""
+    wanted: dict[str, list[UUID]] = {kind: [] for kind in ("issues", "stories", "epics")}
+    for (kind, key), mark in marks.items():
+        if mark == "old" and kind in wanted and key not in known:
+            wanted[kind].append(UUID(key))
+    found: list[dict[str, Any]] = []
+    for kind, table in (("epics", ProjectEpic), ("stories", ProjectUserStory)):
+        if not wanted[kind]:
+            continue
+        for key, title, closed in db.execute(
+            select(table.id, table.title, table.closed_at).where(
+                table.project_id == project,
+                table.id.in_(wanted[kind]),
+                table.archived_at.is_(None),
+            )
+        ):
+            found.append(_said(str(key), kind, title, None, None, closed is not None))
+    if wanted["issues"]:
+        bugs = set(db.scalars(bugs_with_optional_stories(db, project)))
+        for key, title, number, url, state in db.execute(
+            select(
+                BacklogItem.id,
+                BacklogItem.title,
+                BacklogItem.issue_number,
+                BacklogItem.issue_url,
+                BacklogItem.issue_state,
+            ).where(
+                BacklogItem.project_id == project,
+                BacklogItem.id.in_(wanted["issues"]),
+                BacklogItem.workspace_review.in_(("pending", "publishing", "approved")),
+            )
+        ):
+            kind = "bugs" if key in bugs else "issues"
+            found.append(_said(str(key), kind, title, number, url, state == "closed"))
+    return found
+
+
+def _said(
+    key: str, kind: str, title: str, number: int | None, url: str | None, closed: bool
+) -> dict[str, Any]:
+    return {
+        "id": key,
+        "kind": kind,
+        "title": title,
+        "number": number,
+        "url": url,
+        "closed": closed,
+        "where": "said",
+        "excerpt": "",
+    }
+
+
 def lines_of(
     db: Session, project: ProjectRecord, row: Any, service: Any, by: str
 ) -> dict[str, list[dict[str, Any]]]:
@@ -251,6 +308,11 @@ def lines_of(
     for group in (*service_sort.SORTED, "tied"):
         for entry in listed[group]:
             entries.setdefault(entry["id"], entry)
+    # A record said to be work on the old service is closed with it even where it does
+    # not name the service: the open work under an Epic or a User Story to close, above
+    # all, which is placed so that what holds it is closed together with it.
+    for entry in _said_elsewhere(db, service.project_id, marks, set(entries)):
+        entries.setdefault(entry["id"], entry)
     items = {
         str(item.id): item
         for item in db.scalars(

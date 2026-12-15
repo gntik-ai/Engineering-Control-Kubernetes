@@ -160,6 +160,18 @@ def test_the_supervisor_carries_a_replacement_up_to_the_cut_over(tmp_path: Path)
             found = standing.survey(db, project)
         (entry,) = found["replacements"]
         assert not any("under a line" in wait for wait in entry["waits"])
+        # Said to be work on Knative, what held the Epic closes with it, though some of
+        # it does not name Knative at all.
+        for under in held["under"]:
+            toolbox._perform(
+                "place_replacement_record",
+                {**sure, "choice": "mark", "record": under["id"], "kind": under["kind"]}
+                | {"place": "old", "reason": "Work on Knative."},
+            )
+        closing = migrations.lines("falcone", key, "close")["lines"]
+        (epic,) = [line for line in closing if line["id"] == str(made["epic"])]
+        assert epic["blocked"] is None and epic["under"] == []
+        assert {entry["id"] for entry in held["under"]} <= {line["id"] for line in closing}
         reasons = standing.calls_for(found, datetime.now(UTC))
         assert "1 replacement(s) of its services have work that waits" in reasons
         marked = standing.signature(found)

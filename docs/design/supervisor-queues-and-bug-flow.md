@@ -1461,6 +1461,8 @@ The survey now counts both (`bugs_to_rate_count`: open bugs whose fix is held ba
 
 **Fixed the same morning.** A line to close that is held now names the records that hold it (`under`: id, kind, title), on the page as well; `get_item` reads an Epic or a User Story by its id (its text, whether it is open, its Epics, Issues or User Stories); `place_replacement_record` has the choice `mark`, which says what any record is to the service, as the record's own page does; and the held records nobody placed are a wait of their own ("N open record(s) under a line to close have no place"), which ends once each has a place, whatever the place is.
 
+**Deployed at 07:22 UTC (image b4105e2d) and asked again on the page (07:25).** The page now listed under the two User Stories the five Issues that held them, and the supervisor read them and marked all five as work on Knative (#1702, #1703, #1693, #1691, #1695). Three stopped holding; two did not, and the supervisor said so as a platform inconsistency. It was one: a line to close is made only from the records that name the old service, and #1702 and #1695 do not name Knative, so their mark changed nothing. **Fixed:** a record said to be work on the old service is a line to close whether or not it names the service (`service_carry._said_elsewhere`), so what holds an Epic or a User Story closes with it once it is said to be the same work.
+
 **Checks.** `tests/test_supervisor_migrations.py`: the supervisor reads what the page shows, moves the replacement to migrating, is refused the cut-over, carries out a batch with the digest it read (and is refused another), the worker closes the record as not planned once, and what still waits gives it a turn.
 
 ## Order, and what each phase needs from the administrator
