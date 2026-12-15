@@ -1436,6 +1436,11 @@ It went live with the line of calls emptied first, which took 47 minutes: one st
 
 The survey now counts both (`bugs_to_rate_count`: open bugs whose fix is held back by nothing but their severity; `untyped_own`: issues of the supervisor's own in a section with no type). Each calls for a turn where the project lets the supervisor rate and type bugs by itself, whatever the budgets say, since it starts nothing; each is part of the state of things a turn was given for. The order says that a bug rated in the turn can be put in the queue at once, and that an issue of its own with no type is given one from its text (`tests/test_standing.py`: a bug that waits only for its severity calls for a turn).
 
+**Deployed on 15 December, 00:40 UTC** (image `e5488b4f`), with the line of calls emptied from 00:30. **Read on live** the same hour:
+
+- At 00:32 each of the three projects was given a turn. In falcone-workflow the supervisor rated #383 and #384 medium and started a queue of the two at 00:47. In Falcone it typed and rated #2137 and started a queue for it at 00:42. In falcone-serverless it typed three of its own issues and rated #479; it started nothing, believing that #476 and #479 would meet the workbench's refusal again (it is not told that the platform was corrected at 19:27 and 21:13).
+- The run of #383 was the first with a namespace since the token moved. Its sandbox, given kubectl, printed "Server Version: v1.36.1+k3s1" and "May create pods in its namespace: yes": the token in `/etc/engineering-control/cluster` signs it in. Its workbench steps (`installed`, `shown`) gave their results, which closes the second gap on live as well. The fix then stopped at the project's own rule that nothing under `.github/` is edited: GitHub's CI workflow is the change #383 asks for, and that rule is the administrator's.
+
 ## Order, and what each phase needs from the administrator
 
 | Phase | Needs before it starts | Spends |
