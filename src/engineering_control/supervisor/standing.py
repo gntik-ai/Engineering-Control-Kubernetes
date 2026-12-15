@@ -124,10 +124,14 @@ start it. A bug that says "fix_failed" was tried that many times and its last fi
 read why (get_run). Queue it again only when what stopped it is gone; where a new run would \
 stop at the same place, leave it out, say what it lacks and who can give that, and go on \
 with the rest. A bug with no severity ("bugs_unrated") whose report says plainly what it breaks \
-and for whom: give it one (rate_bug). A bug or an issue that is open on GitHub although \
-it is done on the branch (another issue's merged pull request fixed it as well, as a run \
-or its record says): close it (close_issue) and name that pull request; the platform \
-reads on GitHub that it is merged before it closes anything.
+and for whom: give it one (rate_bug). Where "bugs_to_rate_count" is more than nought, a fix \
+of those starts only once they have a severity: a bug you rate in this turn can be fixed \
+at once, so put it in the queue as well. An issue you proposed yourself that has no type \
+("untyped_own"): say its type, bug or enhancement (classify_issue), from its text. A bug \
+or an issue that is open on GitHub although it is done on the branch (another issue's \
+merged pull request fixed it as well, as a run or its record says): close it (close_issue) \
+and name that pull request; the platform reads on GitHub that it is merged before it closes \
+anything.
 4. Issues in no section ("unrouted"): sort every one that is listed. Read the project's \
 routing brief once (get_project) and each issue's own text (get_item), and put it in the \
 section whose guide fits it best (route_item). Choose: an issue is not left where it is \
@@ -299,6 +303,7 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
             "bugs_untried_count": 0,
             "bugs_unrated": [],
             "bugs_unrated_count": 0,
+            "bugs_to_rate_count": 0,
             "bugs_cannot_be_fixed": engine["refused"],
         }
     records = bug_section._records(db, project)
@@ -326,7 +331,7 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
                     failed[run.item_id] = failed.get(run.item_id, 0) + 1
     opened = bug_section._opened(db, project) if stand else {}
     order = {severity: place for place, severity in enumerate(bug_section.SEVERITIES)}
-    ready, unrated = [], []
+    ready, unrated, to_rate = [], [], 0
     for item in stand:
         record = records.get(item.id)
         severity = bug_section.severity_of(item, record)
@@ -339,6 +344,10 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
         )
         if refused is None:
             ready.append((item, severity))
+        elif refused == bug_section.UNRATED:
+            # Where the flow does not show the bug on staging first, a fix starts only
+            # from a bug that was given a severity: nothing else holds this one back.
+            to_rate += 1
     ready.sort(
         key=lambda found: (
             order.get(found[1] or "", len(order)),
@@ -365,6 +374,7 @@ def _bugs(db: Session, project: ProjectRecord, held: set[UUID]) -> dict[str, Any
         "bugs_untried_count": len(ready) - len(tried),
         "bugs_unrated": unrated[:LISTED],
         "bugs_unrated_count": len(unrated),
+        "bugs_to_rate_count": to_rate,
     }
 
 
@@ -429,7 +439,7 @@ def _issues(
         else set()
     )
     runs: dict[tuple[str, int | None, bool], bool] = {}
-    unrouted, untyped, ready = [], [], []
+    unrouted, untyped, own, ready = [], [], [], []
     for item in items:
         if item.source == "github" and plan_record(item):
             # An Epic or a User Story that came in as an issue: its issues are the work.
@@ -440,6 +450,10 @@ def _issues(
             unrouted.append(item)
         if kind is None:
             untyped.append(item)
+            if section is not None and item.proposed_by == "supervisor":
+                # An issue the supervisor wrote itself, published without a type: nobody
+                # else is asked what it is, and no queue takes it until it is said.
+                own.append(item)
         if (
             kind != "enhancement"
             or section is None
@@ -470,6 +484,8 @@ def _issues(
         "unrouted_count": len(unrouted),
         "untyped": [_named(item) for item in untyped[:LISTED]],
         "untyped_count": len(untyped),
+        "untyped_own": [_named(item) for item in own[:LISTED]],
+        "untyped_own_count": len(own),
         "enhancements_ready": [_named(item) for item in ready[:LISTED]],
         "enhancements_ready_count": len(ready),
         "enhancements_unread_count": len(unread),
@@ -647,6 +663,13 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
         reasons.append(f"{found['bugs_ready_count']} bug(s) can be fixed and are in no queue")
     if found.get("unrouted_count"):
         reasons.append(f"{found['unrouted_count']} issue(s) {IN_NO_SECTION}")
+    # Giving a severity or a type starts nothing: the budgets do not hold it back. Only
+    # where the project lets the supervisor rate and type bugs by itself.
+    lets = found.get("lets_you") or {}
+    if found.get("bugs_to_rate_count") and lets.get("bug_unasked"):
+        reasons.append(f"{found['bugs_to_rate_count']} bug(s) wait for a severity")
+    if found.get("untyped_own_count") and lets.get("bug_unasked"):
+        reasons.append(f"{found['untyped_own_count']} issue(s) it proposed have no type")
     # A paused queue that holds nothing to go on with keeps no other work back.
     enhancements_run = any(
         queue["kind"] == "enhancements"
@@ -698,6 +721,10 @@ def signature(found: dict[str, Any]) -> str:
         told["untried"] = untried
     if found.get("skipped_open_count"):
         told["skipped"] = found["skipped_open_count"]
+    if found.get("bugs_to_rate_count"):
+        told["to_rate"] = found["bugs_to_rate_count"]
+    if found.get("untyped_own_count"):
+        told["untyped_own"] = found["untyped_own_count"]
     if found.get("project_paused"):
         told["project_paused"] = True
     if found.get("cluster_namespace"):

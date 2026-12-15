@@ -611,8 +611,9 @@ async def test_the_digest_says_what_the_supervisor_did_by_itself(site: Any) -> N
         confidence="high",
         reason="A blemish.",
     )
+    # The bug waits only for its severity: that gave the supervisor a turn of its own.
     assert standing.digest_lines(site.sessions, since) == [
-        "Falcone workflow, by itself: 0 turn(s) of its own; bugs rated 1."
+        "Falcone workflow, by itself: 1 turn(s) of its own; bugs rated 1."
     ]
 
 
@@ -1269,3 +1270,66 @@ async def test_what_can_be_undone_holds_when_the_supervisor_is_fairly_sure(
     assert "What stays the administrator's" in definition.DEFAULT_PROMPT
     assert definition.current_prompt(definition._PROMPT_UNTIL_CLOSING) == definition.DEFAULT_PROMPT
     assert definition.TOOLS["close_issue"].default_mode == "confirm"
+
+
+def test_a_bug_that_waits_only_for_its_severity_calls_for_a_turn(site: Any) -> None:  # noqa: F811
+    """On live two bugs of falcone-workflow were published on 14 December with no severity.
+    Its flow does not show a bug on staging first, so a fix starts only from a rated bug;
+    the order told the supervisor to rate such bugs, and nothing gave it a turn for them:
+    nothing of the project moved for hours."""
+    bug = _a_bug(site, severity=None)
+    with site.sessions.begin() as db:
+        item = db.get_one(BacklogItem, bug)
+        db.add(
+            BacklogItem(
+                project_id=item.project_id,
+                section_id=item.section_id,
+                title="The CI check is given the database it needs",
+                source="github",
+                state="accepted",
+                issue_number=383,
+                issue_state="open",
+                issue_labels=[],
+                proposed_by="supervisor",
+            )
+        )
+    now = datetime.now(UTC)
+
+    def read_now() -> dict[str, Any]:
+        with site.sessions() as db:
+            return standing.survey(db, db.get_one(ProjectRecord, _project(site)), now)
+
+    read = read_now()
+    if read["bugs_ready_count"]:
+        pytest.skip("the flow of the test project shows a bug on staging first")
+    assert read["bugs_to_rate_count"] == 1
+    assert [entry["issue"] for entry in read["untyped_own"]] == [383]
+    # Only where the project lets the supervisor rate and type bugs by itself.
+    assert standing.calls_for(read, now) == []
+    _let(site, work_unasked=True, bug_unasked=True)
+    read = read_now()
+    assert standing.calls_for(read, now) == [
+        "1 bug(s) wait for a severity",
+        "1 issue(s) it proposed have no type",
+    ]
+    marked = standing.signature(read)
+    assert marked != standing.signature({**read, "bugs_to_rate_count": 0})
+    assert marked != standing.signature({**read, "untyped_own_count": 0})
+    site.operations.watch(now)
+    (incident,) = _standing(site)
+    assert incident.facts["reasons"][0] == "1 bug(s) wait for a severity"
+    assert '"bugs_to_rate_count"' in standing.INSTRUCTIONS
+    assert '"untyped_own"' in standing.INSTRUCTIONS
+
+    # Once it has a severity, it is a bug whose fix can start, and no longer one to rate.
+    with site.sessions.begin() as db:
+        db.add(
+            BugRecord(
+                project_id=_project(site),
+                item_id=bug,
+                severity="medium",
+                confirmed_at=datetime.now(UTC),
+            )
+        )
+    read = read_now()
+    assert read["bugs_to_rate_count"] == 0 and read["bugs_ready_count"] == 1

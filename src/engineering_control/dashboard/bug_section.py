@@ -411,6 +411,10 @@ def _runs(db: Session, project: ProjectRecord) -> dict[UUID, SandboxRun]:
     return found
 
 
+# Why a fix cannot start when the bug is open and only its severity is missing.
+UNRATED: Final = "Give the bug a severity first: a fix starts from a confirmed bug."
+
+
 def why_no_fix(
     item: BacklogItem, record: BugRecord | None, fix: dict[str, Any], confirms: bool = False
 ) -> str | None:
@@ -422,7 +426,7 @@ def why_no_fix(
     if fix["under_way"]:
         return "A fix of this bug is under way."
     if (record is None or record.confirmed_at is None) and not confirms:
-        return "Give the bug a severity first: a fix starts from a confirmed bug."
+        return UNRATED
     return None
 
 
