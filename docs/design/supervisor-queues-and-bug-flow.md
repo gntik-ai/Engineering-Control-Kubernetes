@@ -1463,6 +1463,8 @@ The survey now counts both (`bugs_to_rate_count`: open bugs whose fix is held ba
 
 **Deployed at 07:22 UTC (image b4105e2d) and asked again on the page (07:25).** The page now listed under the two User Stories the five Issues that held them, and the supervisor read them and marked all five as work on Knative (#1702, #1703, #1693, #1691, #1695). Three stopped holding; two did not, and the supervisor said so as a platform inconsistency. It was one: a line to close is made only from the records that name the old service, and #1702 and #1695 do not name Knative, so their mark changed nothing. **Fixed:** a record said to be work on the old service is a line to close whether or not it names the service (`service_carry._said_elsewhere`), so what holds an Epic or a User Story closes with it once it is said to be the same work.
 
+**Deployed at 08:05 UTC (image 0fbac107); read on the page at 08:10.** The batch to close showed four lines (#1702, #1695 and the two User Stories), and the supervisor, asked on the page, carried it out with the labels for #1702 and #1695: "Closing what is superseded: 4 done", "Labels on GitHub: 2 done", both with "Take it back". Nothing of Knative's carrying waits now. Temporal stays planned while its sorting runs.
+
 **Checks.** `tests/test_supervisor_migrations.py`: the supervisor reads what the page shows, moves the replacement to migrating, is refused the cut-over, carries out a batch with the digest it read (and is refused another), the worker closes the record as not planned once, and what still waits gives it a turn.
 
 ## Order, and what each phase needs from the administrator
