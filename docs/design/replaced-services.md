@@ -1,6 +1,6 @@
 # A connected project that replaces a service
 
-Plan, 28 November 2026. Asked by the administrator the same day. **S0 to S6 are built** (see the sections "as built"). One part of S6 is left out and says why: a service replaced by another service of the same project.
+Plan, 28 November 2026. Asked by the administrator the same day. **S0 to S6 are built** (see the sections "as built"). Since 15 December the supervisor carries a replacement forward by itself up to the stage frozen; the cut-over, the retirement and taking a replacement back stay the administrator's (Q25 of `supervisor-queues-and-bug-flow.md`). One part of S6 is left out and says why: a service replaced by another service of the same project.
 
 ## What is asked for
 

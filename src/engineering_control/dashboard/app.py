@@ -623,6 +623,12 @@ def create_app(
                 await records.toolbox.close_asked(github)
             except Exception as error:  # noqa: BLE001 - tried again at the next pass
                 log_failure("closed-issues", "Closing an issue on GitHub failed", error)
+            try:
+                # A batch of a replacement the supervisor decided (Q25): closed, labelled
+                # or rewritten on GitHub here, as the page's approval does it.
+                await records.toolbox.migrations.carry_asked(github)
+            except Exception as error:  # noqa: BLE001 - tried again at the next pass
+                log_failure("replacements", "Carrying out a replacement's batch failed", error)
 
     async def keep_organizing(records: DashboardRepository) -> None:
         """The runs of Organize that are under way are carried on: each follows its

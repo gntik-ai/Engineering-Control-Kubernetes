@@ -58,6 +58,7 @@ from engineering_control.sandbox.queues import UNDER_WAY, Budgets
 from engineering_control.sandbox.runs import is_produced, pause_of
 from engineering_control.supervisor import limits
 from engineering_control.supervisor.by_rule import plan_record
+from engineering_control.supervisor.migrations import Migrations
 
 KIND: Final = "standing_work"
 # One turn an hour for a project at most.
@@ -188,6 +189,23 @@ holds work (raise_limit), to what the work that waits needs and at most what one
 gives. Say in your report which limit you raised, from what to what, and what goes on for \
 it. Where a raise waits for the administrator (the third within a day), say what spends, \
 as far as the reviews say it (list_reviews).
+8. Replacements of its services ("replacements"): another project replaces a service of \
+this one (falcone-serverless replaces Knative, falcone-workflow replaces Temporal), and \
+the administrator gave you the migration to carry, on 15 December 2026. Each lists what \
+waits and the tool that carries it out. Read it (get_replacement) and carry it forward, in \
+this order: sort what names the old service (run_replacement_check sorting, then \
+place_replacement_record: accept_agreed for what both models agreed on, and each answer \
+the models differ on, read with get_item); list what the old service does and what of the \
+new project covers it (run_replacement_check listing, then covering); propose the User \
+Stories for what nothing covers and decide the steps every migration has \
+(plan_replacement); carry out the batches the page shows (carry_out_replacement close, \
+labels and reword, with the digest you read, leaving out with skip what you doubt); and \
+move a planned replacement to migrating once its records are sorted, so that work on the \
+old service is held (plan_replacement stage). A bug of the old service is still a bug: it \
+is fixed by its severity until the cut-over. The cut-over and the retirement, taking a \
+replacement back and withdrawing it are the administrator's: say in your report what of \
+the migration stands in their way (the readiness, what nothing covers yet). A step that \
+the administrator dropped stays dropped.
 Where "room" names a reason, the budgets leave no room: start nothing, and do the rest. \
 You never approve, publish, merge or deploy; the platform merges what is green.
 Then close the incident with conclude_incident: what you did, one line each, and what is \
@@ -628,7 +646,17 @@ def survey(
         "connected": connected(db, project),
         # The limits of tokens or of money that hold the project's reviews back now.
         "limits_held": limits.held(db, project),
+        # The replacements of its services, and what of each waits (Q25).
+        "replacements": _replacements(db, project),
     }
+
+
+def _replacements(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
+    """What waits of each replacement of a service of the project. Read only where one
+    was said: the pages of a replacement are read whole."""
+    if not Migrations.keys(db, project.id):
+        return []
+    return Migrations(sessionmaker(bind=db.get_bind())).of_project(db, project.id, project.name)
 
 
 def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
@@ -698,6 +726,9 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
     raisable = [held for held in found.get("limits_held") or [] if held.get("most") is not None]
     if raisable:
         reasons.append(f"{len(raisable)} limit(s) of tokens or money hold its reviews back")
+    moving = [entry for entry in found.get("replacements") or [] if entry.get("waits")]
+    if moving:
+        reasons.append(f"{len(moving)} replacement(s) of its services have work that waits")
     return reasons
 
 
@@ -734,6 +765,12 @@ def signature(found: dict[str, Any]) -> str:
         # Ready ones no turn has read are another state of things than the same number
         # of ready ones that were all read and left.
         told["unread"] = found["enhancements_unread_count"]
+    if found.get("replacements"):
+        # What waits of each, with its numbers: a batch that grew is another state.
+        told["replacements"] = sorted(
+            f"{entry['replacement']}:{entry.get('stage')}:{'|'.join(entry.get('waits') or [])}"
+            for entry in found["replacements"]
+        )
     if found.get("limits_held"):
         # With what each is set to: a limit that was raised and is reached again is
         # another state of things.
@@ -935,4 +972,8 @@ SAYS: Final = {
     "cancel_run": "runs stopped",
     "pause_queue": "queues paused",
     "propose_items": "proposals of items",
+    "run_replacement_check": "checks of a replacement started",
+    "place_replacement_record": "records of a replacement placed",
+    "carry_out_replacement": "batches of a replacement carried out",
+    "plan_replacement": "plans of a replacement written",
 }

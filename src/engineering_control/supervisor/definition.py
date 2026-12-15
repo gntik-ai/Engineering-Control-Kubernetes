@@ -48,6 +48,10 @@ _PROJECT: Final = {
     "description": "The project's name, as list_projects gives it.",
 }
 _ITEM: Final = {"type": "string", "description": "The item's id, as list_items gives it."}
+_REPLACEMENT: Final = {
+    "type": "string",
+    "description": "The replacement's id, as get_replacement gives it.",
+}
 _QUEUE: Final = {"type": "string", "description": "The queue's id, as list_queues gives it."}
 _RUN: Final = {"type": "string", "description": "The run's id, as list_runs gives it."}
 _CONFIDENCE: Final = {
@@ -816,6 +820,140 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         _schema(
             {"item": _ITEM, "reason": _REASON, "confidence": _CONFIDENCE},
             ("item", "reason", "confidence"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
+        "get_replacement",
+        "read",
+        "Read a replacement of a service",
+        "A connected project that replaces a service of this one (falcone-serverless "
+        "replaces Knative in falcone): where it stands, what of it waits and which of your "
+        "tools carries that out, the sorting of the records that name the old service, the "
+        "batches that would close, label or rewrite them now with the mark they are shown "
+        "with (digest), what the old service does and what of the new project covers each "
+        "capability, the steps of every migration, and the retirement. Without "
+        "replacement: every replacement of the project's services, with what waits.",
+        _schema({"project": _PROJECT, "replacement": _REPLACEMENT}, ("project",)),
+    ),
+    Tool(
+        "run_replacement_check",
+        "operate",
+        "Start a check of a replacement",
+        "Start one of a replacement's runs, as its page does: sorting (two models place "
+        "each record that names the old service), rewrites (a model rewrites for the "
+        "capability what is worded by the old service), listing (what the old service "
+        "does) or covering (what of the new project covers each capability). Each spends "
+        "from the project's review limit; it holds at once where the project lets you "
+        "start work by yourself.",
+        _schema(
+            {
+                "project": _PROJECT,
+                "replacement": _REPLACEMENT,
+                "check": {"type": "string", "enum": ["sorting", "rewrites", "listing", "covering"]},
+                "reason": _REASON,
+            },
+            ("project", "replacement", "check", "reason"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
+        "place_replacement_record",
+        "operate",
+        "Place a record of a replacement",
+        "Decide where a record that names the old service belongs, from the sorting's "
+        "answers: accept (the place answered, or the place you give), aside (set the "
+        "answer aside), or accept_agreed (every answer both models agreed on, in one "
+        "step). Places: old (work on the old service), keep (needed until it is retired), "
+        "capability (worded by the old service), migration (part of the migration), "
+        "passing (names it in passing). Read the record's text first (get_item).",
+        _schema(
+            {
+                "project": _PROJECT,
+                "replacement": _REPLACEMENT,
+                "choice": {"type": "string", "enum": ["accept", "aside", "accept_agreed"]},
+                "record": {
+                    "type": "string",
+                    "description": "The record's id, as the sorting lists it.",
+                },
+                "place": {
+                    "type": "string",
+                    "enum": ["old", "keep", "capability", "migration", "passing"],
+                },
+                "reason": _REASON,
+                "confidence": _CONFIDENCE,
+            },
+            ("project", "replacement", "choice", "reason", "confidence"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
+        "carry_out_replacement",
+        "operate",
+        "Carry out a batch of a replacement",
+        "Carry out what the replacement's page shows now, as the administrator's approval "
+        "does: close (what is work on the old service is closed as superseded, on GitHub as "
+        "not planned with a comment that names the replacement), labels (the labels of the "
+        "replacement on GitHub) or reword (the rewrites that were proposed). Give the "
+        "digest get_replacement shows for that batch, and the lines you leave out (skip). "
+        "Everything can be taken back for 30 days. It is carried out within half a minute.",
+        _schema(
+            {
+                "project": _PROJECT,
+                "replacement": _REPLACEMENT,
+                "kind": {"type": "string", "enum": ["close", "labels", "reword"]},
+                "digest": {"type": "string", "description": "The batch's digest, as shown."},
+                "skip": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The ids of the lines left out.",
+                },
+                "reason": _REASON,
+                "confidence": _CONFIDENCE,
+            },
+            ("project", "replacement", "kind", "digest", "reason", "confidence"),
+        ),
+        modes=MODES,
+    ),
+    Tool(
+        "plan_replacement",
+        "operate",
+        "Plan a replacement",
+        "Write the migration's missing work: propose (a User Story in the replacing project "
+        "for each capability nothing covers; it waits there for that project's approval), "
+        "write_step or drop_step (one of the steps every migration has, written as a User "
+        "Story in the project that has to do it, or said not to be needed by this "
+        "migration), or stage (move the replacement to planned, migrating or frozen; the "
+        "cut-over and the retirement are the administrator's).",
+        _schema(
+            {
+                "project": _PROJECT,
+                "replacement": _REPLACEMENT,
+                "action": {
+                    "type": "string",
+                    "enum": ["propose", "write_step", "drop_step", "stage"],
+                },
+                "capabilities": {"type": "array", "items": {"type": "string"}},
+                "step": {
+                    "type": "string",
+                    "enum": [
+                        "data",
+                        "side_by_side",
+                        "cutover",
+                        "tests",
+                        "consumers",
+                        "documentation",
+                        "retirement",
+                    ],
+                },
+                "stage": {
+                    "type": "string",
+                    "enum": ["planned", "migrating", "frozen", "cut_over", "retired"],
+                },
+                "reason": _REASON,
+                "confidence": _CONFIDENCE,
+            },
+            ("project", "replacement", "action", "reason", "confidence"),
         ),
         modes=MODES,
     ),

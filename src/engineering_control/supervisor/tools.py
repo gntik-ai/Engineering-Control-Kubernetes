@@ -85,6 +85,8 @@ from engineering_control.supervisor.conversation import Conversation
 from engineering_control.supervisor.definition import TOOLS
 from engineering_control.supervisor.following import Following
 from engineering_control.supervisor.learning import ProcessLearning, delivery_brief, draft_issue
+from engineering_control.supervisor.migrations import CHECKS, ITS_STAGES, Migrations
+from engineering_control.supervisor.migrations import TOOL as TOOL_CARRY
 from engineering_control.supervisor.operations import Operations
 from engineering_control.supervisor.reviews import ReviewHistory
 
@@ -162,6 +164,12 @@ BY_ITSELF: Final = {
     # what it notes for its own later turns.
     "skip_item": "work_unasked",
     "reopen_item": "work_unasked",
+    # A replacement of a service (Q25): its runs spend like any work that is started;
+    # placing, planning and the stages are sorting work; a batch closes on GitHub.
+    "run_replacement_check": "start_unasked",
+    "place_replacement_record": "work_unasked",
+    "plan_replacement": "work_unasked",
+    "carry_out_replacement": "close_unasked",
     "remember_approach": "work_unasked",
     "retry_run": "start_unasked",
     "take_up_run": "start_unasked",
@@ -269,6 +277,15 @@ def _checked(document: Document) -> dict[str, Any]:
     }
 
 
+# The tools that change a replacement of a service (Q25).
+REPLACING: Final = (
+    "run_replacement_check",
+    "place_replacement_record",
+    "carry_out_replacement",
+    "plan_replacement",
+)
+
+
 class Toolbox:
     def __init__(
         self,
@@ -302,6 +319,7 @@ class Toolbox:
         self.reviews = ReviewHistory(sessions)
         self.learning = ProcessLearning(sessions)
         self.plans = ExecutionPlans(sessions)
+        self.migrations = Migrations(sessions)
 
     # --- a call from the supervisor ------------------------------------------------------
 
@@ -541,7 +559,7 @@ class Toolbox:
             # What a queue was not made of is part of the record, with the reason.
             detail=_left_out(result) or None,
             # A severity's label is written to GitHub after it: the record says it waits.
-            result=result if name in ("rate_bug", "close_issue") else None,
+            result=result if name in ("rate_bug", "close_issue", TOOL_CARRY) else None,
         )
         return Outcome(f"Done: {intent.summary} {_text(result)}")
 
@@ -901,6 +919,12 @@ class Toolbox:
                     "limits": limits.shown(db, about),
                     "you_raise_one_limit_within_a_day": limits.A_DAY,
                 }
+        if name == "get_replacement":
+            asked = arguments.get("replacement")
+            return self.migrations.read(
+                str(arguments.get("project") or ""),
+                _uuid(asked, "a replacement") if asked else None,
+            )
         if name == "get_project":
             project = str(arguments.get("project") or "")
             sections = self.sections.of_project(project)
@@ -1847,6 +1871,8 @@ class Toolbox:
                 confirm=(unsure := self._unsure(arguments)),
                 lifts=self._fairly(arguments, unsure),
             )
+        if name in REPLACING:
+            return self._replacing(name, arguments)
         if name == "reopen_item":
             item = self._item(arguments)
             if item["state"] != "skipped":
@@ -1968,6 +1994,8 @@ class Toolbox:
         return tuple(section for section in waiting_cases.SECTIONS if section in named)
 
     def _perform(self, name: str, arguments: dict[str, Any], run_id: UUID | None = None) -> Any:
+        if name in REPLACING:
+            return self._replace(name, arguments)
         if name == "close_waiting_cases":
             # Not carried out inside the confirmation: it answers hundreds of cases, and
             # the pages that answer them live in the console. It is written down as
@@ -2339,6 +2367,108 @@ class Toolbox:
             confirm is not None
             and str(arguments.get("confidence") or "").lower() == "medium"
             and confirm == Toolbox._unsure(arguments)
+        )
+
+    def _replace(self, name: str, arguments: dict[str, Any]) -> Any:
+        project = str(arguments["project"])
+        key = UUID(str(arguments["replacement"]))
+        if name == "run_replacement_check":
+            return self.migrations.check(project, key, str(arguments["check"]))
+        if name == "place_replacement_record":
+            record = arguments.get("record")
+            return self.migrations.place(
+                project,
+                key,
+                str(arguments["choice"]),
+                UUID(str(record)) if record else None,
+                arguments.get("place"),
+            )
+        if name == "carry_out_replacement":
+            # Written to GitHub where the GitHub App is at hand: the console's worker
+            # carries it out within half a minute (Migrations.carry_asked).
+            return {"state": "asked"}
+        if arguments.get("action") == "stage":
+            return self.migrations.stage(project, key, str(arguments["stage"]))
+        return self.migrations.planned(
+            project,
+            key,
+            str(arguments["action"]),
+            [UUID(str(entry)) for entry in arguments.get("capabilities") or []],
+            arguments.get("step"),
+        )
+
+    def _replacing(self, name: str, arguments: dict[str, Any]) -> Intent:
+        """A change to a replacement of a service (Q25). What holds at once where the
+        project lets it: a run, a place, the plan, a batch; and the stages up to frozen.
+        The cut-over and the retirement are the administrator's."""
+        project = str(arguments.get("project") or "")
+        key = _uuid(arguments.get("replacement"), "a replacement")
+        stage = self.migrations.stage_of(project, key)
+        said = _words(arguments.get("reason"), 240)
+        unsure = self._unsure(arguments)
+        if name == "run_replacement_check":
+            check = str(arguments.get("check") or "")
+            if check not in CHECKS:
+                raise ProjectInvalid(f"A check of a replacement is one of {', '.join(CHECKS)}.")
+            return Intent(
+                f"Start the {check} of a replacement in {project}: {said}",
+                project,
+                confirm="A run of a replacement spends from the project's review limit.",
+                lifts=True,
+            )
+        if name == "place_replacement_record":
+            choice = str(arguments.get("choice") or "")
+            if choice not in ("accept", "aside", "accept_agreed"):
+                raise ProjectInvalid("Accept an answer, set it aside, or accept the agreed ones.")
+            if choice != "accept_agreed":
+                _uuid(arguments.get("record"), "a record")
+            return Intent(
+                f"Place records of a replacement in {project} ({choice}): {said}",
+                project,
+                confirm=unsure,
+                lifts=unsure is None or self._fairly(arguments, unsure),
+            )
+        if name == "carry_out_replacement":
+            kind = str(arguments.get("kind") or "")
+            shown = self.migrations.lines(project, key, kind)
+            if not shown["lines"]:
+                raise ProjectConflict("Nothing of that kind waits to be carried out.")
+            if str(arguments.get("digest") or "") != str(shown["digest"] or ""):
+                raise ProjectConflict(
+                    "What would be carried out changed since it was read: read it again."
+                )
+            left = {str(entry) for entry in arguments.get("skip") or []}
+            count = sum(1 for line in shown["lines"] if str(line.get("id")) not in left)
+            return Intent(
+                f"Carry out {count} line(s) of “{kind}” for a replacement in {project}: {said}",
+                project,
+                confirm=unsure or "What is closed or written on GitHub is the project's to allow.",
+                lifts=unsure is None or self._fairly(arguments, unsure),
+            )
+        action = str(arguments.get("action") or "")
+        if action == "stage":
+            wanted = str(arguments.get("stage") or "")
+            if wanted == stage:
+                raise ProjectConflict(f"The replacement is {stage} already.")
+            if wanted not in ITS_STAGES or stage not in ITS_STAGES:
+                return Intent(
+                    f"Move a replacement in {project} from {stage} to {wanted}: {said}",
+                    project,
+                    confirm="The cut-over and the retirement of a service are the administrator's.",
+                )
+            return Intent(
+                f"Move a replacement in {project} from {stage} to {wanted}: {said}",
+                project,
+                confirm=unsure,
+                lifts=unsure is None or self._fairly(arguments, unsure),
+            )
+        if action not in ("propose", "write_step", "drop_step"):
+            raise ProjectInvalid("Propose, write or drop a step, or move the stage.")
+        return Intent(
+            f"Plan a replacement in {project} ({action}): {said}",
+            project,
+            confirm=unsure,
+            lifts=unsure is None or self._fairly(arguments, unsure),
         )
 
     def _requeued(self, queue_id: str, item_id: str) -> bool:
