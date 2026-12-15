@@ -123,12 +123,43 @@ def test_the_supervisor_carries_a_replacement_up_to_the_cut_over(tmp_path: Path)
             found = standing.survey(db, project)
         (entry,) = found["replacements"]
         assert entry["stage"] == "migrating"
-        # The Epic left out has open work under it: nothing the supervisor can close.
+        # The Epic left out has open work under it, which nobody placed yet: the line
+        # names it, the supervisor reads it as it reads an Issue and says what it is.
         assert entry["waits"] == [
             "carrying: 1 line(s) to label (carry_out_replacement labels)",
+            "carrying: 4 open record(s) under a line to close have no place "
+            "(get_item, then place_replacement_record mark)",
             "plan: 7 step(s) of every migration undecided "
             "(plan_replacement write_step or drop_step)",
         ]
+        (held,) = [
+            line for line in migrations.lines("falcone", key, "close")["lines"] if line["blocked"]
+        ]
+        assert len(held["under"]) == 4
+        (story,) = [entry for entry in held["under"] if entry["kind"] == "stories"]
+        record = asyncio.run(toolbox._read("get_item", {"item": story["id"]}))
+        assert (record["kind"], record["title"], record["state"]) == (
+            "stories",
+            story["title"],
+            "open",
+        )
+        assert record["project"] == "falcone" and record["epics"]
+        for under in held["under"]:
+            placing = {
+                **sure,
+                "choice": "mark",
+                "record": under["id"],
+                "kind": under["kind"],
+                "place": "keep",
+                "reason": "Needed until Knative is retired.",
+            }
+            assert toolbox._intent("place_replacement_record", placing).lifts
+            toolbox._perform("place_replacement_record", placing)
+        with repo.sessions() as db:
+            project = db.query(ProjectRecord).filter_by(name="falcone").one()
+            found = standing.survey(db, project)
+        (entry,) = found["replacements"]
+        assert not any("under a line" in wait for wait in entry["waits"])
         reasons = standing.calls_for(found, datetime.now(UTC))
         assert "1 replacement(s) of its services have work that waits" in reasons
         marked = standing.signature(found)

@@ -358,6 +358,10 @@ def waiting(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
     return found
 
 
+# The records under a line that cannot be closed, named on the line.
+UNDER_SHOWN: Final = 20
+
+
 class ServiceCarry:
     """What would be carried out for a replacement, the approval of it, and taking a
     batch back."""
@@ -502,6 +506,7 @@ class ServiceCarry:
         closing = {line["id"] for line in lines["close"]}
         for line in lines["close"]:
             line["blocked"] = None
+            line["under"] = []
             if line["kind"] == "issues":
                 continue
             try:
@@ -520,6 +525,11 @@ class ServiceCarry:
             ]
             if others:
                 line["blocked"] = self._others(len(others))
+                # Which they are, so that whoever reads the line can say what each is.
+                line["under"] = [
+                    {"id": entry["id"], "kind": entry["kind"], "title": entry["title"]}
+                    for entry in others[:UNDER_SHOWN]
+                ]
         why_not = (
             "The replacement is only planned: nothing is closed, labelled or rewritten "
             "before it is migrating. Change the stage first."

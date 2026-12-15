@@ -36,11 +36,17 @@ from engineering_control.dashboard.project_records import (
 from engineering_control.dashboard.service_carry import ServiceCarry
 from engineering_control.dashboard.service_plan import ServicePlan
 from engineering_control.dashboard.service_retire import ServiceRetire
-from engineering_control.dashboard.service_sort import ServiceSort
-from engineering_control.dashboard.services import STAGES, Services
+from engineering_control.dashboard.service_sort import MARK_OF, ServiceSort
+from engineering_control.dashboard.services import MARKED, STAGES, Services, said_of
 from engineering_control.db.models import (
+    BacklogItem,
     ProjectConnection,
+    ProjectEpic,
+    ProjectIssueStory,
+    ProjectRecord,
     ProjectService,
+    ProjectStoryEpic,
+    ProjectUserStory,
     ServiceReplacement,
     SupervisorAction,
 )
@@ -54,6 +60,9 @@ KINDS: Final = ("close", "labels", "reword")
 # A run of a check that is under way is not started again.
 UNDER_WAY: Final = ("queued", "running", "asking", "waiting", "paused")
 TOOL: Final = "carry_out_replacement"
+# What the supervisor reads of an Epic or a User Story: its text, cut here.
+TEXT_CHARACTERS: Final = 6000
+LISTED: Final = 40
 
 
 def _under_way(run: dict[str, Any] | None) -> bool:
@@ -136,6 +145,19 @@ class Migrations:
                     waits.append(
                         f"carrying: {len(lines)} line(s) to {verb} (carry_out_replacement {kind})"
                     )
+            # A line held by open records under it waits for someone to say what each of
+            # them is; once each has a place, the line waits for nothing more here.
+            unsaid = {
+                entry["id"]
+                for line in (carrying.get("close") or {}).get("lines") or []
+                if line.get("blocked")
+                for entry in line.get("under") or []
+            } - self._marked(key)
+            if unsaid:
+                waits.append(
+                    f"carrying: {len(unsaid)} open record(s) under a line to close have no "
+                    "place (get_item, then place_replacement_record mark)"
+                )
         rewrites = carrying.get("rewrites") or {}
         if rewrites.get("proposals"):
             waits.append(
@@ -257,16 +279,106 @@ class Migrations:
         raise ProjectInvalid(f"A check of a replacement is one of {', '.join(CHECKS)}.")
 
     def place(
-        self, project: str, key: UUID, choice: str, record: UUID | None, place: str | None
+        self,
+        project: str,
+        key: UUID,
+        choice: str,
+        record: UUID | None,
+        place: str | None,
+        kind: str | None = None,
     ) -> dict[str, Any]:
         """Take an answer of the sorting, as it was answered or another place, or set it
-        aside; or take every answer both models agreed on."""
+        aside; or take every answer both models agreed on. ``mark`` says what one record
+        is to the service without an answer of the sorting, as the record's own page
+        does: what an open record under a line to close is, most of all."""
         self._own(project, key)
         if choice == "accept_agreed":
             return self.sort.accept(project, key)
         if record is None:
             raise ProjectInvalid("Name the record whose answer is taken or set aside.")
+        if choice == "mark":
+            if kind not in MARKED:
+                raise ProjectInvalid("Say which kind of record it is: " + ", ".join(MARKED) + ".")
+            if place not in MARK_OF:
+                raise ProjectInvalid("Choose what the record is to the service.")
+            return self.services.mark(project, key, kind, record, MARK_OF[place])
         return self.sort.decide(project, key, record, choice, place)
+
+    def _marked(self, key: UUID) -> set[str]:
+        with self.sessions() as db:
+            return {str(record) for (_kind, record) in said_of(db, key)}
+
+    def record(self, key: UUID) -> dict[str, Any]:
+        """An Epic or a User Story, read by its id as an Issue is read by ``get_item``: its
+        text, whether it is open, and what it is tied to."""
+        with self.sessions() as db:
+            found: tuple[str, ProjectEpic | ProjectUserStory] | None = None
+            epic = db.get(ProjectEpic, key)
+            story = None if epic is not None else db.get(ProjectUserStory, key)
+            if epic is not None and epic.archived_at is None:
+                found = ("epics", epic)
+            elif story is not None and story.archived_at is None:
+                found = ("stories", story)
+            project = db.get(ProjectRecord, found[1].project_id) if found else None
+            if found is None or project is None or project.archived_at is not None:
+                raise ProjectNotFound(str(key))
+            kind, row = found
+            text = row.description or ""
+            answer: dict[str, Any] = {
+                "id": str(row.id),
+                "kind": kind,
+                "project": project.name,
+                "title": row.title,
+                "state": "closed" if row.closed_at else "open",
+                "text": text[:TEXT_CHARACTERS] + (" […cut]" if len(text) > TEXT_CHARACTERS else ""),
+            }
+            if kind == "epics":
+                stories = db.execute(
+                    select(ProjectUserStory.id, ProjectUserStory.title, ProjectUserStory.closed_at)
+                    .join(
+                        ProjectStoryEpic,
+                        (ProjectStoryEpic.project_id == ProjectUserStory.project_id)
+                        & (ProjectStoryEpic.story_id == ProjectUserStory.id),
+                    )
+                    .where(
+                        ProjectStoryEpic.epic_id == row.id, ProjectUserStory.archived_at.is_(None)
+                    )
+                    .order_by(ProjectUserStory.title)
+                    .limit(LISTED)
+                ).all()
+                answer["user_stories"] = [
+                    {"id": str(i), "title": t, "state": "closed" if c else "open"}
+                    for i, t, c in stories
+                ]
+                return answer
+            epics = db.execute(
+                select(ProjectEpic.id, ProjectEpic.title)
+                .join(
+                    ProjectStoryEpic,
+                    (ProjectStoryEpic.project_id == ProjectEpic.project_id)
+                    & (ProjectStoryEpic.epic_id == ProjectEpic.id),
+                )
+                .where(ProjectStoryEpic.story_id == row.id, ProjectEpic.archived_at.is_(None))
+                .order_by(ProjectEpic.title)
+            ).all()
+            issues = db.execute(
+                select(
+                    BacklogItem.id, BacklogItem.title, BacklogItem.issue_number, BacklogItem.state
+                )
+                .join(
+                    ProjectIssueStory,
+                    (ProjectIssueStory.project_id == BacklogItem.project_id)
+                    & (ProjectIssueStory.item_id == BacklogItem.id),
+                )
+                .where(ProjectIssueStory.story_id == row.id)
+                .order_by(BacklogItem.title)
+                .limit(LISTED)
+            ).all()
+            answer["epics"] = [{"id": str(i), "title": t} for i, t in epics]
+            answer["issues"] = [
+                {"id": str(i), "title": t, "number": n, "state": st} for i, t, n, st in issues
+            ]
+            return answer
 
     def planned(
         self,

@@ -340,7 +340,9 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "read",
         "Read a backlog item",
         "One backlog item: where it is routed and why, its latest run, and, when it is a "
-        "GitHub issue, the issue's text and labels as they are now.",
+        "GitHub issue, the issue's text and labels as they are now. Given the id of an "
+        "Epic or a User Story, that record: its text, whether it is open, and what it is "
+        "tied to.",
         _schema({"item": _ITEM}, ("item",)),
     ),
     Tool(
@@ -864,17 +866,28 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "Decide where a record that names the old service belongs, from the sorting's "
         "answers: accept (the place answered, or the place you give), aside (set the "
         "answer aside), or accept_agreed (every answer both models agreed on, in one "
-        "step). Places: old (work on the old service), keep (needed until it is retired), "
-        "capability (worded by the old service), migration (part of the migration), "
-        "passing (names it in passing). Read the record's text first (get_item).",
+        "step). mark says what any record of the project is to the service, with its kind, "
+        "as the record's own page does: above all the open records listed under a line to "
+        "close that holds it ('under'). Places: old (work on the old service), keep "
+        "(needed until it is retired), capability (worded by the old service), migration "
+        "(part of the migration), passing (names it in passing). Read the record first: "
+        "get_item reads an Issue, an Epic or a User Story by its id.",
         _schema(
             {
                 "project": _PROJECT,
                 "replacement": _REPLACEMENT,
-                "choice": {"type": "string", "enum": ["accept", "aside", "accept_agreed"]},
+                "choice": {
+                    "type": "string",
+                    "enum": ["accept", "aside", "accept_agreed", "mark"],
+                },
                 "record": {
                     "type": "string",
-                    "description": "The record's id, as the sorting lists it.",
+                    "description": "The record's id, as the sorting or a line lists it.",
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": ["issues", "stories", "epics", "parts"],
+                    "description": "With mark: the kind of the record, as the line lists it.",
                 },
                 "place": {
                     "type": "string",

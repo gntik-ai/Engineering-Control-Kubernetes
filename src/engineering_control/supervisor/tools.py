@@ -645,7 +645,11 @@ class Toolbox:
 
     def _item(self, arguments: dict[str, Any]) -> dict[str, Any]:
         item_id = _uuid(arguments.get("item"), "an item")
-        item = self.backlog.get(item_id)
+        try:
+            item = self.backlog.get(item_id)
+        except ProjectNotFound:
+            # An Epic or a User Story: what a replacement's sorting and carrying name too.
+            return self.migrations.record(item_id)
         item.pop("project_id", None)
         item["run"] = self.runs.for_items([str(item_id)]).get(str(item_id))
         return item
@@ -2382,6 +2386,7 @@ class Toolbox:
                 str(arguments["choice"]),
                 UUID(str(record)) if record else None,
                 arguments.get("place"),
+                arguments.get("kind"),
             )
         if name == "carry_out_replacement":
             # Written to GitHub where the GitHub App is at hand: the console's worker
@@ -2418,10 +2423,14 @@ class Toolbox:
             )
         if name == "place_replacement_record":
             choice = str(arguments.get("choice") or "")
-            if choice not in ("accept", "aside", "accept_agreed"):
-                raise ProjectInvalid("Accept an answer, set it aside, or accept the agreed ones.")
+            if choice not in ("accept", "aside", "accept_agreed", "mark"):
+                raise ProjectInvalid(
+                    "Accept an answer, set it aside, accept the agreed ones, or mark a record."
+                )
             if choice != "accept_agreed":
                 _uuid(arguments.get("record"), "a record")
+            if choice == "mark" and not arguments.get("place"):
+                raise ProjectInvalid("Say what the record is to the service (place).")
             return Intent(
                 f"Place records of a replacement in {project} ({choice}): {said}",
                 project,

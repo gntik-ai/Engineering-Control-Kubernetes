@@ -16,6 +16,7 @@ interface Line {
   reason: string | null;
   /** Why it cannot be closed yet, where that is so. */
   blocked?: string | null;
+  under?: { id: string; kind: string; title: string }[];
   label?: string;
 }
 interface Proposal extends Line {
@@ -99,6 +100,15 @@ function Row({ project, line, children }: { project: string; line: Line; childre
         {children}
       </div>
       {line.blocked ? <p className="text-xs text-muted-foreground">Left as it is: {line.blocked}</p> : null}
+      {line.blocked && line.under?.length ? (
+        <ul className="ms-4 list-disc text-xs text-muted-foreground">
+          {line.under.map((entry) => (
+            <li key={entry.id}>
+              {entry.kind === 'stories' ? 'User Story' : entry.kind === 'epics' ? 'Epic' : 'Issue'}: {entry.title}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </li>
   );
 }

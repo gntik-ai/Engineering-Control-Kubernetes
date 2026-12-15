@@ -199,7 +199,10 @@ the models differ on, read with get_item); list what the old service does and wh
 new project covers it (run_replacement_check listing, then covering); propose the User \
 Stories for what nothing covers and decide the steps every migration has \
 (plan_replacement); carry out the batches the page shows (carry_out_replacement close, \
-labels and reword, with the digest you read, leaving out with skip what you doubt); and \
+labels and reword, with the digest you read, leaving out with skip what you doubt); \
+where a line to close is held by open records under it ("under"), read each (get_item) \
+and say what it is (place_replacement_record mark, with its kind): one that is work on the \
+old service closes with it, one that is not keeps the line open, and that is fine; and \
 move a planned replacement to migrating once its records are sorted, so that work on the \
 old service is held (plan_replacement stage). A bug of the old service is still a bug: it \
 is fixed by its severity until the cut-over. The cut-over and the retirement, taking a \
