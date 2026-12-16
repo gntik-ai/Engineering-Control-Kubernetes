@@ -291,6 +291,17 @@ def _bug_rows(session: Session, project: UUID, rows: Subquery) -> ColumnElement[
     )
 
 
+def _not_bug(rows: Subquery, bug_row: ColumnElement[bool]) -> ColumnElement[bool]:
+    """The rows of the Issues table beside the bugs: the issues that are not bugs, and a
+    bug while it is still a proposal of the import, which is decided there like the others
+    and is listed with the bugs once approved (16 December: falcone-workflow's import could
+    not finish, its two bugs shown nowhere they could be approved)."""
+    return cast(
+        ColumnElement[bool],
+        ~bug_row | (rows.c.proposal & rows.c.review.in_(("proposal", "pending"))),
+    )
+
+
 def _approvable(rows: Subquery, kind: Kind) -> ColumnElement[bool]:
     pending = rows.c.review.in_(("proposal", "pending"))
     if kind == "epics":
@@ -647,7 +658,7 @@ class PlanningRecords:
             if kind == "issues":
                 bug_row = _bug_rows(session, project.id, rows)
                 if bugs and not focus:
-                    listed = bug_row if bugs == "only" else ~bug_row
+                    listed = bug_row if bugs == "only" else _not_bug(rows, bug_row)
                     matches = matches & listed
             scope: ColumnElement[bool] = true()
             view = issue_state if kind == "issues" else state
@@ -1011,7 +1022,7 @@ class PlanningRecords:
             )
             if kind == "issues" and bugs:
                 bug_row = _bug_rows(session, project.id, rows)
-                query = query.where(bug_row if bugs == "only" else ~bug_row)
+                query = query.where(bug_row if bugs == "only" else _not_bug(rows, bug_row))
             view = issue_state if kind == "issues" else state
             if view:
                 query = query.where(_state_bucket(rows, kind) == view)

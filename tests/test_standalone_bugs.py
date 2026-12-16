@@ -212,3 +212,43 @@ def test_automatic_bug_review_does_not_manufacture_a_parent(tmp_path: Path) -> N
         assert not row["automatic_review"]["questions"] and not row["automatic_review"]["proposals"]
     finally:
         client.close()
+
+
+def test_a_bug_the_import_proposes_is_decided_with_the_issues_then_listed_as_a_bug(
+    tmp_path: Path,
+) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        pid = repo.projects.identity_of("falcone")
+        with repo.sessions.begin() as db:
+            db.add(
+                WorkspaceImport(
+                    project_id=pid, repository="gntik-ai/falcone", branch="main", stage="complete"
+                )
+            )
+            db.flush()
+            import_issues(db, db.get_one(ProjectRecord, pid), [snapshot(12, labels=["bug"])])
+            candidate = WorkspaceCandidate(
+                project_id=pid,
+                kind="issues",
+                number=12,
+                identity="issue:12",
+                origin="intake",
+                title="Existing defect",
+                parents=[],
+            )
+            db.add(candidate)
+            db.flush()
+            key = str(candidate.id)
+        # The Issues table lists it while it waits for a decision, and Approve all takes it.
+        beside = client.get(BASE, params={"bugs": "without"}).json()["items"]
+        assert [row["id"] for row in beside] == [key]
+        pending = client.get(BASE + "/pending", params={"bugs": "without"}).json()
+        assert pending["ids"] == [key]
+        assert post(client, "planning/issues/decisions", **pending).status_code == 200
+        # Decided, it stands with the bugs, apart from the plan.
+        assert client.get(BASE, params={"bugs": "without"}).json()["items"] == []
+        [bug] = client.get(BASE, params={"bugs": "only"}).json()["items"]
+        assert bug["standalone_bug"] and not bug["proposal"] and not bug["story_ids"]
+    finally:
+        client.close()

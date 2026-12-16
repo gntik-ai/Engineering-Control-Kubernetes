@@ -1578,3 +1578,12 @@ records were in the project's backlog before the import, with no workspace revie
 import makes such a record approved, but skips one whose own copy is newer than the
 repository snapshot, and these were. Approving one now links it as it stands and publishes
 nothing.
+
+### A bug the import proposes is decided on the Issues table (16 December)
+
+falcone-workflow's import could not finish: two of its Issue proposals, #383 and #384, are
+bugs, and no page offered to approve them. The Issues table lists everything but bugs, and
+the Bugs page has no decisions of the import; the bugs-only table that had them was shown
+nowhere. Now the Issues table keeps a bug while it is still a proposal of the import, so
+Approve all and the row's Approve take it like the others; once decided it is listed with
+the bugs, apart from the plan, with no User Story.
