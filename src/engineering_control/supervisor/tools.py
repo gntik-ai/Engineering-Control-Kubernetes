@@ -925,9 +925,12 @@ class Toolbox:
                 }
         if name == "get_replacement":
             asked = arguments.get("replacement")
+            one = arguments.get("rewrite")
             return self.migrations.read(
                 str(arguments.get("project") or ""),
                 _uuid(asked, "a replacement") if asked else None,
+                rewrites_page=int(arguments.get("rewrites_page") or 1),
+                rewrite=_uuid(one, "a rewrite") if one else None,
             )
         if name == "get_project":
             project = str(arguments.get("project") or "")

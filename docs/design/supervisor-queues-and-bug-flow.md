@@ -1587,3 +1587,29 @@ the Bugs page has no decisions of the import; the bugs-only table that had them 
 nowhere. Now the Issues table keeps a bug while it is still a proposal of the import, so
 Approve all and the row's Approve take it like the others; once decided it is listed with
 the bugs, apart from the plan, with no User Story.
+
+### The complete migration of Knative and Temporal, asked of the supervisor (16 December)
+
+**Asked.** "Coordinate with the supervisor, using only the portal's features, to carry out
+the final, fully functional migration to falcone-serverless and falcone-workflow: entirely
+remove Knative and Temporal, replacing them with these two projects, and work with the
+supervisor on the bugs that arise."
+
+**Asked on Falcone's Supervisor page (21:05 UTC), by its composer.** The supervisor read both
+replacements, carried out Temporal's batch of 17 labels, and answered: neither replacement can
+yet do on staging what the old service does (Knative: 0 of 22 capabilities finished; Temporal:
+3 capabilities proposed, none accepted), with the work in order across falcone,
+falcone-charts, falcone-serverless and falcone-workflow, and what waits for the
+administrator. Two things failed, both the platform's:
+
+- **The replacement read was cut.** Temporal's 41 rewrites ran to 350 kB with their whole
+  texts, and the supervisor's answer is cut at 40 kB: before the rewrites' digest and the
+  steps of the plan. **Fixed:** the read gives the plan and the retirement before the
+  carrying, and the rewrites last, twelve at a time, each by what it changes (the lines
+  taken out and put in, at most 400 characters); `rewrites_page` gives the next twelve and
+  `rewrite` one of them whole (`migrations.rewrites_shown`).
+- **The steps written as User Stories could not be read.** A step of a migration is written
+  as a proposed User Story, which waits on the project's Coverage page and is not yet a
+  record, so `get_item` answered "Nothing with that name or id exists". **Fixed:** `get_item`
+  reads a proposed Epic or User Story too, with the word it waits for, and once approved,
+  the record it became (`Migrations._proposed`).

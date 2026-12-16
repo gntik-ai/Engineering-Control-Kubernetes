@@ -3,6 +3,7 @@ and its tools do what the replacement's page does, up to the stage frozen. The c
 and the retirement stay the administrator's."""
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -10,7 +11,7 @@ from uuid import UUID
 
 import pytest
 
-from engineering_control.dashboard.project_records import ProjectConflict
+from engineering_control.dashboard.project_records import ProjectConflict, ProjectNotFound
 from engineering_control.db.models import (
     BacklogItem,
     ProjectRecord,
@@ -18,7 +19,7 @@ from engineering_control.db.models import (
     WorkspaceAction,
 )
 from engineering_control.supervisor import standing
-from engineering_control.supervisor.migrations import Migrations
+from engineering_control.supervisor.migrations import Migrations, rewrites_shown
 from tests.test_bug_section import GitHub
 from tests.test_dashboard_web import _authenticated_client
 from tests.test_project_connections import ROOT, write
@@ -178,5 +179,65 @@ def test_the_supervisor_carries_a_replacement_up_to_the_cut_over(tmp_path: Path)
         assert marked != standing.signature({**found, "replacements": []})
         assert '"replacements"' in standing.INSTRUCTIONS
         assert "cut-over and the retirement" in standing.INSTRUCTIONS
+    finally:
+        client.close()
+
+
+def test_the_rewrites_are_read_a_page_at_a_time_each_by_what_it_changes() -> None:
+    # Temporal's 41 rewrites ran to 350 kB with their whole texts, and the supervisor's
+    # answer is cut at 40 kB: before the batch's digest, the steps and the plan.
+    whole = "\n".join(f"Line {n} of the record, as it stands." for n in range(400))
+    proposals = [
+        {
+            "id": f"r{n}",
+            "kind": "stories",
+            "called": "User Story",
+            "number": None,
+            "action": "reword",
+            "stale": False,
+            "title": f"Run flows on Temporal {n}",
+            "reason": "Names the engine by its role.",
+            "belongs": "here",
+            "before": {"title": f"Run flows on Temporal {n}", "text": whole + "\nOn Temporal."},
+            "after": {"title": f"Run durable flows {n}", "text": whole + "\nOn the engine."},
+        }
+        for n in range(30)
+    ]
+    block = {"digest": "d1", "proposals": proposals, "can_start": False, "why_not": "Done."}
+    first = rewrites_shown(block)
+    assert (first["digest"], first["count"], first["page"], first["pages"]) == ("d1", 30, 1, 3)
+    assert len(first["proposals"]) == 12 and "rewrites_page 2" in first["more"]
+    (line,) = first["proposals"][:1]
+    assert line["changes"] == "-On Temporal.\n+On the engine."
+    assert line["new_title"] == "Run durable flows 0" and "before" not in line
+    assert len(json.dumps(first)) < 8_000
+    last = rewrites_shown(block, 9)
+    assert last["page"] == 3 and len(last["proposals"]) == 6 and last["more"] is None
+
+
+def test_the_supervisor_reads_the_steps_and_one_rewrite_whole_and_a_proposed_story(
+    tmp_path: Path,
+) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        _made, replacement = replacing(client, repo)
+        toolbox = repo.toolbox
+        sure = {"project": "falcone", "replacement": replacement, "confidence": "high"}
+        toolbox._perform(
+            "plan_replacement",
+            {**sure, "action": "write_step", "step": "consumers", "reason": "Every caller."},
+        )
+        read = toolbox._read_records("get_replacement", sure)
+        assert list(read)[-1] == "carrying" and read["carrying"]["rewrites"]["page"] == 1
+        (step,) = [s for s in read["plan"]["steps"] if s["step"] == "consumers"]
+        written = step["written"]["id"]
+        # A step is written as a proposed User Story: get_item reads it, and says that
+        # it waits for the administrator's word.
+        story = asyncio.run(toolbox._read("get_item", {"item": written}))
+        assert story["state"] == "proposed" and story["decision"] == "pending"
+        assert story["title"] == "Change everything that calls Knative"
+        assert story["project"] == "falcone" and "Coverage" in story["waits"]
+        with pytest.raises(ProjectNotFound):
+            toolbox._read_records("get_replacement", {**sure, "rewrite": str(UUID(int=7))})
     finally:
         client.close()

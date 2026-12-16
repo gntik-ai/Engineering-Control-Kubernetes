@@ -342,7 +342,8 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "One backlog item: where it is routed and why, its latest run, and, when it is a "
         "GitHub issue, the issue's text and labels as they are now. Given the id of an "
         "Epic or a User Story, that record: its text, whether it is open, and what it is "
-        "tied to.",
+        "tied to; one still proposed (a step of a migration written as a User Story) is "
+        "read too, with the word it waits for.",
         _schema({"item": _ITEM}, ("item",)),
     ),
     Tool(
@@ -834,9 +835,26 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "tools carries that out, the sorting of the records that name the old service, the "
         "batches that would close, label or rewrite them now with the mark they are shown "
         "with (digest), what the old service does and what of the new project covers each "
-        "capability, the steps of every migration, and the retirement. Without "
-        "replacement: every replacement of the project's services, with what waits.",
-        _schema({"project": _PROJECT, "replacement": _REPLACEMENT}, ("project",)),
+        "capability, the steps of every migration, and the retirement. The rewrites come "
+        "last, a page at a time, each by what it changes (rewrites_page); rewrite gives one "
+        "whole. Without replacement: every replacement of the project's services, with "
+        "what waits.",
+        _schema(
+            {
+                "project": _PROJECT,
+                "replacement": _REPLACEMENT,
+                "rewrites_page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Which page of the rewrites, from 1.",
+                },
+                "rewrite": {
+                    "type": "string",
+                    "description": "A rewrite's id: its whole text before and after.",
+                },
+            },
+            ("project",),
+        ),
     ),
     Tool(
         "run_replacement_check",

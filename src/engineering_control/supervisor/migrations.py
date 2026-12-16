@@ -19,6 +19,7 @@ console's worker that writes to GitHub (``carry_asked``), within half a minute.
 
 from __future__ import annotations
 
+import difflib
 from datetime import UTC, date, datetime
 from typing import Any, Final
 from uuid import UUID
@@ -49,6 +50,7 @@ from engineering_control.db.models import (
     ProjectUserStory,
     ServiceReplacement,
     SupervisorAction,
+    WorkspaceCandidate,
 )
 from engineering_control.github_app import GitHubApp
 
@@ -63,6 +65,69 @@ TOOL: Final = "carry_out_replacement"
 # What the supervisor reads of an Epic or a User Story: its text, cut here.
 TEXT_CHARACTERS: Final = 6000
 LISTED: Final = 40
+# The rewrites of a replacement are read a page at a time, each shown by what it changes:
+# their whole texts ran to 350 kB for Temporal (41 of them), and the supervisor's answer is
+# cut at 40 kB, before the batch's digest and the steps of the plan.
+REWRITES_PAGE: Final = 12
+CHANGES_CHARACTERS: Final = 400
+
+
+def _changes(before: dict[str, Any], after: dict[str, Any]) -> str:
+    """What a rewrite changes in a record's text: the lines taken out (-) and put in (+)."""
+    lines = [
+        line
+        for line in difflib.unified_diff(
+            str(before.get("text") or "").splitlines(),
+            str(after.get("text") or "").splitlines(),
+            lineterm="",
+            n=0,
+        )
+        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    ]
+    said = "\n".join(lines)
+    return said[:CHANGES_CHARACTERS] + (" […cut]" if len(said) > CHANGES_CHARACTERS else "")
+
+
+def _rewrite_line(proposal: dict[str, Any]) -> dict[str, Any]:
+    before = proposal.get("before") or {}
+    after = proposal.get("after") or {}
+    line = {
+        key: proposal.get(key)
+        for key in ("id", "kind", "called", "number", "action", "stale", "title", "reason")
+    }
+    if after.get("title") and after.get("title") != before.get("title"):
+        line["new_title"] = after.get("title")
+    if proposal.get("belongs") and proposal.get("belongs") != "here":
+        line["belongs"] = proposal.get("belongs")
+    line["changes"] = _changes(before, after)
+    return line
+
+
+def rewrites_shown(block: dict[str, Any], page: int = 1) -> dict[str, Any]:
+    """The rewrites of a replacement as the supervisor reads them: the batch's digest
+    first, then one page of them, each by what it changes."""
+    proposals = list(block.get("proposals") or [])
+    pages = max(1, -(-len(proposals) // REWRITES_PAGE))
+    page = min(max(1, page), pages)
+    shown = proposals[(page - 1) * REWRITES_PAGE : page * REWRITES_PAGE]
+    return {
+        "digest": block.get("digest"),
+        "count": len(proposals),
+        "page": page,
+        "pages": pages,
+        **{key: block.get(key) for key in ("can_start", "why_not", "failed")},
+        "run": {key: (block.get("run") or {}).get(key) for key in ("state", "done", "total")}
+        if block.get("run")
+        else None,
+        "proposals": [_rewrite_line(proposal) for proposal in shown],
+        "more": (
+            f"get_replacement with rewrites_page {page + 1} shows the next {REWRITES_PAGE}."
+            if page < pages
+            else None
+        ),
+        "whole": "get_replacement with rewrite (its id) shows one rewrite's whole text, "
+        "before and after.",
+    }
 
 
 def _under_way(run: dict[str, Any] | None) -> bool:
@@ -233,15 +298,32 @@ class Migrations:
 
     # --- reading -------------------------------------------------------------------------
 
-    def read(self, project: str, key: UUID | None = None) -> dict[str, Any]:
-        """One replacement in full, as its page shows it, or the project's replacements."""
+    def read(
+        self,
+        project: str,
+        key: UUID | None = None,
+        *,
+        rewrites_page: int = 1,
+        rewrite: UUID | None = None,
+    ) -> dict[str, Any]:
+        """One replacement in full, as its page shows it, or the project's replacements.
+        Its rewrites come a page at a time, each by what it changes; ``rewrite`` gives one
+        of them whole."""
         if key is None:
             with self.sessions() as db:
                 record = active_project(db, project)
                 return {"replacements": self.of_project(db, record.id, project)}
         self._own(project, key)
-        sorting = self.sort.shown(project, key)
         carrying = self.carry.shown(project, key)
+        rewrites = carrying.get("rewrites") or {}
+        if rewrite is not None:
+            found = next(
+                (p for p in rewrites.get("proposals") or [] if p.get("id") == str(rewrite)), None
+            )
+            if found is None:
+                raise ProjectNotFound(str(rewrite))
+            return {"digest": rewrites.get("digest"), "rewrite": found}
+        sorting = self.sort.shown(project, key)
         return {
             **self.waiting(project, key),
             "statement": self.services.shown(project, key),
@@ -253,15 +335,17 @@ class Migrations:
                 "waiting": sorting.get("waiting"),
                 "together": sorting.get("together"),
             },
-            "carrying": {
-                key_: carrying.get(key_)
-                for key_ in ("can", "why_not", "close", "labels", "rewrites", "stage")
-            },
             "plan": self.plan.shown(project, key),
             "retirement": {
                 key_: value
                 for key_, value in self.retire.shown(project, key).items()
                 if key_ != "places"
+            },
+            # Last, as the longest: what is cut of an answer is cut at its end.
+            "carrying": {
+                **{key_: carrying.get(key_) for key_ in ("can", "why_not", "close", "labels")},
+                "stage": carrying.get("stage"),
+                "rewrites": rewrites_shown(rewrites, rewrites_page),
             },
         }
 
@@ -319,6 +403,10 @@ class Migrations:
                 found = ("epics", epic)
             elif story is not None and story.archived_at is None:
                 found = ("stories", story)
+            if found is None:
+                proposed = self._proposed(db, key)
+                if proposed is not None:
+                    return proposed
             project = db.get(ProjectRecord, found[1].project_id) if found else None
             if found is None or project is None or project.archived_at is not None:
                 raise ProjectNotFound(str(key))
@@ -379,6 +467,34 @@ class Migrations:
                 {"id": str(i), "title": t, "number": n, "state": st} for i, t, n, st in issues
             ]
             return answer
+
+    def _proposed(self, db: Session, key: UUID) -> dict[str, Any] | None:
+        """An Epic or a User Story still proposed, as a step of a migration is written:
+        it waits on the project's Coverage page for the administrator's word."""
+        candidate = db.get(WorkspaceCandidate, key)
+        if candidate is None or candidate.kind not in ("epics", "stories"):
+            return None
+        if candidate.local_id is not None and candidate.local_id != key:
+            # Approved since: the record it became.
+            return self.record(candidate.local_id)
+        project = db.get(ProjectRecord, candidate.project_id)
+        if project is None or project.archived_at is not None:
+            return None
+        text = candidate.description or ""
+        return {
+            "id": str(candidate.id),
+            "kind": candidate.kind,
+            "project": project.name,
+            "title": candidate.title,
+            "state": "proposed",
+            "decision": candidate.decision,
+            "waits": "A proposal: it becomes a record once the administrator approves it on "
+            "the project's Coverage page."
+            if candidate.decision == "pending"
+            else None,
+            "text": text[:TEXT_CHARACTERS] + (" […cut]" if len(text) > TEXT_CHARACTERS else ""),
+            "parents": list(candidate.parents or []),
+        }
 
     def planned(
         self,
