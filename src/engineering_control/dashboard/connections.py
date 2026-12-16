@@ -181,6 +181,11 @@ def _finding(
 
 
 def _pending_issue_links(key: UUID) -> Select[tuple[ConnectionFinding]]:
+    """The links to or from an Issue that "Connect all issue links" records at one word.
+    A link a second model was asked about and did not suggest too is in doubt: it is left
+    under Needs you, for its own word or for "Accept all pending" with what is in doubt,
+    as it was not before 16 December, when one press of this button recorded 21 such
+    links to the wrong Issues."""
     f = ConnectionFinding
     return select(f).where(
         f.connection_id == key,
@@ -189,6 +194,7 @@ def _pending_issue_links(key: UUID) -> Select[tuple[ConnectionFinding]]:
         (f.source_kind == "issues")
         | (f.target_kind == "issues")
         | (f.target_kind.is_(None) & f.target_number.is_not(None)),
+        f.evidence["judge"]["agreed"].as_boolean().is_not(False),
     )
 
 

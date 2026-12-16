@@ -282,6 +282,27 @@ def test_connect_all_rechecks_evidence_and_leaves_new_or_changed_links_for_next_
         assert write(
             client, endpoint, through=pending["pending_issue_links"]["through"]
         ).json() == {"connected": 2, "stale": 2, "newer": 0}
+
+        # A link to an Issue that a second model was asked about and did not suggest too
+        # is in doubt: the button leaves it for its own word (16 December).
+        with repo.sessions.begin() as db:
+            src = catalog(db, db.get(ProjectRecord, pid)).local[issue_ids[0]]
+            dst = catalog(db, db.get(ProjectRecord, peer)).local[target]
+            doubted = repo.connection_analysis.model_link(
+                db,
+                db.get(ProjectConnection, UUID(key)),
+                src,
+                dst,
+                "Shares a word",
+                {"model": "haiku", "agreed": False},
+            )
+            assert doubted is not None and doubted.status == "pending"
+            doubted_id = doubted.id
+        left = client.get(path).json()["pending_issue_links"]
+        assert left["count"] == 2, "only the two whose evidence changed, as before it"
+        write(client, endpoint, through=left["through"])
+        with repo.sessions() as db:
+            assert db.get(ConnectionFinding, doubted_id).status == "pending"
     finally:
         client.__exit__(None, None, None)
 
