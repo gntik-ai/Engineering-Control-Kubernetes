@@ -32,6 +32,7 @@ itself could not be read.
 """
 
 import base64
+import gzip
 import json
 import os
 import shutil
@@ -321,15 +322,27 @@ def wait_for_way_out(environment):
         print(f"sandbox-step: waited {waited:.1f} s for the way out", flush=True)
 
 
+def read_job():
+    """The job: in SANDBOX_JOB, or, when it is too long for one variable, compressed in
+    SANDBOX_JOB_0 .. SANDBOX_JOB_<n-1>, with n in SANDBOX_JOB_PARTS."""
+    parts = os.environ.get("SANDBOX_JOB_PARTS")
+    if parts is None:
+        return json.loads(os.environ["SANDBOX_JOB"])
+    packed = "".join(os.environ[f"SANDBOX_JOB_{n}"] for n in range(int(parts)))
+    return json.loads(gzip.decompress(base64.b64decode(packed)).decode("utf-8"))
+
+
 def main():
     try:
-        job = json.loads(os.environ["SANDBOX_JOB"])
+        job = read_job()
         commands = job["commands"]
         if not isinstance(commands, list) or not all(isinstance(c.get("argv"), list) for c in commands):
             raise ValueError("commands")
-    except (KeyError, ValueError, TypeError, AttributeError):
+    except (KeyError, ValueError, TypeError, AttributeError, OSError, EOFError):
         fail("SANDBOX_JOB is not a job")
-    environment = {key: value for key, value in os.environ.items() if key != "SANDBOX_JOB"}
+    environment = {
+        key: value for key, value in os.environ.items() if not key.startswith("SANDBOX_JOB")
+    }
     try:
         for name, path in job.get("env_files", {}).items():
             with open(path, encoding="utf-8") as handle:

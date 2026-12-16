@@ -16,6 +16,8 @@ decided, and tested, in one place.
 
 from __future__ import annotations
 
+import base64
+import gzip
 import json
 from dataclasses import dataclass
 from typing import Any, Final, Literal
@@ -31,6 +33,10 @@ ACCOUNT_HOME: Final = "/account-home"
 # with, as the files ``username`` and ``password``.
 IDENTITY: Final = "/run/application"
 RUNNER: Final = "sandbox-step"
+# The most one variable of a process may hold is 128 KiB: a job longer than this is
+# compressed and given in parts, which the runner joins (16 December: a review whose
+# prompt held 49 User Stories ended before its client started).
+JOB_PART: Final = 100_000
 # The container of a pod that carries the step out; what stands beside it has other names.
 STEP: Final = "step"
 NODE_LABEL: Final = "engineering-control/sandbox"
@@ -368,10 +374,7 @@ def step_pod(
                     "args": [RUNNER],
                     "workingDir": WORKSPACE,
                     "env": [
-                        {
-                            "name": "SANDBOX_JOB",
-                            "value": json.dumps(job, separators=(",", ":"), sort_keys=True),
-                        },
+                        *job_environment(job),
                         *_way_out(sandboxes, egress),
                         *(cluster.environment() if cluster is not None else []),
                         # What the browser presents to the proxy to reach the one host
@@ -481,3 +484,17 @@ def bench_pod(
     )
     pod["metadata"]["name"] = bench_name(run_id)
     return pod
+
+
+def job_environment(job: dict[str, Any]) -> list[dict[str, str]]:
+    """The variables that give the runner its job: the job itself while it fits in one,
+    else the job compressed, in parts that each fit, and how many parts there are."""
+    written = json.dumps(job, separators=(",", ":"), sort_keys=True)
+    if len(written.encode()) <= JOB_PART:
+        return [{"name": "SANDBOX_JOB", "value": written}]
+    packed = base64.b64encode(gzip.compress(written.encode(), mtime=0)).decode()
+    parts = [packed[at : at + JOB_PART] for at in range(0, len(packed), JOB_PART)]
+    return [
+        {"name": "SANDBOX_JOB_PARTS", "value": str(len(parts))},
+        *({"name": f"SANDBOX_JOB_{n}", "value": part} for n, part in enumerate(parts)),
+    ]

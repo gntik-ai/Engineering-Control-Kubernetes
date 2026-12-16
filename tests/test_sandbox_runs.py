@@ -731,3 +731,33 @@ def test_the_console_starts_a_trial_shows_it_and_can_stop_it(tmp_path: Path) -> 
         client.cookies.clear()
         assert client.get("/api/dashboard/runs").status_code == 401
     repository.engine.dispose()
+
+
+def test_a_job_too_long_for_one_variable_is_given_in_parts_the_runner_joins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader(
+        "sandbox_step", str(Path(__file__).parent.parent / "images/sandbox/sandbox-step")
+    )
+    spec = importlib.util.spec_from_loader("sandbox_step", loader)
+    assert spec is not None
+    runner = importlib.util.module_from_spec(spec)
+    loader.exec_module(runner)
+    # A prompt like the one of 16 December: more than one variable of a process may hold,
+    # and of text that compresses poorly.
+    text = " ".join(hashlib.sha256(str(n).encode()).hexdigest() for n in range(8_000))
+    job = {"commands": [{"name": "agent", "argv": ["claude"], "stdin": text}]}
+    given = pods.job_environment(job)
+    names = [variable["name"] for variable in given]
+    assert names[0] == "SANDBOX_JOB_PARTS" and "SANDBOX_JOB" not in names
+    assert int(given[0]["value"]) == len(given) - 1 >= 1
+    assert all(len(variable["value"].encode()) <= pods.JOB_PART for variable in given)
+    for variable in given:
+        monkeypatch.setenv(variable["name"], variable["value"])
+    assert runner.read_job() == job
+    # A short job stays as it always was.
+    assert [v["name"] for v in pods.job_environment({"commands": []})] == ["SANDBOX_JOB"]

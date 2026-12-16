@@ -1558,3 +1558,14 @@ Now:
   with the model opens it again.
 - The import's check of a closed account also looks at the model it asks for.
 - The Accounts and Calls pages say which model is closed and until when.
+
+### A job too long for one variable is given in parts (16 December)
+
+falcone-workflow's import stopped at its Issues stage: "The model could not finish this
+review step: The sandbox ended without a result", four seconds after it started. The
+question's prompt held all 49 approved User Stories, and the whole job reaches the sandbox
+in one variable, `SANDBOX_JOB`; Linux refuses to start a process with a variable longer
+than 128 KiB, so the runner never started. Now a job longer than 100,000 bytes is
+compressed and given in parts (`SANDBOX_JOB_PARTS`, `SANDBOX_JOB_0` …), each under the
+limit, and the runner joins them; a shorter job is given as before. The parts are not
+passed on to the commands the runner starts.
