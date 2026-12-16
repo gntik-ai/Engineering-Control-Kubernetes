@@ -539,6 +539,48 @@ def test_an_account_past_its_budget_of_steps_is_given_to_no_step(world: Any) -> 
     assert {lease(), lease()} == {second}
 
 
+async def test_a_draft_the_administrator_said_they_start_waits_for_them_whatever_the_project_lets(
+    world: Any,
+) -> None:
+    # 16 December: drafts made on the administrator's word "starting is mine" were started
+    # by the supervisor's own turn, in a project that lets it start work by itself.
+    run_id = world.turn()
+    definition = world.toolbox.conversation.definitions.current()
+
+    async def call(tool: str, /, **arguments: Any) -> str:
+        return (await world.toolbox.call(run_id, definition, tool, arguments)).text
+
+    with world.sessions.begin() as session:
+        for index in (0, 2):
+            session.get_one(BacklogItem, world.items[index]).issue_labels = ["enhancement"]
+        project = session.scalar(
+            select(ProjectRecord).where(ProjectRecord.name == "falcone-workflow")
+        )
+        project.unasked = {**(project.unasked or {}), "start_unasked": True}
+
+    async def made(name: str, index: int, **more: Any) -> str:
+        said = await call(
+            "make_queue",
+            project="falcone-workflow",
+            name=name,
+            reason="In order.",
+            items=[{"item": str(world.items[index]), "reason": "First."}],
+            **more,
+        )
+        return str(json.loads(said[said.index("{") :])["queues"][0]["queue"])
+
+    held = await made("Unblock delivery", 0, administrator_starts=True)
+    assert world.queues.get(UUID(held))["administrator_starts"] is True
+    said = await call("start_queue", queue=held, reason="It stands.")
+    assert said.startswith("Not done:") and world.queues.get(UUID(held))["state"] == "draft"
+    (pending,) = world.toolbox.pending()
+    assert pending["reason"] == "It stands." or "Unblock delivery" in pending["summary"]
+    # A draft made without that word is started at once where the project lets it.
+    free = await made("Next", 2)
+    assert (await call("start_queue", queue=free, reason="It stands.")).startswith("Done:")
+    assert world.queues.get(UUID(free))["state"] == "running"
+
+
 async def test_the_supervisor_proposes_a_queue_and_the_administrator_starts_it(world: Any) -> None:
     run_id = world.turn()
     definition = world.toolbox.conversation.definitions.current()

@@ -105,7 +105,8 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     # 0124 keeps how a merge reaches a project's staging.
     # 0125 keeps the namespace of the cluster a project's sandboxes work in.
     # 0126 keeps the models of an account its provider refuses for now.
-    assert (head, parent) == ("0126", "0125")
+    # 0127 keeps that a queue the supervisor drafted waits for the administrator to start it.
+    assert (head, parent) == ("0127", "0126")
 
     command.upgrade(config, "head")
     engine = create_engine(database_url)
@@ -248,7 +249,12 @@ def test_fresh_bootstrap_reaches_head_and_latest_revision_round_trips(
     assert "release" in {c["name"] for c in inspect(engine).get_columns("project_environments")}
     assert "cluster_namespace" in {c["name"] for c in inspect(engine).get_columns("projects")}
     assert "closed_models" in {c["name"] for c in inspect(engine).get_columns("provider_accounts")}
+    queued = {c["name"] for c in inspect(engine).get_columns("work_queues")}
+    assert "administrator_starts" in queued
     command.downgrade(config, parent)
+    queued = {c["name"] for c in inspect(engine).get_columns("work_queues")}
+    assert "administrator_starts" not in queued and "resumed_at" in queued
+    command.downgrade(config, "0125")
     gone = {c["name"] for c in inspect(engine).get_columns("provider_accounts")}
     assert "closed_models" not in gone and "model_lanes" in gone
     command.downgrade(config, "0124")

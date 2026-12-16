@@ -144,6 +144,7 @@ def make(
     name: str,
     reason: str,
     entries: list[tuple[UUID, str]],
+    administrator_starts: bool = False,
 ) -> dict[str, Any]:
     """Make the queues a request calls for: one of bugs, one of enhancements, or both,
     each in the order the issues were given. Returns the queues that were made, drafts
@@ -189,6 +190,7 @@ def make(
             reason=reason,
             reasons={item.id: reasons[item.id] for item in admitted[kind]},
             kind=kind,
+            administrator_starts=administrator_starts,
         )
         made.append(
             {
@@ -198,6 +200,7 @@ def make(
                 "says": KIND_SAYS[kind],
                 "state": queue["state"],
                 "items": queue["counts"]["total"],
+                "administrator_starts": administrator_starts,
             }
         )
     return {

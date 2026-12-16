@@ -1947,6 +1947,13 @@ class Toolbox:
                 if not queue["counts"]["waiting"]:
                     raise ProjectInvalid("No item of the queue waits to be worked on")
                 verb = "Start" if queue["state"] == "draft" else "Resume"
+                if queue["state"] == "draft" and queue.get("administrator_starts"):
+                    # Said when it was made: whatever the project lets the supervisor do.
+                    return Intent(
+                        f"{verb} the queue {label}.",
+                        project=queue["project"],
+                        confirm="The administrator said they start this queue themselves.",
+                    )
                 return Intent(f"{verb} the queue {label}.", project=queue["project"])
             if queue["state"] != "running":
                 raise ProjectConflict(f"The queue is {queue['state']}, not running")
@@ -2333,6 +2340,7 @@ class Toolbox:
                 entries=[
                     (UUID(str(entry["item"])), str(entry["reason"])) for entry in arguments["items"]
                 ],
+                administrator_starts=arguments.get("administrator_starts") is True,
             )
         if name == "reorder_queue":
             queue = self._queues().reorder(

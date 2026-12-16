@@ -481,12 +481,17 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "with the reason: say them to the administrator. The queues are drafts: nothing "
         "runs until they are started. Give the reason for the order as a whole and, for "
         "each item, why it stands where it does: what it depends on, its risk, its "
-        "priority; for bugs, the most severe first.",
+        "priority; for bugs, the most severe first. Where the administrator said they "
+        "start it themselves, say so (administrator_starts): it then waits for them.",
         _schema(
             {
                 "project": _PROJECT,
                 "name": {"type": "string", "maxLength": 100},
                 "reason": _REASON,
+                "administrator_starts": {
+                    "type": "boolean",
+                    "description": "True where the administrator said they start it.",
+                },
                 "items": {
                     "type": "array",
                     "minItems": 1,

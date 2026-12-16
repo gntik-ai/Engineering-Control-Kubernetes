@@ -1613,3 +1613,17 @@ administrator. Two things failed, both the platform's:
   record, so `get_item` answered "Nothing with that name or id exists". **Fixed:** `get_item`
   reads a proposed Epic or User Story too, with the word it waits for, and once approved,
   the record it became (`Migrations._proposed`).
+
+**The steps and the first queues (16 December, about 22:00 UTC, on the administrator's word
+"Do all three").** On Falcone's User Stories page the eight step stories were linked to their
+Epics ("Deliver controlled migration between Temporal and native workflow execution" and
+"Deliver isolated Wasm function execution and safe runtime migration") and approved; on the
+connection to falcone-serverless, Knative's four dropped steps were marked "Needed after all"
+and proposed as User Stories. The supervisor, asked on the page, made two draft queues and
+said that the administrator would start them. Both were started within a quarter of an hour by
+its own turn ("A draft you made that still stands: start it"), in projects that let it start
+work by itself: falcone-workflow's at 22:04, before the administrator's word, and Falcone's
+at 22:15. **Fixed:** `make_queue` takes `administrator_starts` (migration 0127,
+`work_queues.administrator_starts`); such a draft gives no turn, the standing order leaves it
+to the administrator, and `start_queue` on it waits for the administrator whatever the
+project lets the supervisor do.

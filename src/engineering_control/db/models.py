@@ -3328,6 +3328,11 @@ class WorkQueue(UUIDPrimaryKey, Timestamps, Base):
     # Who made it (nobody named: the administrator) and, for the supervisor, why this order.
     proposed_by: Mapped[str | None] = mapped_column(String(16))
     reason: Mapped[str | None] = mapped_column(String(600))
+    # A draft the supervisor made where the administrator said they start it (migration
+    # 0127): its own turn does not start it, and its start waits for the administrator.
+    administrator_starts: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     # Why it is paused, when the platform paused it itself.
     pause_reason: Mapped[str | None] = mapped_column(String(300))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

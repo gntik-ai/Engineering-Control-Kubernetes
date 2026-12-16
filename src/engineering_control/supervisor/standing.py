@@ -118,7 +118,8 @@ administrator has to decide. A run the administrator paused is theirs.
 that failed (get_queue, get_run), deal with each as trouble is dealt with (take_up_run, \
 requeue_item, skip_item with the reason), and resume the queue (start_queue) when what \
 stopped it is gone. A failure every item will repeat is the project's: the queue stays \
-paused, with the reason. A draft you made that still stands: start it (start_queue).
+paused, with the reason. A draft you made that still stands: start it (start_queue), \
+unless it says "administrator_starts": that one waits for the administrator.
 3. Bugs whose fix can start ("bugs_ready"), in no queue: make a queue of them (make_queue), \
 in the order they are given (most severe first, the oldest first within a severity), and \
 start it. A bug that says "fix_failed" was tried that many times and its last fix failed: \
@@ -302,6 +303,7 @@ def _queues(db: Session, project: ProjectRecord) -> tuple[list[dict[str, Any]], 
                 "kind": queue.kind,
                 "state": queue.state,
                 "made_by": queue.proposed_by or "administrator",
+                **({"administrator_starts": True} if queue.administrator_starts else {}),
                 "waiting": counts.get("waiting", 0),
                 "running": counts.get("running", 0),
                 "failed": counts.get("failed", 0),
@@ -684,7 +686,11 @@ def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
         for queue in found["queues"]
         if queue["waiting"]
         and (
-            (queue["state"] == "draft" and queue["made_by"] == "supervisor")
+            (
+                queue["state"] == "draft"
+                and queue["made_by"] == "supervisor"
+                and not queue.get("administrator_starts")
+            )
             or (queue["state"] == "paused" and queue.get("paused_because"))
         )
     ]

@@ -905,6 +905,28 @@ def test_a_paused_queue_with_nothing_to_go_on_with_holds_no_other_work_back(site
     ]
 
 
+def test_a_draft_the_administrator_said_they_start_waits_for_them(site: Any) -> None:  # noqa: F811
+    # 16 December: a draft the supervisor made on the administrator's word "starting is
+    # mine" was started by its own turn eleven minutes later.
+    now = datetime.now(UTC)
+    with site.sessions() as db:
+        read = standing.survey(db, db.get_one(ProjectRecord, _project(site)), now)
+    draft = {
+        "queue": "q",
+        "name": "Unblock migration delivery",
+        "kind": "enhancements",
+        "state": "draft",
+        "made_by": "supervisor",
+        "waiting": 5,
+        "running": 0,
+        "failed": 0,
+    }
+    assert "1 queue(s) stand" in standing.calls_for({**read, "queues": [draft]}, now)
+    held = {**draft, "administrator_starts": True}
+    assert "1 queue(s) stand" not in standing.calls_for({**read, "queues": [held]}, now)
+    assert '"administrator_starts"' in standing.INSTRUCTIONS
+
+
 def test_by_rule_a_closed_issue_is_kept_where_its_labels_or_its_type_say(site: Any) -> None:  # noqa: F811
     from engineering_control.dashboard.backlog_items import (
         KEPT_AS_CLOSED_BUG,

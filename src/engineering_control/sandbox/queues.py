@@ -321,6 +321,7 @@ class Queues:
             "state": queue.state,
             "at_once": queue.at_once,
             "proposed_by": queue.proposed_by,
+            "administrator_starts": queue.administrator_starts,
             "epic_plan": session.scalar(
                 select(EpicExecutionPlan.queue_id).where(EpicExecutionPlan.queue_id == queue.id)
             )
@@ -565,6 +566,7 @@ class Queues:
         reason: str | None = None,
         reasons: dict[UUID, str] | None = None,
         kind: str | None = None,
+        administrator_starts: bool = False,
     ) -> dict[str, Any]:
         if not item_ids:
             raise ProjectInvalid("A queue needs at least one item")
@@ -586,6 +588,7 @@ class Queues:
                 kind=kind,
                 proposed_by=proposed_by,
                 reason=_words(reason, 600),
+                administrator_starts=administrator_starts,
             )
             session.add(queue)
             session.flush()
