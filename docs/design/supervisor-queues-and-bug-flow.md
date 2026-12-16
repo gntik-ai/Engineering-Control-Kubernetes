@@ -1536,3 +1536,25 @@ Q1 can be built while the access for Q2 is being arranged. Q3 does not depend on
 - Rolling a deployment back.
 - Checking an enhancement on staging after it is deployed, and a test written first for an enhancement: proposed in Q17, not built.
 - A queue type beyond the two.
+
+### A limit on one model closes that model, not the account (16 December)
+
+falcone-workflow's import stopped at "Generate project description" because the "claude one"
+subscription stood Limited, and the time it lifted slid by an hour at every look. The cause
+was in the refusal itself: the subscription refused only Fable, the model its client uses when
+a step names none ("You've reached your Fable limit. Switch to another model to continue."),
+with the time its weekly limit lifts (`resetsAt`, 18 December 07:00 UTC). The platform read
+neither: it closed the whole account for an hour, and the supervisor's hourly turn, which
+names no model, was refused again and closed it for another hour. Opus and Haiku, which the
+subscription still took, could not be asked.
+
+Now:
+
+- Claude's refusal gives its `resetsAt`, and the account or model stays closed until then
+  (at most eight days away), not an hour.
+- A refusal that says to switch to another model closes only the model the step asked for
+  (`provider_accounts.closed_models`, migration 0126; "" is the client's own model). The
+  account keeps its state and is given to steps that ask for other models; a step that works
+  with the model opens it again.
+- The import's check of a closed account also looks at the model it asks for.
+- The Accounts and Calls pages say which model is closed and until when.

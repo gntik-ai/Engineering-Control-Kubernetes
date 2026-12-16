@@ -64,6 +64,19 @@ import { useSubmit, type DialogProps } from './ProjectDialogs';
 
 type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'destructive';
 
+/** The models the provider refuses for now while it takes the others, in words. */
+function closedModels(account: Account): string | null {
+  const closed = Object.entries(account.closed_models ?? {});
+  if (!closed.length) return null;
+  return closed
+    .map(([model, until]) => {
+      const when = new Date(until);
+      const at = `${when.toISOString().slice(11, 16)} UTC on ${when.getUTCDate()} ${when.toLocaleString('en', { month: 'short', timeZone: 'UTC' })}`;
+      return `${model || 'Its own model'} is refused until ${at}; its other models work.`;
+    })
+    .join(' ');
+}
+
 /** What the platform last learned about an account, in the administrator's words. */
 function state(account: Account): { label: string; tone: Tone; detail: string | null } {
   const api = account.kind === 'api';
@@ -83,7 +96,7 @@ function state(account: Account): { label: string; tone: Tone; detail: string | 
           }
         : { label: 'Signed in', tone: 'info', detail: 'Not tried yet. Try it to see whether the sign-in works.' };
     case 'ready':
-      return { label: 'Ready', tone: 'success', detail: null };
+      return { label: 'Ready', tone: 'success', detail: closedModels(account) };
     case 'limited':
       return {
         label: 'Limited',

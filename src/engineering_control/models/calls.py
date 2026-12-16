@@ -171,6 +171,33 @@ def closed_until(account: ProviderAccount, now: datetime | None = None) -> datet
     return until if until > (now or datetime.now(UTC)) else None
 
 
+def model_key(model: str | None) -> str:
+    """How a model is named among an account's closed models: "" for the client's own."""
+    return (model or "").strip().lower()
+
+
+def open_models(account: ProviderAccount, now: datetime) -> dict[str, str]:
+    """The account's closed models whose time has not passed yet."""
+    kept: dict[str, str] = {}
+    for name, until in (account.closed_models or {}).items():
+        try:
+            when = _aware(datetime.fromisoformat(str(until)))
+        except ValueError:
+            continue
+        if when > now:
+            kept[str(name)] = when.isoformat()
+    return kept
+
+
+def model_closed_until(
+    account: ProviderAccount, model: str | None, now: datetime | None = None
+) -> datetime | None:
+    """Until when the provider refuses that model on the account, while it takes its
+    other models; None while it takes the model."""
+    until = open_models(account, now or datetime.now(UTC)).get(model_key(model))
+    return datetime.fromisoformat(until) if until is not None else None
+
+
 def out_by_model(
     db: Session, account: ProviderAccount, now: datetime
 ) -> tuple[int, dict[str, int]]:
@@ -1608,6 +1635,8 @@ def listing(sessions: sessionmaker[Session], *, hours: int = 24) -> dict[str, An
                 "closed_why": account.state_reason if until is not None else None,
                 # The models that have a lane of their own, narrower than the account's.
                 "model_lanes": account.model_lanes if isinstance(account.model_lanes, dict) else {},
+                # The models it refuses for now while it takes the others: {model: until}.
+                "closed_models": open_models(account, now),
             }
         spans: dict[str, list[tuple[datetime, datetime]]] = {}
         for ticket in tickets:

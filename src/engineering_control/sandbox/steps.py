@@ -36,6 +36,12 @@ _LIMIT = re.compile(
     r"limit reached|out of (extra )?usage|try again (at|in)|resets? (at|in)",
     re.IGNORECASE,
 )
+# When it says the refusal is about the model asked for, not the account: its other
+# models are still taken.
+_ONE_MODEL = re.compile(r"switch to another model", re.IGNORECASE)
+_MODEL_NAMED = re.compile(r"reached your ([\w.-]+(?: [\w.-]+){0,2}) limit", re.IGNORECASE)
+# When it gives the time it takes work again: seconds since 1970.
+_RESETS_AT = re.compile(r"resetsAt\W{0,4}(\d{9,11})")
 _RESET_IN = re.compile(
     r"(?:try again|resets?) in (?:(\d+) ?(?:days?|d))? ?(?:(\d+) ?(?:hours?|h))? ?"
     r"(?:(\d+) ?(?:minutes?|min|m))?",
@@ -54,6 +60,8 @@ class Verdict:
     account_state: str | None = None
     account_reason: str | None = None
     limited_until: datetime | None = None
+    # The refusal is about the model the step asked for: only that model is closed.
+    model_only: bool = False
 
 
 def account_setup(provider: str, generation: int) -> dict[str, Any]:
@@ -161,7 +169,12 @@ def parse_artifact(log: str, name: str) -> dict[str, Any] | None:
 
 def _limited_until(text: str, now: datetime) -> datetime:
     """When the provider says work is accepted again; an hour from now when it says no
-    time, and never more than a week away."""
+    time, and never more than a week away (eight days for the time it names itself)."""
+    named = _RESETS_AT.search(text)
+    if named:
+        at = datetime.fromtimestamp(int(named.group(1)), UTC)
+        if now < at <= now + timedelta(days=8):
+            return at
     found = _RESET_IN.search(text)
     if found and any(found.groups()):
         days, hours, minutes = (int(part) if part else 0 for part in found.groups())
@@ -192,6 +205,19 @@ def account_problem(command: dict[str, Any], now: datetime) -> Verdict | None:
         )
     if _LIMIT.search(text):
         until = _limited_until(text, now)
+        if _ONE_MODEL.search(text):
+            named = _MODEL_NAMED.search(text)
+            model = f"Its {named.group(1)} model" if named else "The model asked for"
+            return Verdict(
+                False,
+                "limited",
+                "The subscription refuses the model asked for, for now.",
+                account_state="limited",
+                account_reason=f"{model} reached its limit; the account's other models "
+                f"work. Tried again after {until.astimezone(UTC):%d %b %H:%M} UTC.",
+                limited_until=until,
+                model_only=True,
+            )
         return Verdict(
             False,
             "limited",

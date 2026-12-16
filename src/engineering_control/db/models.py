@@ -2151,6 +2151,9 @@ class ProviderAccount(UUIDPrimaryKey, Timestamps, Base):
     # that have a lane of their own, narrower than the account's: ``{model: at once}``.
     questions_at_once: Mapped[int | None] = mapped_column(Integer)
     model_lanes: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # The models its provider refuses for now while it takes the others (migration
+    # 0126): ``{model: until, ISO time}``. "" is the client's own model, named by none.
+    closed_models: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     __table_args__ = (
         CheckConstraint(
             "state IN ('signed_out', 'unchecked', 'ready', 'limited', 'sign_in_required')",

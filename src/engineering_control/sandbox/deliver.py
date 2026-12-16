@@ -1237,6 +1237,11 @@ def agent_errors(provider: str, commands: list[dict[str, Any]]) -> str:
         if provider == "claude":
             if kind == "result" and event.get("is_error"):
                 found.append(f"{event.get('api_error_status') or ''} {event.get('result') or ''}")
+                # When a limit refused it, the time the limit lifts.
+                params = event.get("api_error_params")
+                info = params.get("rate_limit_info") if isinstance(params, dict) else None
+                if isinstance(info, dict) and isinstance(info.get("resetsAt"), int):
+                    found.append(f"resetsAt {info['resetsAt']}")
         elif kind == "error":
             found.append(str(event.get("message") or ""))
         elif kind == "turn.failed":

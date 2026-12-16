@@ -399,6 +399,7 @@ class SupervisorTurn:
                     account_state=problem.account_state,
                     account_reason=problem.account_reason,
                     limited_until=problem.limited_until,
+                    model_only=problem.model_only,
                 ),
                 follow=(
                     Follow(

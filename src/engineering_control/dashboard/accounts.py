@@ -303,6 +303,8 @@ def _row(account: ProviderAccount) -> dict[str, Any]:
         **of_api,
         # The models that have a lane of their own: "this model, one at a time".
         "model_lanes": dict(account.model_lanes) if isinstance(account.model_lanes, dict) else {},
+        # The models its provider refuses for now while it takes the others.
+        "closed_models": calls.open_models(account, datetime.now(UTC)),
         "kind": kind.kind if kind else "subscription",
         "id": str(account.id),
         "name": account.name,

@@ -1272,6 +1272,8 @@ export interface Account {
   checked_at: string | null;
   last_used_at: string | null;
   limited_until: string | null;
+  /** The models its provider refuses for now while it takes the others, each until when. */
+  closed_models?: Record<string, string>;
   /** A sandbox is asking the account's client a question right now. */
   being_tried: boolean;
   /** A subscription sign-in for agents in sandboxes, or an API key a model is asked with. */

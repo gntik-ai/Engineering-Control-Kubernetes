@@ -1132,12 +1132,17 @@ class Launcher:
             )
         )
         if verdict.account_state and item.account_id is not None:
+            # What the account taught is about the model the step asked for, too: a
+            # refusal of that model alone closes it, and an answer from it opens it.
+            model = await asyncio.to_thread(self.runs.wanted_model, item.step_id)
             await asyncio.to_thread(
                 lambda: self.runs.account_learned(
                     item.account_id,  # type: ignore[arg-type]
                     state=verdict.account_state,  # type: ignore[arg-type]
                     reason=verdict.account_reason,
                     limited_until=verdict.limited_until,
+                    model=model,
+                    model_only=verdict.model_only,
                 )
             )
         if result.data:

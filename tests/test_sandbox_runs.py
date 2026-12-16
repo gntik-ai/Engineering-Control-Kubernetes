@@ -19,7 +19,8 @@ from engineering_control.dashboard.accounts import Accounts
 from engineering_control.dashboard.project_records import ProjectConflict, ProjectInvalid
 from engineering_control.db.base import Base
 from engineering_control.db.models import ProviderAccount, SandboxStep
-from engineering_control.sandbox import pods, steps
+from engineering_control.models import calls
+from engineering_control.sandbox import deliver, pods, steps
 from engineering_control.sandbox.launcher import Launcher, pod_progress
 from engineering_control.sandbox.runs import Runs
 
@@ -332,6 +333,61 @@ def test_a_limit_lasts_as_long_as_the_provider_says_or_an_hour() -> None:
     )
     assert absurd.limited_until == NOW + timedelta(hours=1)
     assert steps.interpret_check(None, NOW).outcome == "no_result"
+
+
+# What Claude's client said on 16 December, when its subscription refused one model only.
+ONE_MODEL = (
+    "429 You've reached your Fable limit. Switch to another model to continue.\nresetsAt 1794639600"
+)
+
+
+def test_a_limit_of_one_model_closes_that_model_until_the_time_the_provider_names() -> None:
+    said = steps.interpret_check([_command(exit_code=1, stdout=ONE_MODEL)], NOW)
+    assert said.account_state == "limited" and said.model_only is True
+    # The time it named, not an hour from now (14 November 2026, 07:00 UTC).
+    assert said.limited_until == datetime(2026, 11, 14, 7, 0, tzinfo=UTC)
+    assert "Fable model reached its limit" in (said.account_reason or "")
+    # A refusal of the account names no model: the account closes, as before.
+    account = steps.interpret_check([_command(exit_code=1, stdout="429 usage limit")], NOW)
+    assert account.model_only is False
+
+
+def test_claude_s_refusal_gives_the_time_its_limit_lifts() -> None:
+    event = {
+        "type": "result",
+        "is_error": True,
+        "api_error_status": 429,
+        "result": "You've reached your Fable limit. Switch to another model to continue.",
+        "api_error_params": {"rate_limit_info": {"status": "rejected", "resetsAt": 1794639600}},
+    }
+    agent = {"name": "agent", "stdout": json.dumps(event), "stderr": ""}
+    said = deliver.agent_errors("claude", [agent])
+    assert "Switch to another model" in said and "resetsAt 1794639600" in said
+
+
+@pytest.mark.asyncio
+async def test_an_account_whose_provider_refuses_one_model_stays_open_for_the_others(
+    world: Any,
+) -> None:
+    account_id = world.account("Claude one", "claude")
+    world.runs.start_account_check(account_id)
+    await world.launcher.tick()
+    world.fake.finish(_result(_command(exit_code=1, stdout=ONE_MODEL)))
+    await world.launcher.tick()
+    account = world.state(account_id)
+    assert account["state"] != "limited" and account["limited_until"] is None
+    now = datetime.now(UTC)
+    with world.sessions() as session:
+        record = session.get(ProviderAccount, account_id)
+        assert record is not None
+        # The check names no model: its client's own model is the one closed.
+        assert set(account["closed_models"]) == {""}
+        assert calls.model_closed_until(record, "", now) is not None
+        assert calls.model_closed_until(record, "opus", now) is None
+        assert calls.closed_until(record, now) is None
+    # A step that works with the model opens it again.
+    world.runs.account_learned(account_id, state="ready", reason=None, limited_until=None, model="")
+    assert world.state(account_id)["closed_models"] == {}
 
 
 def test_how_the_cluster_describes_a_pod_becomes_one_of_four_states() -> None:

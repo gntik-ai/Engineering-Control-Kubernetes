@@ -59,7 +59,7 @@ from engineering_control.db.models import (
     WorkspaceSource,
 )
 from engineering_control.github_app import GitHubApp, GitHubAppError
-from engineering_control.models.calls import closed_until
+from engineering_control.models.calls import closed_until, model_closed_until
 from engineering_control.models.service import ModelError, Models, Question
 
 DOCUMENT = {".md", ".mdx", ".rst", ".txt", ".adoc"}
@@ -1344,9 +1344,10 @@ class WorkspaceImports:
             return Update("description", progress, sources, description="")
         return Update("analysis" if last else "history", progress, sources)
 
-    def _closed_until(self, provider: str) -> datetime | None:
+    def _closed_until(self, provider: str, model: str | None = None) -> datetime | None:
         """When the first account of the provider opens again, while every one that could
-        answer is closed by its limit; None while one is open, or none is known."""
+        answer is closed by its limit, the account's or the model's; None while one is
+        open, or none is known."""
         with self.sessions() as session:
             accounts = session.scalars(
                 select(ProviderAccount).where(
@@ -1358,7 +1359,17 @@ class WorkspaceImports:
             ).all()
             if not accounts:
                 return None
-            closes = [closed_until(account) for account in accounts]
+            closes = [
+                max(
+                    (
+                        until
+                        for until in (closed_until(account), model_closed_until(account, model))
+                        if until is not None
+                    ),
+                    default=None,
+                )
+                for account in accounts
+            ]
             if any(until is None for until in closes):
                 return None
             return min(until for until in closes if until is not None)
@@ -1375,7 +1386,7 @@ class WorkspaceImports:
     async def _analyze(self, row: WorkspaceImport, models: Models | None) -> Update:
         if not models or not row.provider or not row.model:
             raise ProjectInvalid("Choose a configured model to generate the description")
-        closed = await asyncio.to_thread(self._closed_until, row.provider)
+        closed = await asyncio.to_thread(self._closed_until, row.provider, row.model)
         if closed is not None:
             # Asked now, the question would wait in the line for an account that cannot
             # take it, longer than the page's request lives (16 December, falcone-workflow).

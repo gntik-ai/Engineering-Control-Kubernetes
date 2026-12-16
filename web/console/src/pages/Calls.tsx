@@ -30,6 +30,8 @@ type Lane = {
   closed_why: string | null;
   /** The models that have a lane of their own, each with how many calls at once. */
   model_lanes: Record<string, number>;
+  /** The models it refuses for now while it takes the others, each until when. */
+  closed_models?: Record<string, string>;
   out: number;
   waiting: number;
   calls: number;
@@ -549,6 +551,14 @@ export function CallsPage() {
                           {lane.closed_why ? `: ${lane.closed_why}` : ': the provider said it is busy'}
                         </div>
                       ) : null}
+                      {Object.entries(lane.closed_models ?? {}).map(([model, until]) => (
+                        <div key={`closed-${model}`} className="text-[12px] text-muted-foreground">
+                          <Badge tone="warning" size="sm">
+                            Model closed
+                          </Badge>{' '}
+                          {model || 'Its own model'} until <When value={until} />: its other models work
+                        </div>
+                      ))}
                       {(lane.in_line ?? []).map((run) => (
                         <div key={run.run_id ?? run.workflow} className="text-[12px] text-muted-foreground">
                           {run.run_id ? (

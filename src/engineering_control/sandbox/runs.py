@@ -1591,11 +1591,7 @@ class Runs:
                 return None
             # Its ticket: it waits for an account from the first time it asks for one.
             asking = session.get(SandboxRun, step.run_id)
-            wanted_model = str(
-                (step.input or {}).get("model")
-                or ((asking.data or {}) if asking else {}).get("model")
-                or ""
-            )
+            wanted_model = _wanted_model(step, asking)
             calls.quietly(session, calls.step_waits, step, asking, wanted_model)
             if calls.draining(session):
                 # The line is being emptied: nothing new is sent. It keeps its place.
@@ -1667,7 +1663,7 @@ class Runs:
                         account.state == "limited"
                         and account.limited_until is not None
                         and _aware(account.limited_until) > now
-                    )
+                    ) or calls.model_closed_until(account, wanted_model, now) is not None
                     if account.paused or limited:
                         continue
                     if account.state not in ("unchecked", "ready", "limited"):
@@ -3370,6 +3366,14 @@ class Runs:
                 continue
         return round(total, 6)
 
+    def wanted_model(self, step_id: UUID) -> str:
+        """The model a step asks for: "" when it names none and its client chooses."""
+        with self.sessions() as session:
+            step = session.get(SandboxStep, step_id)
+            if step is None:
+                return ""
+            return _wanted_model(step, session.get(SandboxRun, step.run_id))
+
     def account_learned(
         self,
         account_id: UUID,
@@ -3377,12 +3381,30 @@ class Runs:
         state: str,
         reason: str | None,
         limited_until: datetime | None,
+        model: str | None = None,
+        model_only: bool = False,
     ) -> None:
-        """Record what a step taught the platform about the account it worked with."""
+        """Record what a step taught the platform about the account it worked with.
+
+        A refusal of the model the step asked for (``model_only``) closes that model
+        alone, until when the provider said, and leaves the account as it was; a step
+        that worked with the model opens it again."""
         with self.sessions.begin() as session:
             account = session.get(ProviderAccount, account_id)
             if account is None or account.archived_at is not None:
                 return
+            now = datetime.now(UTC)
+            if model is not None:
+                closed = calls.open_models(account, now)
+                key = calls.model_key(model)
+                if model_only and limited_until is not None:
+                    closed[key] = limited_until.astimezone(UTC).isoformat()
+                elif state == "ready":
+                    closed.pop(key, None)
+                account.closed_models = closed or None
+                if model_only:
+                    account.checked_at = now
+                    return
             account.state = state
             account.state_reason = reason[:300] if reason else None
             account.limited_until = limited_until
@@ -3391,6 +3413,15 @@ class Runs:
 
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _wanted_model(step: SandboxStep, asking: SandboxRun | None) -> str:
+    """The model a step asks for, by its own input or its run's: "" when it names none."""
+    return str(
+        (step.input or {}).get("model")
+        or ((asking.data or {}) if asking else {}).get("model")
+        or ""
+    )
 
 
 def usage_of(session: Session, run_ids: list[UUID]) -> dict[UUID, dict[str, Any]]:

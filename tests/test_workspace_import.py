@@ -174,9 +174,19 @@ def test_existing_project_uses_durable_history_and_explicit_description_approval
         assert closed.status_code == 409
         assert "Every fixture account is closed for now" in closed.json()["detail"]
         assert not model.questions
+        # A limit on the model asked for closes it the same way; a limit on another of
+        # the account's models does not.
+        soon = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
         with repo.sessions.begin() as db:
             account = db.scalars(select(ProviderAccount)).one()
             account.state, account.limited_until = "ready", None
+            account.closed_models = {"analysis": soon}
+        version = client.get(path).json()["version"]
+        closed = post("advance", version=version, provider="fixture", model="analysis")
+        assert closed.status_code == 409 and not model.questions
+        with repo.sessions.begin() as db:
+            account = db.scalars(select(ProviderAccount)).one()
+            account.closed_models = {"": soon, "fable": soon}
         version = client.get(path).json()["version"]
         found = post("advance", version=version, provider="fixture", model="analysis").json()
         assert (
