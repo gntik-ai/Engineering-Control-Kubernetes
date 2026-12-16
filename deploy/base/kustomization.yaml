@@ -27,7 +27,7 @@ images:
   # Deploying a new version is changing this one line.
   - name: engineering-control
     newName: ghcr.io/gntik-ai/engineering-control-kubernetes
-    newTag: 4db68334c0c23ea127a682300cf2b852f71728fc
+    newTag: 978141a4b9b29f262e09dbebe1060aca2c3fe5d9
 # The image the sandboxes run is a setting of the launcher, not a container of a manifest,
 # so it is pinned here by a patch: always to the same commit as the image above.
 patches:
@@ -37,4 +37,4 @@ patches:
     patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/env/3/value
-        value: ghcr.io/gntik-ai/engineering-control-kubernetes-sandbox:4db68334c0c23ea127a682300cf2b852f71728fc
+        value: ghcr.io/gntik-ai/engineering-control-kubernetes-sandbox:978141a4b9b29f262e09dbebe1060aca2c3fe5d9
