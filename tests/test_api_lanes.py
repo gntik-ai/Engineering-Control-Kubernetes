@@ -201,7 +201,8 @@ async def test_a_question_takes_the_first_account_whose_lane_has_room(
     second = asked.account("DeepSeek two", "deepseek")
     asked.accounts.update(first, questions_at_once=1)
     asked.accounts.update(second, questions_at_once=1)
-    provider = Lanes(seconds=0.3)
+    # Calls long enough, and the questions far enough apart, for a slow runner too.
+    provider = Lanes(seconds=1.0)
     asked.models._call = provider  # type: ignore[method-assign]
     run = uuid4()
 
@@ -209,7 +210,7 @@ async def test_a_question_takes_the_first_account_whose_lane_has_room(
         await asyncio.sleep(after)
         return await patiently(asked.models, named("model-a"), run)
 
-    replies = await asyncio.gather(later(0.0), later(0.1), later(0.15))
+    replies = await asyncio.gather(later(0.0), later(0.3), later(0.45))
     # The second question found the first account's lane full and took the other; the
     # third waited in one of them. Neither account ever had two.
     assert [reply.account for reply in replies[:2]] == ["DeepSeek one", "DeepSeek two"]
