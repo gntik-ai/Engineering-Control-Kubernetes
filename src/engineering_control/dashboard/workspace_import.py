@@ -52,12 +52,14 @@ from engineering_control.db.models import (
     ProjectIssueStory,
     ProjectRecord,
     ProjectUserStory,
+    ProviderAccount,
     ReviewFlowRun,
     WorkspaceCandidate,
     WorkspaceImport,
     WorkspaceSource,
 )
 from engineering_control.github_app import GitHubApp, GitHubAppError
+from engineering_control.models.calls import closed_until
 from engineering_control.models.service import ModelError, Models, Question
 
 DOCUMENT = {".md", ".mdx", ".rst", ".txt", ".adoc"}
@@ -1342,6 +1344,25 @@ class WorkspaceImports:
             return Update("description", progress, sources, description="")
         return Update("analysis" if last else "history", progress, sources)
 
+    def _closed_until(self, provider: str) -> datetime | None:
+        """When the first account of the provider opens again, while every one that could
+        answer is closed by its limit; None while one is open, or none is known."""
+        with self.sessions() as session:
+            accounts = session.scalars(
+                select(ProviderAccount).where(
+                    ProviderAccount.provider == provider,
+                    ProviderAccount.archived_at.is_(None),
+                    ProviderAccount.paused.is_(False),
+                    ProviderAccount.state.in_(("ready", "unchecked", "limited")),
+                )
+            ).all()
+            if not accounts:
+                return None
+            closes = [closed_until(account) for account in accounts]
+            if any(until is None for until in closes):
+                return None
+            return min(until for until in closes if until is not None)
+
     def _batch(self, project: UUID, after: str) -> Sequence[WorkspaceSource]:
         with self.sessions() as session:
             return session.scalars(
@@ -1354,6 +1375,15 @@ class WorkspaceImports:
     async def _analyze(self, row: WorkspaceImport, models: Models | None) -> Update:
         if not models or not row.provider or not row.model:
             raise ProjectInvalid("Choose a configured model to generate the description")
+        closed = await asyncio.to_thread(self._closed_until, row.provider)
+        if closed is not None:
+            # Asked now, the question would wait in the line for an account that cannot
+            # take it, longer than the page's request lives (16 December, falcone-workflow).
+            raise ProjectConflict(
+                f"Every {row.provider} account is closed for now: its limit lifts at "
+                f"{closed:%H:%M} UTC on {closed:%d %b}. Continue the analysis after that, or "
+                "choose another model under Reviews, Settings."
+            )
         progress = dict(row.progress)
         sources = await asyncio.to_thread(self._batch, row.project_id, progress.get("after", ""))
         if not sources and not row.draft:

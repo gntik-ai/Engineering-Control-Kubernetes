@@ -164,7 +164,21 @@ def test_existing_project_uses_durable_history_and_explicit_description_approval
         assert post("advance", version=3).json()["stage"] == "analysis"
         assert remote.pages == [1, 2, 2]
         assert post("advance", version=4, provider="another", model="model").status_code == 422
-        found = post("advance", version=4, provider="fixture", model="analysis").json()
+        # While every account of the model's provider is at its limit, the step says until
+        # when at once, rather than wait in the line longer than the page's request lives.
+        with repo.sessions.begin() as db:
+            account = db.scalars(select(ProviderAccount)).one()
+            account.state = "limited"
+            account.limited_until = datetime.now(UTC) + timedelta(minutes=30)
+        closed = post("advance", version=4, provider="fixture", model="analysis")
+        assert closed.status_code == 409
+        assert "Every fixture account is closed for now" in closed.json()["detail"]
+        assert not model.questions
+        with repo.sessions.begin() as db:
+            account = db.scalars(select(ProviderAccount)).one()
+            account.state, account.limited_until = "ready", None
+        version = client.get(path).json()["version"]
+        found = post("advance", version=version, provider="fixture", model="analysis").json()
         assert (
             found["description"] == "A transit routing service." and found["stage"] == "description"
         )
