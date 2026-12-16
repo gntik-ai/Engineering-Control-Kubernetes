@@ -380,3 +380,19 @@ def test_closing_an_already_publishing_draft_waits_for_its_github_identity(tmp_p
         assert len(remote.writes) == 1
     finally:
         client.__exit__(None, None, None)
+
+
+def test_an_issue_kept_before_the_import_is_approved_as_it_stands(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        ids = graph(repo.sessions)
+        key = ids["Unlinked bug"]
+        with repo.sessions.begin() as db:
+            project = db.scalar(select(ProjectRecord).where(ProjectRecord.name == "falcone"))
+            db.get(BacklogItem, key).workspace_review = None
+            before = len(db.scalars(select(WorkspaceAction)).all())
+            assert approve_issue(db, project, key) is None
+            assert db.get(BacklogItem, key).workspace_review == "approved"
+            assert len(db.scalars(select(WorkspaceAction)).all()) == before, "nothing published"
+    finally:
+        client.__exit__(None, None, None)

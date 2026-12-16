@@ -1569,3 +1569,12 @@ than 128 KiB, so the runner never started. Now a job longer than 100,000 bytes i
 compressed and given in parts (`SANDBOX_JOB_PARTS`, `SANDBOX_JOB_0` …), each under the
 limit, and the runner joins them; a shorter job is given as before. The parts are not
 passed on to the commands the runner starts.
+
+### An issue kept before the import is approved as it stands (16 December)
+
+Approving falcone-workflow's 31 closed Issues was refused: "This issue has no pending
+workspace approval". They are change requests the platform delivered itself, so their
+records were in the project's backlog before the import, with no workspace review. The
+import makes such a record approved, but skips one whose own copy is newer than the
+repository snapshot, and these were. Approving one now links it as it stands and publishes
+nothing.

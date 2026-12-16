@@ -182,6 +182,13 @@ def approve_issue(session: Session, project: ProjectRecord, key: UUID) -> UUID |
         raise ProjectNotFound(str(key))
     if item.workspace_review == "approved":
         return None
+    if item.workspace_review is None:
+        # A record of the project's own backlog, kept before the import reached it: the
+        # import makes such a record approved, but leaves it as it was when its own copy
+        # is newer than the snapshot (16 December, 31 closed change requests of
+        # falcone-workflow). It is linked as it stands; nothing is published.
+        item.workspace_review = "approved"
+        return None
     if item.workspace_review not in ("pending", "publishing"):
         raise ProjectConflict("This issue has no pending workspace approval")
     queue_review(session, project.id, "issues", item.id, item.title)
