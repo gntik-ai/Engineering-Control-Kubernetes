@@ -66,6 +66,11 @@ EVERY: Final = timedelta(hours=1)
 # The same state of things is not put before the supervisor again sooner than this: what
 # it left where it was, it left for a reason, and the administrator has it in the inbox.
 SAME_AGAIN: Final = timedelta(hours=24)
+# Queues that stood just as they were for this long, through the turns given for them,
+# are stuck: the next turn is told that what was done did not move them, and its report
+# goes to the administrator at once (17 December: two queues of falcone stood paused
+# overnight while seven turns closed their incidents saying so).
+STUCK_AFTER: Final = timedelta(hours=3)
 # A project is looked at this often at most: the survey reads every open issue.
 LOOK_EVERY: Final = timedelta(minutes=5)
 # A run that was paused a moment ago is still its pauser's: it becomes standing work
@@ -117,9 +122,22 @@ administrator has to decide. A run the administrator paused is theirs.
 2. Queues that stand ("queues"). A queue that paused itself after failures: read the runs \
 that failed (get_queue, get_run), deal with each as trouble is dealt with (take_up_run, \
 requeue_item, skip_item with the reason), and resume the queue (start_queue) when what \
-stopped it is gone. A failure every item will repeat is the project's: the queue stays \
-paused, with the reason. A draft you made that still stands: start it (start_queue), \
-unless it says "administrator_starts": that one waits for the administrator.
+stopped it is gone. A draft you made that still stands: start it (start_queue), \
+unless it says "administrator_starts": that one waits for the administrator. \
+A queue or an issue is never left standing on "it waits for X" with nothing done about X: \
+what stops it is the work. Where X is work that is missing (a schema, fixtures, a \
+contract, a change another issue was to make): find the issue that delivers it (list_items, \
+get_item); where it is open and in no queue, queue it before the one it unblocks \
+(make_queue); where none delivers it, propose it once (propose_items, section issues, with \
+its type and the full delivery brief, naming the issues it unblocks): it waits for the \
+administrator's approval, and once approved it is queued first. When it is merged, take the \
+issue it held up again (reopen_item) and queue it. Where X is something only a person can \
+give (a right, a credential, an image to push, a change of CI workflows): say in your \
+report exactly what, for which issue, and go on with the rest. The administrator can let \
+the runs of one issue change its CI workflows, on the issue's page: a run refused for a \
+change of .github/workflows waits for that word, so ask for it naming the issue. A failure \
+every item will repeat whatever is delivered first is the project's: the queue stays \
+paused, with the reason and what would end it.
 3. Bugs whose fix can start ("bugs_ready"), in no queue: make a queue of them (make_queue), \
 in the order they are given (most severe first, the oldest first within a severity), and \
 start it. A bug that says "fix_failed" was tried that many times and its last fix failed: \
@@ -182,7 +200,9 @@ the merged pull request that did it. One you skipped for a reason that is gone i
 again (reopen_item, with what changed) and is then queued with the ready ones: an issue \
 rated R3 or asking for a second reviewer, and, where the project works in a namespace of \
 the cluster ("cluster_namespace"), one whose tests need a cluster or a namespace. One you \
-skipped for a reason that stands stays open: say in a line what it waits for.
+skipped for a reason that stands stays open: deal with what it waits for as step 2 says \
+(find, queue or propose the work it lacks; or name what a person has to give), and say in a \
+line what you did about it.
 7. Limits of tokens or of money that hold the project's reviews back ("limits_held", each \
 with what it says): the administrator gave you these to raise by yourself, on 13 December \
 2026, and you answer for it. Read how the limits stand (list_limits) and raise the one that \
@@ -664,6 +684,35 @@ def _replacements(db: Session, project: ProjectRecord) -> list[dict[str, Any]]:
     return Migrations(sessionmaker(bind=db.get_bind())).of_project(db, project.id, project.name)
 
 
+def stood_still(found: dict[str, Any]) -> list[str]:
+    """The queues that stand with work in them, each with its counts: the same list
+    again means that nothing of them moved."""
+    return sorted(
+        f"{queue['queue']}:{queue['waiting']}:{queue['failed']}"
+        for queue in found["queues"]
+        if queue["waiting"]
+        and queue["state"] in ("paused", "draft")
+        and not queue.get("administrator_starts")
+    )
+
+
+def stuck_since(
+    found: dict[str, Any], last: SupervisorIncident | None, now: datetime
+) -> datetime | None:
+    """Since when the queues that stand have stood just so; None when none stands."""
+    mark = stood_still(found)
+    if not mark:
+        return None
+    kept = (last.facts or {}) if last is not None else {}
+    since = kept.get("queues_since")
+    if kept.get("queues") == mark and isinstance(since, str):
+        return _aware(datetime.fromisoformat(since))
+    if last is not None and "queues" not in kept and kept.get("signature") == signature(found):
+        # A turn given before queues were marked, on just this state of things.
+        return _aware(last.created_at)
+    return now
+
+
 def calls_for(found: dict[str, Any], now: datetime) -> list[str]:
     """Why the survey calls for a turn of the supervisor, one short reason each. None:
     nothing waits that it could take up."""
@@ -841,6 +890,21 @@ class Standing:
                 ):
                     going += [reason for reason in reasons if reason.endswith(ARE_READY)]
                 reasons = going
+            stood = stuck_since(read, last, now)
+            stuck = stood is not None and now - stood >= STUCK_AFTER
+            told_stuck = (
+                stood is not None
+                and last is not None
+                and (last.facts or {}).get("stuck") == stood.isoformat()
+            )
+            if stuck and stood is not None and not told_stuck:
+                # Once for each time they stick: within the hour too, and whatever the
+                # signature says.
+                reasons = [
+                    *reasons,
+                    f"{len(stood_still(read))} queue(s) have stood still since "
+                    f"{stood:%d %b %H:%M} UTC",
+                ]
             if not reasons:
                 continue
             mark = signature(read)
@@ -848,6 +912,7 @@ class Standing:
                 last is not None
                 and (last.facts or {}).get("signature") == mark
                 and now - _aware(last.created_at) < SAME_AGAIN
+                and not (stuck and not told_stuck)
             ):
                 continue
             found.append(
@@ -866,6 +931,9 @@ class Standing:
                         "reasons": reasons,
                         "project": project.name,
                         "unsorted": unsorted,
+                        "queues": stood_still(read),
+                        **({"queues_since": stood.isoformat()} if stood else {}),
+                        **({"stuck": stood.isoformat()} if stuck and stood else {}),
                         # What this turn is given to read of what is ready, where it is
                         # asked to queue it: the next turn is given the others first.
                         **(
@@ -893,8 +961,19 @@ def asked(db: Session, incident: SupervisorIncident) -> str:
             "incident and say so."
         )
     read = survey(db, project, apart=incident.id)
+    stuck = (incident.facts or {}).get("stuck")
+    warned = (
+        f"\n\nThe queues that stand have stood just as they are since {stuck} (UTC), "
+        "through the turns given for them: what was done did not move them, and saying "
+        "again what they wait for will not. For each, find what stops it and act on it as "
+        "step 2 says. Your report goes to the administrator at once: say first what you "
+        "did, then, for anything only they can give, exactly what and for which issue."
+        if stuck
+        else ""
+    )
     return (
         INSTRUCTIONS
+        + warned
         + f"\n\nIncident {incident.id}. Project: {project.name}.\n\nWhat waits:\n"
         + json.dumps(read, indent=1, default=str)[:24_000]
     )

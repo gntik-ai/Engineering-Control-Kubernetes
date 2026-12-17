@@ -1652,3 +1652,34 @@ drafted the two missing prerequisites; approved on Falcone's Issues page, they b
   …'s answer" for either model (`ServicePlan.change`, actions `first` and `second`); the
   answer taken stands as settled until the plan changes and the next run asks again, and
   taking the other undoes it.
+
+**Queues that stood still, and the supervisor that only said so (17 December).** Through the
+night the standing order gave the supervisor a turn each hour for Falcone's two paused queues,
+and each turn closed its incident with "2 queue(s) stand" and what they waited for. Nothing was
+done about what they waited for, and the next turn, given the same state, did the same. The
+administrator's word: a supervisor exists to see when the queues are blocked and to come up
+with the way out by itself. Changed:
+
+- **The order says what a turn does about a queue that stands** (`standing.INSTRUCTIONS`,
+  step 2 and 6). "It waits for X" is no answer: the turn finds the issue that is X and queues
+  it first (`make_queue`), proposes it once with its type and a full brief when no issue is
+  X (`propose_items`), and reopens and queues the blocked item once X merges. What only a
+  person can give is named in its report, for which issue.
+- **Queues that stand just as they were for three hours are stuck** (`STUCK_AFTER`). Each turn
+  marks the queues that stand with work in them, with their counts (`facts.queues`, and since
+  when: `facts.queues_since`); a turn given before the marks counts from its own time where
+  its signature is the state of now. Once they have stood three hours, a turn is given at
+  once, past the one-a-day rule for the same state and within the hour too, once for each
+  time they stick (`facts.stuck`). That turn is told that what was done did not move them.
+- **What the supervisor did about stuck queues is told to the administrator at once**: the
+  turn is marked `stuck` and its report goes out on the chat ("Queues of … stood still; the
+  supervisor worked on them"), not in the morning's digest.
+
+**An issue whose runs may change the CI workflows (17 December).** falcone-workflow #383 is
+the change of `.github/workflows/ci.yml` its tests need, and no run may touch `.github/`. The
+administrator gave the GitHub App the Workflows permission; an issue's page now has "Let its
+runs change CI workflows" (`POST /api/dashboard/items/{id}/workflows`, kept in the item's facts
+as `workflows_allowed`). For such an item only: the run's rules say it may change
+`.github/workflows/` and only what the issue asks; `protected_paths` leaves those files out;
+the review is told the same; and the App's token for the pull request, the push and the merge
+asks for `workflows: write`. Everything else under `.github/` stays out of reach.

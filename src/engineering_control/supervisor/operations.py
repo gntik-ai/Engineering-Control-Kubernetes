@@ -593,6 +593,13 @@ class Operations:
                         if incidents[0].kind == standing.KIND
                         else {}
                     ),
+                    # Queues that stood still through its turns: its report is news.
+                    **(
+                        {"stuck": True}
+                        if incidents[0].kind == standing.KIND
+                        and (incidents[0].facts or {}).get("stuck")
+                        else {}
+                    ),
                 },
             )
             if run is None:

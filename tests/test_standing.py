@@ -1355,3 +1355,86 @@ def test_a_bug_that_waits_only_for_its_severity_calls_for_a_turn(site: Any) -> N
         )
     read = read_now()
     assert read["bugs_to_rate_count"] == 0 and read["bugs_ready_count"] == 1
+
+
+def test_queues_that_stand_still_through_the_turns_are_put_to_it_again_and_told(
+    site: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 17 December: two queues of falcone stood paused overnight, each waiting for work no
+    # queue held, while seven turns closed their incidents saying what they waited for.
+    _let(site, work_unasked=True)
+    stands = {
+        "queue": "q",
+        "name": "Migration foundation",
+        "kind": "enhancements",
+        "state": "paused",
+        "made_by": "supervisor",
+        "waiting": 3,
+        "running": 0,
+        "failed": 0,
+        "paused_because": "It waits for #383.",
+    }
+    monkeypatch.setattr(standing, "_queues", lambda db, project: ([dict(stands)], set()))
+    order = standing.Standing()
+    start = datetime.now(UTC)
+
+    def look(at: datetime, *, ends: str = "handled") -> list[SupervisorIncident]:
+        order._looked.clear()
+        with site.sessions.begin() as db:
+            made = order.due(db, at)
+            for incident in made:
+                incident.created_at = at
+                db.add(incident)
+            db.flush()
+            for incident in made:
+                incident.state = ends
+        return made
+
+    (first,) = look(start)
+    assert "1 queue(s) stand" in first.facts["reasons"]
+    assert first.facts["queues"] == ["q:3:0"] and "stuck" not in first.facts
+    # The same state is not asked again within the day, until it has stood three hours.
+    assert look(start + timedelta(hours=1)) == []
+    assert look(start + timedelta(hours=2, minutes=59)) == []
+    (stuck,) = look(start + timedelta(hours=3, minutes=1))
+    assert stuck.facts["stuck"] == start.isoformat()
+    assert stuck.facts["queues_since"] == start.isoformat()
+    assert any("stood still since" in reason for reason in stuck.facts["reasons"])
+    # Told once for each time they stick.
+    assert look(start + timedelta(hours=5)) == []
+    # Something moved: a new state; standing three hours again is told again.
+    stands["waiting"] = 2
+    (moved,) = look(start + timedelta(hours=6))
+    assert "stuck" not in moved.facts and moved.facts["queues"] == ["q:2:0"]
+    (again,) = look(start + timedelta(hours=9, minutes=1))
+    assert again.facts["stuck"] == (start + timedelta(hours=6)).isoformat()
+
+    with site.sessions() as db:
+        prompt = standing.asked(db, again)
+        plain = standing.asked(db, moved)
+    assert "what was done did not move them" in prompt
+    assert "what was done did not move them" not in plain
+    assert "never left standing" in standing.INSTRUCTIONS
+
+
+def test_a_turn_given_before_queues_were_marked_counts_from_its_own_time(
+    site: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    with site.sessions() as db:
+        read = standing.survey(db, db.get_one(ProjectRecord, _project(site)), now)
+    paused = {"queue": "q", "state": "paused", "waiting": 1, "failed": 0}
+    read = {**read, "queues": [paused]}
+    earlier = SupervisorIncident(
+        kind=standing.KIND,
+        ref="x",
+        state="handled",
+        facts={"signature": standing.signature(read)},
+        created_at=now - timedelta(hours=8),
+    )
+    assert standing.stuck_since(read, earlier, now) == now - timedelta(hours=8)
+    earlier.facts = {"signature": "other"}
+    assert standing.stuck_since(read, earlier, now) == now
+    assert standing.stuck_since({**read, "queues": []}, earlier, now) is None

@@ -602,6 +602,25 @@ class ChatChannel:
             ):
                 run = session.get(SandboxRun, message.run_id)
                 channel = (run.data or {}).get("channel") if run is not None else None
+                data = (run.data or {}) if run is not None else {}
+                if (
+                    channel == "operations"
+                    and data.get("standing")
+                    and data.get("stuck")
+                    and message.role == "supervisor"
+                ):
+                    # Queues that stood still through its turns: what it did about them,
+                    # and what only the administrator can give, is told at once.
+                    news.append(
+                        (
+                            "message",
+                            str(message.id),
+                            f"Queues of {data['standing']} stood still; the supervisor "
+                            f"worked on them:\n{message.text}",
+                            None,
+                        )
+                    )
+                    continue
                 if run is not None and channel == "operations" and (run.data or {}).get("standing"):
                     # A turn of the standing order: the day's digest sums those up.
                     continue

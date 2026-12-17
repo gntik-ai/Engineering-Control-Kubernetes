@@ -618,3 +618,29 @@ async def test_the_digest_is_sent_once_a_day_after_its_hour(world: Any) -> None:
     world.channel.remember("since", (noon - timedelta(minutes=20)).isoformat())
     assert await world.channel.deliver(noon) == 0
     assert await world.channel.deliver(noon + timedelta(hours=2)) == 1
+
+
+async def test_what_the_supervisor_did_about_queues_that_stood_still_is_told_at_once(
+    world: Any,
+) -> None:
+    assert await world.channel.deliver() == 0
+    hourly, stuck = world.turn("operations"), world.turn("operations")
+    with world.sessions.begin() as session:
+        session.get_one(SandboxRun, hourly).data = {
+            "channel": "operations",
+            "standing": "falcone",
+        }
+        session.get_one(SandboxRun, stuck).data = {
+            "channel": "operations",
+            "standing": "falcone",
+            "stuck": True,
+        }
+    world.toolbox.conversation.answered(hourly, "Two queues stand.")
+    world.toolbox.conversation.answered(stuck, "Queued #2142 before the foundation queue.")
+    # An hourly turn is summed up in the day's digest; one for queues that stuck is not
+    # left for it.
+    assert await world.channel.deliver() == 1
+    assert world.transport.texts() == [
+        "Queues of falcone stood still; the supervisor worked on them:\n"
+        "Queued #2142 before the foundation queue."
+    ]
