@@ -913,7 +913,9 @@ class Launcher:
                     else "Waiting for an account with an API key of the client's own provider "
                     "(Anthropic's for Claude, OpenAI's for ChatGPT) that is ready and free."
                     if paid == "api"
-                    else "Waiting for an account that is signed in and free.",
+                    else "Waiting for an account that is signed in and free: "
+                    + await asyncio.to_thread(self.runs.why_no_account, item.step_id)
+                    + ".",
                 )
                 return
         account = None

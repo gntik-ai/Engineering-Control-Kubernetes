@@ -1814,6 +1814,64 @@ class Runs:
             if forgiven and step.attempt > 0:
                 step.attempt -= 1
 
+    def why_no_account(self, step_id: UUID) -> str:
+        """Why no account of the step's providers takes it now, account by account: what
+        a step that waits says, so that whoever reads it sees a limit, a pause or a full
+        account, and not only that it waits (17 December: the supervisor, told only that
+        reviews waited for an account "signed in and free", asked the administrator to
+        find out why; the subscription refused its default model until a time it said)."""
+        now = datetime.now(UTC)
+        with self.sessions() as session:
+            step = session.get(SandboxStep, step_id)
+            if step is None:
+                return ""
+            wanted_model = _wanted_model(step, session.get(SandboxRun, step.run_id))
+            running: dict[UUID, int] = {
+                account_id: int(count)
+                for account_id, count in session.execute(
+                    select(SandboxStep.account_id, func.count())
+                    .where(SandboxStep.state == "running", SandboxStep.account_id.is_not(None))
+                    .group_by(SandboxStep.account_id)
+                ).all()
+                if account_id is not None
+            }
+            spent = _spent_accounts(session, now)
+            said = []
+            for account in session.scalars(
+                select(ProviderAccount)
+                .where(
+                    ProviderAccount.archived_at.is_(None),
+                    ProviderAccount.credential_generation > 0,
+                    ProviderAccount.provider.in_(_accounts_of(step)),
+                )
+                .order_by(ProviderAccount.name)
+            ):
+                closed = calls.model_closed_until(account, wanted_model, now)
+                model = f"its {wanted_model} model" if wanted_model else "its default model"
+                if account.paused:
+                    why = "paused"
+                elif account.id in spent:
+                    why = "its budget of steps for the day is used up"
+                elif (
+                    account.state == "limited"
+                    and account.limited_until is not None
+                    and _aware(account.limited_until) > now
+                ):
+                    why = f"at its limit until {_aware(account.limited_until):%d %b %H:%M} UTC"
+                elif closed is not None:
+                    why = (
+                        f"the provider refuses {model} until {closed:%d %b %H:%M} UTC "
+                        "(a limit of that model; tried again then)"
+                    )
+                elif account.state not in ("unchecked", "ready", "limited"):
+                    why = account.state_reason or account.state.replace("_", " ")
+                elif running.get(account.id, 0) >= account.max_concurrent:
+                    why = f"busy with {running.get(account.id, 0)} steps, its most at once"
+                else:
+                    why = "free, and given to a call that joined the line before"
+                said.append(f"{account.name}: {why}")
+        return "; ".join(said) if said else "no account of this provider is signed in"
+
     def step_waiting(self, step_id: UUID, detail: str) -> None:
         with self.sessions.begin() as session:
             step = session.get(SandboxStep, step_id)

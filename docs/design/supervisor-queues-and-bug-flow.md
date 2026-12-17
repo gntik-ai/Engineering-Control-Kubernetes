@@ -1683,3 +1683,13 @@ as `workflows_allowed`). For such an item only: the run's rules say it may chang
 `.github/workflows/` and only what the issue asks; `protected_paths` leaves those files out;
 the review is told the same; and the App's token for the pull request, the push and the merge
 asks for `workflows: write`. Everything else under `.github/` stays out of reach.
+
+**A step that waits for an account says why (17 December).** Reviews of #383, #391 and #2142
+waited for an hour and more "for an account that is signed in and free", and the supervisor,
+asked about them, could only ask the administrator whether Claude was busy or dispatch had
+stalled. The subscription was refusing its default model for a while each time (its other
+model answered), and the platform tried again when the provider said. **Changed:** the wait
+names each account of the step's provider and why it does not take the step: paused, its
+budget for the day used up, at its limit until when, its model refused until when, not
+signed in, busy with its most at once, or free and given to a call ahead in line
+(`Runs.why_no_account`). What the supervisor is told about a long wait carries it.

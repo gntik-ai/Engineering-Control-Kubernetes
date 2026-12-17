@@ -4,6 +4,7 @@ proposed by the supervisor."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -30,6 +31,7 @@ from engineering_control.db.models import (
     BacklogItem,
     ProjectRecord,
     ProjectSection,
+    ProviderAccount,
     SandboxRun,
     SandboxStep,
     WorkQueue,
@@ -831,3 +833,29 @@ def test_a_queue_of_bugs_goes_on_while_a_run_waits_for_a_decision(world: Any) ->
     world.end(0, "succeeded")
     world.queues.advance()
     assert world.queues.get(queue_id)["state"] == "finished"
+
+
+def test_a_step_that_waits_for_an_account_says_why_each_account_does_not_take_it(
+    world: Any,
+) -> None:
+    # 17 December: reviews waited "for an account that is signed in and free" while the
+    # subscription refused its default model; the supervisor could not tell why.
+    first = UUID(world.accounts.create(name="claude one", provider="claude")["id"])
+    second = UUID(world.accounts.create(name="claude two", provider="claude")["id"])
+    for account in (first, second):
+        world.accounts.signed_in(account, None)
+    run = world.runs.start_account_check(second)
+    with world.sessions.begin() as session:
+        step = session.scalars(
+            select(SandboxStep).where(SandboxStep.run_id == UUID(run["id"]))
+        ).one()
+        step.account_id, step.provider = None, "claude"
+        until = datetime.now(UTC) + timedelta(minutes=40)
+        session.get_one(ProviderAccount, first).closed_models = {"": until.isoformat()}
+        session.get_one(ProviderAccount, second).paused = True
+    said = world.runs.why_no_account(step.id)
+    assert said == (
+        f"claude one: the provider refuses its default model until {until:%d %b %H:%M} UTC "
+        "(a limit of that model; tried again then); claude two: paused"
+    )
+    assert world.runs.lease(step.id) is None
