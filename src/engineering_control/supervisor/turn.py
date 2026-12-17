@@ -20,7 +20,7 @@ from typing import Any, Final
 from engineering_control.agent_models import flags
 from engineering_control.sandbox import deliver, steps
 from engineering_control.sandbox.flows import MAX_ACCOUNT_RETRIES, End, Follow, Plan, Result
-from engineering_control.sandbox.pods import WORKSPACE
+from engineering_control.sandbox.pods import GATEWAY_LABEL, WORKSPACE
 from engineering_control.sandbox.runs import Lease, Runs, StepWork
 from engineering_control.sandbox.steps import Verdict, account_setup, client_environment
 from engineering_control.supervisor.cases import BY_KEY, Cases
@@ -354,12 +354,18 @@ class SupervisorTurn:
             model=(definition.get("models") or {}).get(lease.provider),
             effort=(definition.get("efforts") or {}).get(lease.provider),
         )
+        labels = dict(TOOLS_LABEL) if base is not None else {}
+        if lease.gateway is not None:
+            # An account paid by an API key, while the subscriptions are at their limit:
+            # the client reaches its provider through the platform's gateway.
+            job = deliver.through_gateway(job, lease.provider, lease.gateway, lease.api)
+            labels.update(GATEWAY_LABEL)
         return Plan(
             job,
             cpu="1",
             memory="2Gi",
             deadline_seconds=TURN_SECONDS + 180,
-            labels=dict(TOOLS_LABEL) if base is not None else {},
+            labels=labels,
         )
 
     async def conclude(

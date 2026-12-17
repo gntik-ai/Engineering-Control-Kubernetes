@@ -1884,7 +1884,9 @@ def clean_providers(providers: Any) -> list[str]:
 # hour at most. See ``supervisor/operations.py``. And whether it follows every run: is
 # given a turn at the moments of a run that matter, out of the same turns an hour. That
 # is the administrator's to switch on. See ``supervisor/following.py``.
-OPERATIONS: Final = {"enabled": True, "per_hour": 6, "follow": False}
+# api_fallback: while every subscription of a provider the supervisor works on is at its
+# limit, a turn may take an account paid by that company's API key (17 December).
+OPERATIONS: Final = {"enabled": True, "per_hour": 6, "follow": False, "api_fallback": False}
 OPERATIONS_PER_HOUR_MAX: Final = 30
 
 
@@ -1903,6 +1905,7 @@ def clean_operations(value: Any) -> dict[str, Any]:
         "enabled": bool(value.get("enabled", True)),
         "per_hour": per_hour,
         "follow": bool(value.get("follow", False)),
+        "api_fallback": bool(value.get("api_fallback", False)),
     }
 
 

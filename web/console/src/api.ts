@@ -918,7 +918,14 @@ export interface SupervisorDefinition {
   /** How hard the model reasons, by provider. Not named: the model's own level. */
   efforts: Record<string, string>;
   /** Whether it looks at failed and stuck work by itself, and how often within an hour. */
-  operations: { enabled: boolean; per_hour: number; /** Whether it follows every run. */ follow?: boolean };
+  operations: {
+    enabled: boolean;
+    per_hour: number;
+    /** Whether it follows every run. */
+    follow?: boolean;
+    /** Whether a turn takes an account paid by an API key while the subscriptions are at their limit. */
+    api_fallback?: boolean;
+  };
   note: string | null;
   saved_at: string | null;
   /** Whether it answers: in force, being tried on its written cases, failed on one, or set aside. */

@@ -365,6 +365,38 @@ def test_claude_s_refusal_gives_the_time_its_limit_lifts() -> None:
     assert "Switch to another model" in said and "resetsAt 1794639600" in said
 
 
+def test_claude_s_refusal_gives_the_time_its_limit_lifts_in_an_event_of_its_own() -> None:
+    # What the client printed on 17 December: the time is in a rate_limit_event only.
+    limit = {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "rejected",
+            "resetsAt": 1797577200,
+            "rateLimitType": "seven_day_overage_included",
+            "unifiedWindows": {"seven_day": {"status": "allowed", "resetsAt": 1797577200}},
+        },
+    }
+    allowed = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1}}
+    result = {
+        "type": "result",
+        "is_error": True,
+        "api_error_status": 429,
+        "api_error": "model_requires_usage_credits",
+        "result": "You've reached your Fable limit. Switch to another model to continue.",
+    }
+    agent = {
+        "name": "agent",
+        "stdout": "\n".join(json.dumps(e) for e in (allowed, limit, result)),
+        "stderr": "",
+    }
+    said = deliver.agent_errors("claude", [agent])
+    assert "resetsAt 1797577200" in said and "resetsAt 1\n" not in said
+    verdict = steps.account_problem({"stdout": said}, datetime(2026, 12, 17, 11, 41, tzinfo=UTC))
+    assert verdict is not None and verdict.model_only is True
+    # 18 December 2026, 07:00 UTC, as the provider said, not an hour from now.
+    assert verdict.limited_until == datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+
+
 @pytest.mark.asyncio
 async def test_an_account_whose_provider_refuses_one_model_stays_open_for_the_others(
     world: Any,

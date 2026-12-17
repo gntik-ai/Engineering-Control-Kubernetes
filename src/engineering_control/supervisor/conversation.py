@@ -254,6 +254,8 @@ class Conversation:
         given: dict[str, Any] = {}
         if definition["account_id"]:
             given["prefer_account"] = definition["account_id"]
+        if (definition.get("operations") or {}).get("api_fallback"):
+            given["fallback"] = "api"
         session.add(
             SandboxStep(
                 run_id=run.id,

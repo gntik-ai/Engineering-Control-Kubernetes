@@ -1247,6 +1247,16 @@ def agent_errors(provider: str, commands: list[dict[str, Any]]) -> str:
         seen_events = True
         kind = event.get("type")
         if provider == "claude":
+            if kind == "rate_limit_event":
+                # Newer clients say when a refused limit lifts in an event of its own,
+                # before the result, which then carries no time.
+                info = event.get("rate_limit_info")
+                if (
+                    isinstance(info, dict)
+                    and info.get("status") == "rejected"
+                    and isinstance(info.get("resetsAt"), int)
+                ):
+                    found.append(f"resetsAt {info['resetsAt']}")
             if kind == "result" and event.get("is_error"):
                 found.append(f"{event.get('api_error_status') or ''} {event.get('result') or ''}")
                 # When a limit refused it, the time the limit lifts.

@@ -1702,3 +1702,18 @@ the same capability afresh, and only a name already on the list was left out. **
 question carries what is already on the list, kept or dropped, with what each says, and the model
 is told to list only what none of them is. The five exact repeats were dropped from the plan in
 the console; the MCP pairs stay with the planning review, as records were proposed for them.
+
+**Why the Claude subscription kept refusing, and the API key as the supervisor's fallback
+(17 December).** The step logs give the provider's reason: "You've reached your Fable limit.
+Switch to another model to continue." (HTTP 429, `model_requires_usage_credits`). The
+subscription's own seven-day window was at 63% and allowed; the seven-day allowance of its default
+model (`seven_day_overage_included`) was used up, with overage switched off for the organisation,
+until 18 December 07:00 UTC. Haiku, outside that allowance, kept working. The platform closed the
+model for an hour each time and tried again, because newer clients give the time a limit lifts in a
+`rate_limit_event` of its own rather than in the result. **Changed:** that event's time is read, so
+the model stays closed until the provider says. And the administrator chose that the supervisor
+answer with an API key meanwhile: a setting under the supervisor's operations, "Answer with an API
+key while the subscriptions are at their limit", lets a turn take the account paid by the company's
+key (Anthropic's for Claude Code, OpenAI's for Codex), through the platform's gateway, only while
+every subscription of that client is limited, refused or paused. A subscription that is only busy
+is waited for, and once it takes work again, turns go back to it.

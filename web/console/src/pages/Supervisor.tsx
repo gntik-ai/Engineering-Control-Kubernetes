@@ -844,6 +844,22 @@ function Trouble({ draft, change }: { draft: Draft; change: (next: Partial<Draft
               </span>
             </span>
           </label>
+          <label className="flex items-start gap-3">
+            <Switch
+              checked={Boolean(draft.operations.api_fallback)}
+              onCheckedChange={(api_fallback) => change({ operations: { ...draft.operations, api_fallback } })}
+              aria-label="Answer with an API key while the subscriptions are at their limit"
+            />
+            <span>
+              <span className="font-medium">Answer with an API key while the subscriptions are at their limit</span>
+              <span className="block text-[13px] text-muted-foreground">
+                When every subscription of a provider the supervisor works on refuses its model or is at its limit, a
+                turn takes the account paid by that company&rsquo;s API key (Anthropic&rsquo;s for Claude,
+                OpenAI&rsquo;s for ChatGPT), and the tokens are paid for. A subscription that is only busy is waited
+                for; once it takes work again, turns go back to it.
+              </span>
+            </span>
+          </label>
         </CardBody>
       </Card>
       <div className="flex items-center justify-between gap-3">

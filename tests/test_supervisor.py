@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -32,6 +32,7 @@ from engineering_control.db.models import (
     BacklogItem,
     ProjectRecord,
     ProjectSection,
+    ProviderAccount,
     SandboxRun,
     SandboxStep,
     SupervisorAction,
@@ -952,3 +953,47 @@ async def test_what_waits_under_organize_is_closed_at_the_administrators_word(wo
     # Nothing waits any more: a further word is refused, and nothing is proposed.
     text, _ = world.call(run_id, token, "close_waiting_cases", **ask)
     assert text.startswith("Refused: Nothing waits")
+
+
+async def test_with_the_fallback_a_turn_is_answered_with_the_api_key_while_claude_refuses(
+    world: Any,
+) -> None:
+    # 17 December: the subscription refused its default model for a day ("You've reached
+    # your Fable limit"); the administrator let the supervisor answer with Anthropic's key.
+    claude = world.account("claude one", "claude")
+    key = UUID(world.accounts.create(name="Anthropic key", provider="anthropic")["id"])
+    with world.sessions.begin() as session:
+        api = session.get_one(ProviderAccount, key)
+        api.state, api.credential_generation = "ready", 1
+        until = datetime.now(UTC) + timedelta(hours=19)
+        session.get_one(ProviderAccount, claude).closed_models = {"": until.isoformat()}
+    world.launcher.grant_key = b"g" * 48
+    world.launcher.gateway_url = "http://10.43.7.9:8794"
+    current = world.definitions.current()
+    world.definitions.save(
+        prompt=current["prompt"],
+        skills=current["skills"],
+        tools=current["tools"],
+        providers=["claude"],
+        account_id=None,
+        exclusive=False,
+        models={},
+        note=None,
+        operations={**current["operations"], "api_fallback": True},
+    )
+    world.conversation.post("What is open?", channel="console")
+    await world.launcher.tick()
+    pod = world.fake.only_pod()
+    labels = pod["metadata"]["labels"]
+    assert labels["engineering-control/tools"] == "supervisor"
+    assert labels["engineering-control/gateway"] == "client"
+    job = world.job()
+    assert "env_files" not in job, "no sign-in is mounted: the key pays"
+    agent = job["commands"][0]
+    assert agent["env"]["ANTHROPIC_BASE_URL"] == "http://10.43.7.9:8794/anthropic"
+    assert agent["env"]["ANTHROPIC_AUTH_TOKEN"]
+    with world.sessions() as session:
+        step = session.scalars(
+            select(SandboxStep).where(SandboxStep.run_id == world.turns()[0].id)
+        ).one()
+        assert (step.account_id, step.input) == (key, {"fallback": "api"})

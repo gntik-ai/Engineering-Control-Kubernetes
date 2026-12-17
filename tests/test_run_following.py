@@ -570,7 +570,12 @@ def test_the_console_shows_and_steers_what_follows_a_run(site: Any) -> None:  # 
             operations={"enabled": True, "per_hour": 4, "follow": True},
         )
         assert saved.status_code == 200, saved.text
-        assert saved.json()["operations"] == {"enabled": True, "per_hour": 4, "follow": True}
+        assert saved.json()["operations"] == {
+            "enabled": True,
+            "per_hour": 4,
+            "follow": True,
+            "api_fallback": False,
+        }
         assert {"get_run_record", "add_run_note", "pause_run", "resume_run"} <= {
             tool["name"] for tool in settings["catalogue"]
         }

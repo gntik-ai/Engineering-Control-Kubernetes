@@ -310,7 +310,23 @@ def _accounts_of(step: SandboxStep) -> list[str]:
         return ["openrouter"]
     if paid == "api":
         return [API_OF[name] for name in wanted if name in API_OF]
+    if (step.input or {}).get("fallback") == "api":
+        # Last, and only while every subscription of that client is at its limit: the
+        # account paid by its company's key (Runs.lease).
+        return [*wanted, *(API_OF[name] for name in wanted if name in API_OF)]
     return wanted
+
+
+def _fallback_of(step: SandboxStep, provider: str) -> str | None:
+    """The subscription whose limit lets the step take an account of ``provider``: the
+    client an API key stands in for, when the step falls back to keys."""
+    if (step.input or {}).get("fallback") != "api" or (step.input or {}).get("paid"):
+        return None
+    wanted = [name for name in str(step.provider or "").split(",") if name]
+    return next(
+        (name for name in wanted if API_OF.get(name) == provider and provider not in wanted),
+        None,
+    )
 
 
 def item_facts(item: BacklogItem) -> dict[str, Any]:
@@ -1653,7 +1669,13 @@ class Runs:
             # An account given to a call a moment ago is taken, though its sandbox
             # has not started yet.
             given = calls.given(session, step)
+            # The subscriptions that could take the step but for being busy: their key
+            # does not stand in for them.
+            open_clients: set[str] = set()
             for account, running in candidates:
+                stands_for = _fallback_of(step, account.provider)
+                if step.account_id is None and stands_for in open_clients:
+                    continue
                 if account.id in spent:
                     # Its budget of steps for a day is used up: no step gets it, not even
                     # one that names it.
@@ -1670,6 +1692,7 @@ class Runs:
                         continue
                     if account.state not in ("unchecked", "ready", "limited"):
                         continue
+                    open_clients.add(account.provider)
                 if running + given.get(account.id, 0) >= account.max_concurrent:
                     continue
                 # A model that has a lane of its own on the account waits for that lane
@@ -1846,6 +1869,7 @@ class Runs:
                 )
                 .order_by(ProviderAccount.name)
             ):
+                stands_for = _fallback_of(step, account.provider)
                 closed = calls.model_closed_until(account, wanted_model, now)
                 model = f"its {wanted_model} model" if wanted_model else "its default model"
                 if account.paused:
@@ -1869,6 +1893,11 @@ class Runs:
                     why = f"busy with {running.get(account.id, 0)} steps, its most at once"
                 else:
                     why = "free, and given to a call that joined the line before"
+                if stands_for is not None and why.startswith(("busy", "free")):
+                    why = (
+                        f"an API key, taken only while every {stands_for} subscription is at "
+                        "its limit"
+                    )
                 said.append(f"{account.name}: {why}")
         return "; ".join(said) if said else "no account of this provider is signed in"
 

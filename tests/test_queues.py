@@ -859,3 +859,58 @@ def test_a_step_that_waits_for_an_account_says_why_each_account_does_not_take_it
         "(a limit of that model; tried again then); claude two: paused"
     )
     assert world.runs.lease(step.id) is None
+
+
+def test_a_supervisor_turn_falls_back_to_an_api_key_only_while_the_subscription_is_limited(
+    world: Any,
+) -> None:
+    # 17 December: the administrator let the supervisor answer with Anthropic's key while
+    # the Claude subscription refuses its model, and not merely while it is busy.
+    claude = UUID(world.accounts.create(name="claude one", provider="claude")["id"])
+    world.accounts.signed_in(claude, None)
+    key = UUID(world.accounts.create(name="Anthropic key", provider="anthropic")["id"])
+    run = world.runs.start_account_check(claude)
+    with world.sessions.begin() as session:
+        working = session.scalars(
+            select(SandboxStep).where(SandboxStep.run_id == UUID(run["id"]))
+        ).one()
+        # Busy: the subscription takes the turn when it is free, and the key waits.
+        working.state, working.account_id = "running", claude
+        session.get_one(ProviderAccount, claude).max_concurrent = 1
+        step = SandboxStep(
+            run_id=UUID(run["id"]),
+            position=2,
+            name="answer",
+            state="pending",
+            provider="claude",
+            input={"fallback": "api"},
+            attempt=0,
+        )
+        session.add(step)
+        api = session.get_one(ProviderAccount, key)
+        api.state, api.credential_generation = "ready", 1
+    assert world.runs.lease(step.id) is None
+    assert (
+        "Anthropic key: an API key, taken only while every claude subscription is at its "
+        "limit" in world.runs.why_no_account(step.id)
+    )
+    with world.sessions.begin() as session:
+        own = session.get_one(ProviderAccount, claude)
+        own.max_concurrent = 2
+        until = datetime.now(UTC) + timedelta(hours=19)
+        own.closed_models = {"": until.isoformat()}
+    lease = world.runs.lease(step.id)
+    assert lease is not None and lease.account_id == key and lease.api == "anthropic"
+    assert lease.provider == "claude", "the client is Claude Code, paid by the key"
+    # A step that does not fall back never takes the key.
+    with world.sessions.begin() as session:
+        other = SandboxStep(
+            run_id=UUID(run["id"]),
+            position=3,
+            name="answer",
+            state="pending",
+            provider="claude",
+            attempt=0,
+        )
+        session.add(other)
+    assert world.runs.lease(other.id) is None
