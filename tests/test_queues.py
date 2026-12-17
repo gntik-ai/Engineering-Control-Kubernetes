@@ -862,6 +862,46 @@ def test_a_step_that_waits_for_an_account_says_why_each_account_does_not_take_it
     assert world.runs.lease(step.id) is None
 
 
+def test_a_step_waits_for_the_model_its_flow_starts_it_with_not_the_client_s_own(
+    world: Any,
+) -> None:
+    # 17 December: reviews that run on the platform's model for flows waited until the
+    # next day, because the subscription refused the client's own model, which the
+    # supervisor's turns use and the reviews do not.
+    claude = UUID(world.accounts.create(name="claude one", provider="claude")["id"])
+    world.accounts.signed_in(claude, None)
+    run = world.runs.start_account_check(claude)
+    with world.sessions.begin() as session:
+        step = session.scalars(
+            select(SandboxStep).where(SandboxStep.run_id == UUID(run["id"]))
+        ).one()
+        step.account_id, step.provider = None, "claude"
+        until = datetime.now(UTC) + timedelta(hours=16)
+        session.get_one(ProviderAccount, claude).closed_models = {"": until.isoformat()}
+        # A call for the refused model that joined the line first.
+        earlier = SandboxStep(
+            run_id=UUID(run["id"]),
+            position=2,
+            name="answer",
+            state="pending",
+            provider="claude",
+            attempt=0,
+        )
+        session.add(earlier)
+    assert world.runs.lease(earlier.id) is None
+    assert world.runs.lease(step.id) is None
+    # Named by its flow, the step is answered, and the refused call ahead does not
+    # keep it waiting.
+    lease = world.runs.lease(step.id, "sonnet")
+    assert lease is not None and lease.account_id == claude
+    # A step that started keeps its model as a record; the name in it is what it asked.
+    with world.sessions.begin() as session:
+        session.get_one(SandboxStep, step.id).input = {
+            "model": {"provider": "claude", "model": "opus", "effort": "high"}
+        }
+    assert world.runs.wanted_model(step.id) == "opus"
+
+
 def test_a_supervisor_turn_falls_back_to_an_api_key_only_while_the_subscription_is_limited(
     world: Any,
 ) -> None:

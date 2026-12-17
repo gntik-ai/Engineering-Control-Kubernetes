@@ -551,10 +551,19 @@ def test_the_console_edits_tries_and_publishes_a_flow(world: Any) -> None:  # no
 @pytest.mark.asyncio
 async def test_a_step_says_which_model_its_agent_worked_with(world: Any) -> None:  # noqa: F811
     world.account("ChatGPT one", "chatgpt")
-    world.account("Claude one", "claude")
+    claude = world.account("Claude one", "claude")
     run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
     await world.step("prepare", _prepared())
     await world.step("implement", _spent(30_000))
+    # 17 December: the subscription refuses the client's own model until the next day.
+    # The review is started with the platform's model, so it does not wait for that one.
+    from datetime import UTC, datetime, timedelta
+
+    from engineering_control.db.models import ProviderAccount
+
+    with world.sessions.begin() as session:
+        until = datetime.now(UTC) + timedelta(hours=16)
+        session.get_one(ProviderAccount, claude).closed_models = {"": until.isoformat()}
     stream = "\n".join(
         json.dumps(event)
         for event in (

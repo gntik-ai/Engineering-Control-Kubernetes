@@ -879,6 +879,10 @@ def step_waits(db: Session, step: SandboxStep, run: Any, model: str) -> ModelCal
             hold_key=named.hold_key,
         )
         db.add(ticket)
+    elif ticket.state == "waiting" and (ticket.model or "") != model[:200]:
+        # What the step asks for is known better now (the model its flow starts it
+        # with): the line weighs that model, and not the one it joined with.
+        ticket.model = model[:200]
     now = datetime.now(UTC)
     seen = ticket.seen_at
     if seen is None or seen.replace(tzinfo=UTC) < now - SEEN_EVERY:
@@ -986,7 +990,9 @@ def first_in_line(db: Session, step: SandboxStep, account: ProviderAccount, acce
     account. ``accepts`` says of another step whether it would. A call nobody asks for
     any more, or whose step is no longer waiting, holds no place; nor does one whose
     model has a lane of its own that is full, which waits for that lane and keeps
-    nobody else from the account."""
+    nobody else from the account, nor one whose model the account refuses for a while
+    (17 December: calls that would have been answered waited behind reviews held for a
+    model the subscription refused until the next day)."""
     mine = db.scalar(
         select(ModelCall).where(ModelCall.step_id == step.id, ModelCall.state == "waiting")
     )
@@ -1000,6 +1006,8 @@ def first_in_line(db: Session, step: SandboxStep, account: ProviderAccount, acce
 
     def full(ticket: ModelCall) -> bool:
         name = (ticket.model or "").strip().lower()
+        if model_closed_until(account, name, now) is not None:
+            return True
         return name in lanes and taken.get(name, 0) >= lanes[name]
 
     line = [mine] + [

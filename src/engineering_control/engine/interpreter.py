@@ -29,6 +29,7 @@ from typing import Any, Final
 
 import structlog
 
+from engineering_control.agent_models import flow_model
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.staging import Staging
 from engineering_control.engine import (
@@ -591,6 +592,19 @@ class Engine:
         )
 
     # --- a step that asks a model --------------------------------------------------------
+
+    async def chosen_model(self, item: StepWork, provider: str) -> str:
+        """The model the step will be started with on that provider, before it has an
+        account: what its task or its agent names, else what the platform names for a
+        flow's agents, else "" for the client's own (17 December: reviews that would run
+        on the platform's model waited for the client's own, which the subscription
+        refused until a time it said)."""
+        ctx = self._context(item)
+        named = str(ctx.node.params.get("agent") or "")
+        if named and self.agents is not None:
+            ctx.agent = await asyncio.to_thread(self.agents.get, named)
+        chosen = ctx.model(provider).get("model") or flow_model(provider)
+        return str(chosen or "")
 
     def where(self, item: StepWork) -> str:
         """Where the step is carried out: in a sandbox of its own ("sandbox"), in the

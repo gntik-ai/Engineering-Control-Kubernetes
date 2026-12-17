@@ -471,6 +471,17 @@ class Launcher:
             await self._watch(item)
         return False
 
+    async def _model_of(self, item: StepWork) -> str | None:
+        """The model the step's flow will start it with, when the flow can say before the
+        step has an account: None when it cannot, and the step's own record is read."""
+        chosen = getattr(self.flows.get(item.run_kind), "chosen_model", None)
+        if chosen is None or not item.provider or "," in item.provider:
+            return None
+        try:
+            return cast(str | None, await chosen(item, item.provider))
+        except ValueError:
+            return None
+
     @staticmethod
     def _where(flow: Flow, item: StepWork) -> str:
         where = getattr(flow, "where", None)
@@ -894,8 +905,11 @@ class Launcher:
             return
         lease: Lease | None = None
         if item.provider is not None:
+            # The model the flow starts the step with: a model the provider refuses for a
+            # while holds the step back, and another it would work with does not.
+            model = await self._model_of(item)
             try:
-                lease = await asyncio.to_thread(self.runs.lease, item.step_id)
+                lease = await asyncio.to_thread(self.runs.lease, item.step_id, model)
             except LeaseHeld as held:
                 # Its turn came and its project has no review tokens for it: not sent.
                 await self._fail_step(item, "held", str(held))
@@ -914,7 +928,7 @@ class Launcher:
                     "(Anthropic's for Claude, OpenAI's for ChatGPT) that is ready and free."
                     if paid == "api"
                     else "Waiting for an account that is signed in and free: "
-                    + await asyncio.to_thread(self.runs.why_no_account, item.step_id)
+                    + await asyncio.to_thread(self.runs.why_no_account, item.step_id, model)
                     + ".",
                 )
                 return

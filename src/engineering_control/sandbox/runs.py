@@ -1594,12 +1594,13 @@ class Runs:
                 )
         return found
 
-    def lease(self, step_id: UUID) -> Lease | None:
+    def lease(self, step_id: UUID, model: str | None = None) -> Lease | None:
         """An account for the step, or None when none is free right now.
 
         A step that names its account (trying an account) gets that one, whatever state it
         is in. Otherwise the least recently used account of the step's provider that is
-        signed in, not paused, not limited and below its limit of sandboxes.
+        signed in, not paused, not limited and below its limit of sandboxes. ``model`` is
+        the one the step's flow will start it with, when the flow said.
         """
         now = datetime.now(UTC)
         held_back: str | None = None
@@ -1609,7 +1610,7 @@ class Runs:
                 return None
             # Its ticket: it waits for an account from the first time it asks for one.
             asking = session.get(SandboxRun, step.run_id)
-            wanted_model = _wanted_model(step, asking)
+            wanted_model = model if model is not None else _wanted_model(step, asking)
             calls.quietly(session, calls.step_waits, step, asking, wanted_model)
             if calls.draining(session):
                 # The line is being emptied: nothing new is sent. It keeps its place.
@@ -1838,7 +1839,7 @@ class Runs:
                 step.attempt -= 1
             calls.quietly(session, calls.step_back, step)
 
-    def why_no_account(self, step_id: UUID) -> str:
+    def why_no_account(self, step_id: UUID, model: str | None = None) -> str:
         """Why no account of the step's providers takes it now, account by account: what
         a step that waits says, so that whoever reads it sees a limit, a pause or a full
         account, and not only that it waits (17 December: the supervisor, told only that
@@ -1849,7 +1850,11 @@ class Runs:
             step = session.get(SandboxStep, step_id)
             if step is None:
                 return ""
-            wanted_model = _wanted_model(step, session.get(SandboxRun, step.run_id))
+            wanted_model = (
+                model
+                if model is not None
+                else _wanted_model(step, session.get(SandboxRun, step.run_id))
+            )
             running: dict[UUID, int] = {
                 account_id: int(count)
                 for account_id, count in session.execute(
@@ -3506,12 +3511,14 @@ def _aware(value: datetime) -> datetime:
 
 
 def _wanted_model(step: SandboxStep, asking: SandboxRun | None) -> str:
-    """The model a step asks for, by its own input or its run's: "" when it names none."""
-    return str(
-        (step.input or {}).get("model")
-        or ((asking.data or {}) if asking else {}).get("model")
-        or ""
-    )
+    """The model a step asks for, by its own input or its run's: "" when it names none.
+
+    A step of a flow that started keeps what it was started with as a record (provider,
+    model, effort): its model is the name in it, not the record written out."""
+    named = (step.input or {}).get("model") or ((asking.data or {}) if asking else {}).get("model")
+    if isinstance(named, dict):
+        named = named.get("model")
+    return str(named or "")
 
 
 def usage_of(session: Session, run_ids: list[UUID]) -> dict[UUID, dict[str, Any]]:

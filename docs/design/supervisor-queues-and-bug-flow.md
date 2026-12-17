@@ -1729,3 +1729,18 @@ through Anthropic's key said that no platform tool was available to them, and di
 gateway's client settings replaced the hosts the client reaches directly with the gateway's alone,
 so the supervisor's tool server, inside the cluster, was sent to the proxy. **Changed:** the hosts
 are joined. The fallback was switched off in the console until this was deployed.
+
+**A step waits for the model its flow starts it with (17 December).** Seven calls, reviews among
+them, waited two hours for Claude while the subscription refused only the client's own model until
+the next morning. The supervisor's turns use that model; the reviews do not: a flow's agent that
+names no model is started with the platform's (the latest Sonnet for Claude), which the
+subscription still took. A step that waits names no model until it starts, so the line counted the
+reviews as asking for the refused one. The judge's call, for Haiku, waited behind them, because
+the line's order did not leave out calls whose model the account refuses. And a step that had
+started kept its model as a record (provider, model, effort), which was read as the model's name,
+so a refusal of a named model closed a name nobody asks for. **Changed:** before a step asks for
+an account, its flow says which model it will start it with (its task's, its agent's, or the
+platform's), and the line weighs that one; a waiting call's ticket follows it; a call whose model
+the account refuses keeps no place ahead of the others; and the record of a started step is read
+for the name in it. The administrator chose Opus for the reviews until the limit lifted; with this
+the reviews went on with their own model, the latest Sonnet, and no setting was changed.
