@@ -1693,3 +1693,12 @@ names each account of the step's provider and why it does not take the step: pau
 budget for the day used up, at its limit until when, its model refused until when, not
 signed in, busy with its most at once, or free and given to a call ahead in line
 (`Runs.why_no_account`). What the supervisor is told about a long wait carries it.
+
+**Listing what a service does again does not list it anew (17 December).** The Knative plan held
+21 capabilities, nine of them the same few things under other names: three "Scale Idle Servers"
+quoting one sentence, four ways of saying "run and invoke tenant functions", two of "invoke an
+action". Each listing run saw the documentation but not the list, so a model asked again named
+the same capability afresh, and only a name already on the list was left out. **Changed:** the
+question carries what is already on the list, kept or dropped, with what each says, and the model
+is told to list only what none of them is. The five exact repeats were dropped from the plan in
+the console; the MCP pairs stay with the planning review, as records were proposed for them.

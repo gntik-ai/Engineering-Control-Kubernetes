@@ -144,6 +144,9 @@ def test_a_replacement_has_a_migration_plan(tmp_path: Path, monkeypatch: Any) ->
         sent = model.shown["listing"]
         assert sent["service"]["name"] == "Knative" and len(sent["documentation"]) == 4
         assert "Support Knative execution" in sent["records"]
+        assert [entry["name"] for entry in sent["already_listed"]] == [SCALE], (
+            "a model asked again sees what is on the list, so it does not list it anew"
+        )
         listed = caps()
         assert set(listed) == {SCALE, RUN}, "what no text shows, and what is there, is left out"
         assert (listed[RUN]["state"], listed[RUN]["source"]) == ("proposed", "model")
