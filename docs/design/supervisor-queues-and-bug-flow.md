@@ -1717,3 +1717,9 @@ key while the subscriptions are at their limit", lets a turn take the account pa
 key (Anthropic's for Claude Code, OpenAI's for Codex), through the platform's gateway, only while
 every subscription of that client is limited, refused or paused. A subscription that is only busy
 is waited for, and once it takes work again, turns go back to it.
+
+**A step sent back to wait returns its call to the line (17 December).** Emptying the line to
+deploy, one call stayed "out" for over twenty minutes: #413's review, given the subscription at
+12:42, had gone back to waiting, and its call kept the account and the state "out". The line was
+never empty, and the account looked busy with a call it did not have. **Changed:** a step sent
+back to wait puts its call back in the line, in its place, with no account and nothing held.

@@ -29,6 +29,7 @@ from engineering_control.dashboard.workspace_publishing import confirm_classific
 from engineering_control.db.base import Base
 from engineering_control.db.models import (
     BacklogItem,
+    ModelCall,
     ProjectRecord,
     ProjectSection,
     ProviderAccount,
@@ -914,3 +915,31 @@ def test_a_supervisor_turn_falls_back_to_an_api_key_only_while_the_subscription_
         )
         session.add(other)
     assert world.runs.lease(other.id) is None
+
+
+def test_a_step_sent_back_to_wait_returns_its_call_to_the_line(world: Any) -> None:
+    # 17 December: #413's review went back to waiting after it was given the
+    # subscription, and its call stayed "out" on it: the line was never empty and the
+    # account looked busy with a call it did not have.
+    claude = UUID(world.accounts.create(name="claude one", provider="claude")["id"])
+    world.accounts.signed_in(claude, None)
+    run = world.runs.start_account_check(claude)
+    with world.sessions() as session:
+        step_id = session.scalars(
+            select(SandboxStep.id).where(SandboxStep.run_id == UUID(run["id"]))
+        ).one()
+    assert world.runs.lease(step_id) is not None
+    with world.sessions.begin() as session:
+        (ticket,) = session.scalars(select(ModelCall).where(ModelCall.step_id == step_id))
+        assert (ticket.state, ticket.account_id) == ("out", claude)
+        session.get_one(SandboxStep, step_id).state = "running"
+    world.runs.step_again(step_id, "The provider refused it for now.", forgiven=True)
+    with world.sessions() as session:
+        (ticket,) = session.scalars(select(ModelCall).where(ModelCall.step_id == step_id))
+        assert (ticket.state, ticket.account_id, ticket.sent_at) == ("waiting", None, None)
+        assert ticket.returned_at is not None, "it keeps its place in the line"
+    # Asked again, the same call goes out again.
+    assert world.runs.lease(step_id) is not None
+    with world.sessions() as session:
+        states = list(session.scalars(select(ModelCall.state).where(ModelCall.step_id == step_id)))
+    assert states == ["out"]

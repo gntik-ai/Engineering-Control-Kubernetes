@@ -1291,6 +1291,25 @@ def step_left(db: Session, step: SandboxStep) -> None:
         _moved()
 
 
+def step_back(db: Session, step: SandboxStep) -> None:
+    """A step that was given an account goes back to waiting (refused by a limit, say):
+    its call is back in the line, in its place, with no account and nothing held. Left
+    out, it stayed out for good (17 December: #413's review, refused at 12:42, counted as
+    out on the subscription for an hour, so the line was never empty and the account
+    looked busy)."""
+    now = datetime.now(UTC)
+    back = False
+    for ticket in db.scalars(
+        select(ModelCall).where(ModelCall.step_id == step.id, ModelCall.state == "out")
+    ):
+        ticket.state, ticket.sent_at, ticket.account_id = "waiting", None, None
+        ticket.returned_at = now
+        _give_back(db, ticket)
+        back = True
+    if back:
+        _moved()
+
+
 def step_ended(db: Session, step: SandboxStep, state: str, outcome: str) -> None:
     for ticket in db.scalars(
         select(ModelCall).where(ModelCall.step_id == step.id, ModelCall.state.in_(OPEN))
