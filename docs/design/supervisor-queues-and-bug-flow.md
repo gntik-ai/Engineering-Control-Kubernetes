@@ -1744,3 +1744,12 @@ platform's), and the line weighs that one; a waiting call's ticket follows it; a
 the account refuses keeps no place ahead of the others; and the record of a started step is read
 for the name in it. The administrator chose Opus for the reviews until the limit lifted; with this
 the reviews went on with their own model, the latest Sonnet, and no setting was changed.
+
+**A run taken up again has the word on its workflows (17 December).** #81's repair failed because
+it might not change `.github/workflows/`, and the administrator let #81 change them. Taken up
+again, the repair was still told it might not, and refused once more; the supervisor drafted the
+bug from that run. A run keeps what its issue was when it began, and the word came after.
+**Changed:** letting an issue change its workflows, or taking that back, reaches every run of the
+issue that has not ended or that failed and may be taken up again, from its next step on. A run
+that ended stays as it was. For #81 the word was given again in the console once this was
+deployed.

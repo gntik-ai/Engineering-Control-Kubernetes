@@ -714,7 +714,10 @@ class BacklogItems:
     def allow_workflows(self, item_id: UUID, allowed: bool) -> dict[str, Any]:
         """The administrator lets the runs of this one issue change its CI workflows
         (``.github/workflows/``), or takes that back. Nothing else under ``.github/`` and
-        no other issue is concerned; a run started before keeps what it was started with."""
+        no other issue is concerned. A run of the issue that has not ended, or that failed
+        and may be taken up again, has it from its next step on (17 December: #81 was let
+        change its workflows after its repair failed at them; taken up again, the repair
+        was still told it might not, as the run had been started before)."""
         with self.sessions() as session:
             item, record = self._item(session, item_id)
             facts = dict(item.facts or {})
@@ -726,6 +729,16 @@ class BacklogItems:
             else:
                 facts.pop("workflows_allowed", None)
             item.facts = facts
+            for run in session.scalars(
+                select(SandboxRun).where(
+                    SandboxRun.item_id == item.id,
+                    SandboxRun.state.in_(("queued", "running", "waiting", "failed")),
+                )
+            ):
+                data = dict(run.data or {})
+                given = {k: v for k, v in (data.get("item") or {}).items() if k != "workflows"}
+                data["item"] = {**given, **({"workflows": True} if allowed else {})}
+                run.data = data
             session.commit()
             found = session.get(ProjectSection, item.section_id) if item.section_id else None
             return serialize(item, record, found)

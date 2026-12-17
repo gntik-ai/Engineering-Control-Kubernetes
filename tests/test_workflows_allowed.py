@@ -76,3 +76,48 @@ def test_the_task_reads_the_word_from_the_run(monkeypatch: Any) -> None:
     assert ctx.workflows_allowed() and ctx.toolchain().workflows
     Work.run_data = {"item": {}, "toolchain": {}}
     assert not ctx.workflows_allowed() and not ctx.toolchain().workflows
+
+
+def test_a_run_started_before_the_word_has_it_when_taken_up_again(
+    tmp_path: Path,
+    github: GitHub,  # noqa: F811
+) -> None:
+    # 17 December: #81 was let change its workflows after its repair failed at them. Taken
+    # up again, the repair was still told it might not: the run had been started before.
+    from engineering_control.db.models import SandboxRun
+
+    client = _console(tmp_path, _app(tmp_path, github))
+    try:
+        _post(client, "projects/falcone/backlog/sync")
+        one = UUID(_by_number(client, project="falcone")[1]["id"])
+        sessions = DashboardRepository(f"sqlite+pysqlite:///{tmp_path / 'web.db'}").sessions
+        with sessions.begin() as db:
+            runs = {
+                state: SandboxRun(
+                    kind="deliver",
+                    state=state,
+                    title=f"a run that {state}",
+                    item_id=one,
+                    cancel_requested=False,
+                    data={"item": {"labels": ["enhancement"]}},
+                )
+                for state in ("failed", "running", "succeeded")
+            }
+            db.add_all(runs.values())
+            db.flush()
+            ids = {state: run.id for state, run in runs.items()}
+
+        def told() -> dict[str, Any]:
+            with sessions() as db:
+                return {state: db.get(SandboxRun, ids[state]).data["item"] for state in ids}
+
+        assert _post(client, f"items/{one}/workflows", allowed=True).status_code == 200
+        now = told()
+        assert now["failed"] == {"labels": ["enhancement"], "workflows": True}
+        assert now["running"]["workflows"] is True
+        # A run that ended is a record of what it was given: it stays as it was.
+        assert "workflows" not in now["succeeded"]
+        assert _post(client, f"items/{one}/workflows", allowed=False).status_code == 200
+        assert all("workflows" not in item for item in told().values())
+    finally:
+        client.close()
