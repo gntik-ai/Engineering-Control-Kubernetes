@@ -1,8 +1,11 @@
 # What all sandboxes together may take from the node reserved for them (aibot: 12
-# processors, 30 GiB of memory, 440 GiB of disk). The launcher itself starts at most four
+# processors, 30 GiB of memory, 440 GiB of disk). The launcher itself starts at most six
 # steps at once (ENGINEERING_SANDBOX_PARALLEL_STEPS); this is the cluster's own ceiling
-# behind that, with room for two short steps more. A step that would exceed it is refused
-# by the cluster, and the launcher tries again when another has ended.
+# behind that, with room for two short steps more. What the steps are sure of (requests)
+# stays within the node; what they may grow to (limits) goes past it, since a step rarely
+# takes all of its 6 GiB (the administrator's choice, 17 December: six steps, not four).
+# A step that would exceed the quota is refused by the cluster, and the launcher tries
+# again when another has ended.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -10,10 +13,10 @@ metadata:
   namespace: engineering-control-sandboxes
 spec:
   hard:
-    pods: "6"
-    requests.cpu: "3"
-    requests.memory: 6Gi
-    limits.cpu: "12"
-    limits.memory: 28Gi
+    pods: "8"
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "24"
+    limits.memory: 40Gi
     persistentvolumeclaims: "40"
     requests.storage: 400Gi

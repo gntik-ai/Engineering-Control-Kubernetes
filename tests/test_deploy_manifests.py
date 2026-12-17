@@ -318,18 +318,21 @@ def test_the_console_writes_sign_ins_the_launcher_runs_pods_and_neither_reads_a_
         if d["kind"] == "ServiceAccount"
     }
     assert accounts == {"sandbox": False, f"namespace-{GIVEN_NAMESPACE}": False}
-    # The cluster's ceiling for all sandboxes together leaves the launcher's own limit room
-    # and stays within the node (12 processors, 30 GiB).
+    # The cluster's ceiling for all sandboxes together leaves the launcher's own limit room.
+    # What the steps are sure of stays within the node (12 processors, 30 GiB); what they may
+    # grow to goes past it, by no more than a third (six steps of 6 GiB, 17 December).
     (quota,) = [d for d in documents if d["kind"] == "ResourceQuota"]
     hard = quota["spec"]["hard"]
     settings = next(
         d for d in _documents() if d["metadata"]["name"] == "engineering-control-settings"
     )
     parallel = int(settings["data"]["ENGINEERING_SANDBOX_PARALLEL_STEPS"])
-    assert Settings(sandbox_parallel_steps=parallel).sandbox_parallel_steps == 4
+    assert Settings(sandbox_parallel_steps=parallel).sandbox_parallel_steps == 6
     assert int(hard["pods"]) >= parallel + 2
+    assert int(hard["requests.memory"].removesuffix("Gi")) <= 30
+    assert int(hard["requests.cpu"]) <= 12
     assert int(hard["limits.memory"].removesuffix("Gi")) >= parallel * 6
-    assert int(hard["limits.memory"].removesuffix("Gi")) <= 30 and int(hard["limits.cpu"]) <= 12
+    assert int(hard["limits.memory"].removesuffix("Gi")) <= 40 and int(hard["limits.cpu"]) <= 24
     # Nothing runs here by manifest: sandboxes are started by the platform, one per run.
     assert not [d for d in documents if d["kind"] in {"Deployment", "Job", "StatefulSet", "Pod"}]
 
