@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from engineering_control.dashboard import parent_choice, review_settings, service_plan
 from engineering_control.db.models import (
+    ChoiceReview,
     ProjectReviewBudget,
     ProjectUserStory,
     ProviderAccount,
@@ -219,6 +220,43 @@ def test_a_replacement_has_a_migration_plan(tmp_path: Path, monkeypatch: Any) ->
         assert write(client, own + "/plan/steps/data", action="reopen").status_code == 200
         assert write(client, own + "/plan/steps/nothing", action="write").status_code == 404
         assert plan()["others"] == [] and service_plan.MOST == 25
+
+        # Where the two models differ, the capability is unknown until you take one answer
+        # (17 December: ten of Knative's stood so, with nothing on the page to settle them).
+        ran = caps()[RUN]
+        with repo.sessions.begin() as db:
+            review = db.scalar(
+                select(ChoiceReview).where(
+                    ChoiceReview.kind == service_plan.COVER,
+                    ChoiceReview.child_id == UUID(ran["id"]),
+                )
+            )
+            assert review is not None and review.agreed is True
+            review.agreed = False
+            review.judge = {
+                **(review.judge or {}),
+                "answer": "none",
+                "parent_id": None,
+                "model": "other",
+                "reason": "The story is about something else.",
+            }
+        doubted = caps()[RUN]
+        assert (doubted["where"], doubted["coverage"]["stands"]) == ("unknown", "differ")
+        assert plan()["counts"]["unknown"] == 1
+        settle = f"{own}/plan/capabilities/{ran['id']}"
+        unsettled = write(client, f"{own}/plan/capabilities/{written['id']}", action="first")
+        assert unsettled.status_code == 409, "the two do not differ on it"
+        assert write(client, settle, action="second").status_code == 200
+        taken = caps()[RUN]
+        assert (taken["where"], taken["coverage"]["stands"]) == ("nothing", "settled")
+        assert taken["coverage"]["covers"] == "none" and taken["coverage"]["record"] is None
+        assert taken["coverage"]["second"]["record"]["title"] == INVOKE
+        assert plan()["counts"]["unknown"] == 0
+        # Taking the other answer puts it back: the choice is undone.
+        assert write(client, settle, action="second").status_code == 200
+        back = caps()[RUN]
+        assert (back["where"], back["coverage"]["covers"]) == ("finished", "covered")
+        assert back["coverage"]["record"]["title"] == INVOKE
     finally:
         client.close()
 

@@ -906,9 +906,10 @@ class ServiceCarryInput(PlainChangeInput):
 
 class CapabilityInput(PlainChangeInput):
     """A capability of a service that is being replaced, as the administrator words it;
-    or what they do with one: keep it, drop it, word it otherwise."""
+    or what they do with one: keep it, drop it, word it otherwise, or take the first or
+    the second answer where two models differ on what covers it."""
 
-    action: Literal["add", "keep", "drop", "edit"] = "add"
+    action: Literal["add", "keep", "drop", "edit", "first", "second"] = "add"
     name: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=2000)
 

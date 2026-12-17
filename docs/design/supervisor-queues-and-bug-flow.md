@@ -1645,3 +1645,10 @@ drafted the two missing prerequisites; approved on Falcone's Issues page, they b
 - **A removal proposed for the files at the root of the repository was titled "Remove Knative
   from ."** **Fixed:** it reads "Remove Knative from the root of the repository"
   (`service_retire.propose`).
+- **Where the two models differed on what covers a capability, nothing could settle it.** Ten
+  of Knative's 22 capabilities stood "The two models differ", so they counted as unknown and
+  kept the replacement from its cut-over ("It is not known what covers 10 capabilities"); the
+  plan page showed both answers and no control. **Fixed:** each such capability has "Take
+  …'s answer" for either model (`ServicePlan.change`, actions `first` and `second`); the
+  answer taken stands as settled until the plan changes and the next run asks again, and
+  taking the other undoes it.

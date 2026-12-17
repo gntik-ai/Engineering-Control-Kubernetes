@@ -653,7 +653,17 @@ class ServicePlan:
             return None
         said = review.judge if isinstance(review.judge, dict) else None
         second = said if said and said.get("answer") is not None else None
-        stands = "single" if second is None else "agreed" if review.agreed else "differ"
+        # Where the two differ, the administrator may take one answer: it then stands
+        # as settled (``settle``), until the plan changes and the next run asks again.
+        stands = (
+            "single"
+            if second is None
+            else "agreed"
+            if review.agreed
+            else "settled"
+            if review.decision == "approved"
+            else "differ"
+        )
         record = records.get(str(review.parent_id)) if review.parent_id else None
         other = records.get(str(second.get("parent_id"))) if second else None
 
@@ -784,7 +794,11 @@ class ServicePlan:
                     where = "proposed"
                 elif cap.state == "written":
                     where = "planned"
-                elif coverage is None or coverage["stands"] != "agreed" or coverage["stale"]:
+                elif (
+                    coverage is None
+                    or coverage["stands"] not in ("agreed", "settled")
+                    or coverage["stale"]
+                ):
                     where = "unknown"
                 elif coverage["covers"] == "none":
                     where = "nothing"
@@ -907,6 +921,8 @@ class ServicePlan:
                 if cap.state == "written":
                     raise ProjectConflict("A record was proposed for it: it stays on the list.")
                 cap.state = "dropped"
+            elif action in ("first", "second"):
+                self._settle(db, project.id, cap.id, action)
             elif action == "edit":
                 cleaned = " ".join((title or "").split())[:200]
                 if not cleaned:
@@ -918,6 +934,39 @@ class ServicePlan:
                 raise ProjectInvalid("Keep it, drop it or word it otherwise.")
             cap.updated_at = datetime.now(UTC)
             return {"id": str(cap.id), "state": cap.state}
+
+    @staticmethod
+    def _settle(db: Session, project: UUID, capability: UUID, which: str) -> None:
+        """The administrator takes one of the two answers that differ on what covers a
+        capability. The answer taken becomes the review's own; the other is kept as the
+        second. Before 17 December nothing could settle them, and a capability the two
+        models differed on stayed unknown, which keeps a replacement from its cut-over."""
+        review = parent_choice.review_of(db, project, COVER, capability)
+        judge = review.judge if review is not None and isinstance(review.judge, dict) else None
+        if (
+            review is None
+            or review.state != "answered"
+            or review.agreed is not False
+            or judge is None
+            or judge.get("answer") is None
+        ):
+            raise ProjectConflict("The two models do not differ on what covers it.")
+        if which == "second":
+            first = {
+                "answer": review.answer,
+                "parent_id": str(review.parent_id) if review.parent_id else None,
+                "model": review.model,
+                "reason": review.reason,
+            }
+            taken = judge.get("parent_id")
+            review.answer = str(judge["answer"])
+            review.parent_id = UUID(str(taken)) if taken else None
+            review.model = judge.get("model")
+            review.reason = judge.get("reason")
+            # The quote was the first model's, from its record.
+            review.evidence = []
+            review.judge = {**judge, **first}
+        review.decision, review.decided_at = "approved", datetime.now(UTC)
 
     def keep_all(self, name: str, key: UUID) -> dict[str, Any]:
         """Keep every capability a model listed and that still waits."""

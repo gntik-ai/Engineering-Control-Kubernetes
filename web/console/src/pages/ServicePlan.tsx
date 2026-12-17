@@ -23,7 +23,7 @@ interface Capability {
   /** proposed: a model listed it and it waits; finished, planned, nothing or unknown: how it is covered. */
   where: 'proposed' | 'finished' | 'planned' | 'nothing' | 'unknown';
   coverage: {
-    stands: 'agreed' | 'differ' | 'single';
+    stands: 'agreed' | 'differ' | 'settled' | 'single';
     stale: boolean;
     covers: string;
     says: string;
@@ -270,6 +270,27 @@ export function MigrationPlan({ project, id }: { project: string; id: string }) 
                 ) : null}
                 . {cap.coverage.second.reason}
               </p>
+            ) : null}
+            {cap.coverage?.stands === 'differ' && cap.coverage.second ? (
+              <div className="flex flex-wrap gap-2" role="group" aria-label={`What covers ${cap.name}`}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void act(`${base}/capabilities/${cap.id}`, { action: 'first' })}
+                >
+                  Take {cap.coverage.model ?? 'the first model'}&rsquo;s answer
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void act(`${base}/capabilities/${cap.id}`, { action: 'second' })}
+                >
+                  Take {cap.coverage.second.model ?? 'the second model'}&rsquo;s answer
+                </Button>
+              </div>
+            ) : null}
+            {cap.coverage?.stands === 'settled' ? (
+              <p className="text-xs text-muted-foreground">The two models differed: you took this answer.</p>
             ) : null}
             {cap.written ? (
               <p className="text-xs text-muted-foreground">
