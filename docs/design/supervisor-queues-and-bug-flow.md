@@ -1723,3 +1723,9 @@ deploy, one call stayed "out" for over twenty minutes: #413's review, given the 
 12:42, had gone back to waiting, and its call kept the account and the state "out". The line was
 never empty, and the account looked busy with a call it did not have. **Changed:** a step sent
 back to wait puts its call back in the line, in its place, with no account and nothing held.
+
+**A turn paid by a key keeps its tools (17 December).** The first three supervisor turns answered
+through Anthropic's key said that no platform tool was available to them, and did nothing. The
+gateway's client settings replaced the hosts the client reaches directly with the gateway's alone,
+so the supervisor's tool server, inside the cluster, was sent to the proxy. **Changed:** the hosts
+are joined. The fallback was switched off in the console until this was deployed.

@@ -992,6 +992,11 @@ async def test_with_the_fallback_a_turn_is_answered_with_the_api_key_while_claud
     agent = job["commands"][0]
     assert agent["env"]["ANTHROPIC_BASE_URL"] == "http://10.43.7.9:8794/anthropic"
     assert agent["env"]["ANTHROPIC_AUTH_TOKEN"]
+    # The tools are still reached directly, beside the gateway.
+    servers = json.loads(agent["argv"][agent["argv"].index("--mcp-config") + 1])["mcpServers"]
+    (tools_url,) = [server["url"] for server in servers.values()]
+    tools_host = tools_url.removeprefix("http://").split("/")[0].rsplit(":", 1)[0]
+    assert agent["env"]["NO_PROXY"].split(",") == [tools_host, "10.43.7.9"]
     with world.sessions() as session:
         step = session.scalars(
             select(SandboxStep).where(SandboxStep.run_id == world.turns()[0].id)

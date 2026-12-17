@@ -902,8 +902,19 @@ def through_gateway(
                 ),
             }
         )
+
+    def joined(env: dict[str, Any]) -> dict[str, Any]:
+        # Hosts the client already reaches directly (the supervisor's tools) stay so:
+        # replaced by the gateway's alone, a turn paid by a key had no tools (17 December).
+        merged = {**env, **environment}
+        for name in ("NO_PROXY", "no_proxy"):
+            before = [part for part in str(env.get(name) or "").split(",") if part]
+            if before:
+                merged[name] = ",".join(dict.fromkeys([*before, host]))
+        return merged
+
     commands = [
-        {**command, "env": {**(command.get("env") or {}), **environment}}
+        {**command, "env": joined(command.get("env") or {})}
         if command.get("name") == "agent"
         else command
         for command in said.get("commands") or []
