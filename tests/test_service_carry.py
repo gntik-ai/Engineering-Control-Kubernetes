@@ -355,22 +355,23 @@ def test_a_service_is_retired_when_a_search_shows_nothing_names_it(tmp_path: Pat
 
         # The search of the repository, for every word that names the service.
         hub.found = {
-            "knative": ["charts/knative-serving/values.yaml", "docs/functions.md"],
+            "knative": ["charts/knative-serving/values.yaml", "docs/functions.md", "README.md"],
             "ksvc": ["docs/functions.md"],
         }
         searched = retirement(action="search")
         assert searched.status_code == 200, searched.text
         assert hub.searched == ["Knative", "ksvc", "serving.knative.dev"]
         found = retirement().json()
-        assert (found["found"], found["left"], found["can_retire"]) == (2, 2, False)
-        assert "2 places of the repository still name it" in found["why_not"]
+        assert (found["found"], found["left"], found["can_retire"]) == (3, 3, False)
+        assert "3 places of the repository still name it" in found["why_not"]
         assert {place["path"]: place["words"] for place in found["places"]} == {
+            "README.md": ["Knative"],
             "charts/knative-serving/values.yaml": ["Knative"],
             "docs/functions.md": ["Knative", "ksvc"],
         }
         # The removals are proposed as Issues, one for each folder, once.
         proposed = retirement(action="propose")
-        assert proposed.status_code == 200 and proposed.json()["written"] == 2
+        assert proposed.status_code == 200 and proposed.json()["written"] == 3
         with repo.sessions() as db:
             titles = db.scalars(
                 select(WorkspaceCandidate.title).where(WorkspaceCandidate.project_id == pid)
@@ -378,12 +379,13 @@ def test_a_service_is_retired_when_a_search_shows_nothing_names_it(tmp_path: Pat
             assert sorted(titles) == [
                 "Remove Knative from charts/knative-serving",
                 "Remove Knative from docs",
+                "Remove Knative from the root of the repository",
             ]
         assert retirement(action="propose").status_code == 409
         # One place is accepted as it is; the other is removed, and the search says so.
         assert retirement(action="accept", paths=["docs/other.md"]).status_code == 422
         assert retirement(action="accept", paths=["docs/functions.md"]).status_code == 200
-        assert retirement().json()["left"] == 1
+        assert retirement().json()["left"] == 2
         hub.found = {"knative": ["docs/functions.md"]}
         assert retirement(action="search").status_code == 200
         after = retirement().json()

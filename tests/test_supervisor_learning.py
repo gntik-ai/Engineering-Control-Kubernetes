@@ -262,6 +262,8 @@ def test_improvement_issue_can_be_published_and_enter_delivery(world: Any) -> No
     assert pub is not None
     assert asyncio.run(publish.sync(target, pub, cast(GitHubApp, remote)))["status"] == "done"
     assert remote.creates == 1 and args["verification"] in remote.issues[100]["body"]
+    # The draft said what it is; approving it kept that, and the label with it.
+    assert remote.issues[100]["labels"] == ["bug"]
     assert world.runs.start_item(iid, toolchain={})["state"] == "queued"
     assert world.backlog.get(iid)["issue_number"] == 100
     (issue,) = world.toolbox.learning.summary(PROJECT)["improvements"]
@@ -311,3 +313,46 @@ def test_ranked_observations_are_paged_without_losing_counts(world: Any) -> None
     assert first["pages"] == 2 and len(first["patterns"]) == 8
     assert [r["flow"] for r in second["patterns"]] == [f"review-{n}" for n in range(8, 12)]
     assert all(r["version"] == 3 for r in second["patterns"])
+
+
+def test_an_issue_the_supervisor_proposes_keeps_its_type_once_approved(world: Any) -> None:
+    """17 December: falcone #2142 and #2143, drafted by the supervisor and approved, could
+    not be queued: nothing said whether they were bugs or enhancements."""
+    turn = post(world)
+    brief = {key: f"Specific {key} for the activation schema" for key in BRIEF}
+    typed = {
+        "title": "Provide the activation schema",
+        "section": "issues",
+        "reason": "Two change requests need it.",
+        "delivery": brief,
+        "type": "enhancement",
+    }
+    plain = {**typed, "title": "Provide the legacy fixtures"}
+    del plain["type"]
+    wrong = {**typed, "title": "Something else", "type": "chore"}
+    assert call(world, turn, "propose_items", {"project": PROJECT, "items": [wrong]}).error
+    sent = call(world, turn, "propose_items", {"project": PROJECT, "items": [typed, plain]})
+    assert not sent.error
+    with world.sessions() as db:
+        rows = {
+            row.title: row
+            for row in db.scalars(
+                select(BacklogItem).where(BacklogItem.title.in_([typed["title"], plain["title"]]))
+            )
+        }
+        ids = {title: row.id for title, row in rows.items()}
+        # Proposed is not yet the administrator's word.
+        assert rows[typed["title"]].execution_type == "enhancement"
+        assert not rows[typed["title"]].type_confirmed
+    publish = WorkspacePublishing(world.sessions)
+    for iid in ids.values():
+        assert publish.approve(PROJECT, iid) is not None
+    with world.sessions() as db:
+        kept = db.get(BacklogItem, ids[typed["title"]])
+        assert (kept.execution_type, kept.type_confirmed, kept.type_by) == (
+            "enhancement",
+            True,
+            "administrator",
+        )
+        untyped = db.get(BacklogItem, ids[plain["title"]])
+        assert untyped.execution_type is None and not untyped.type_confirmed

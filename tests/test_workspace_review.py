@@ -109,9 +109,17 @@ class PublishingFixture:
         self.issues[number]["state"] = "closed"
         self.closed.append(number)
 
-    async def create_workspace_issue(self, repo: str, title: str, body: str, *, token: str) -> int:
+    async def create_workspace_issue(
+        self, repo: str, title: str, body: str, *, token: str, labels: Any = None
+    ) -> int:
         self.creates += 1
-        self.issues[100] = {"number": 100, "title": title, "body": body, "state": "open"}
+        self.issues[100] = {
+            "number": 100,
+            "title": title,
+            "body": body,
+            "state": "open",
+            "labels": list(labels or []),
+        }
         if self.lost:
             self.lost = False
             raise GitHubAppError("GitHub did not answer")

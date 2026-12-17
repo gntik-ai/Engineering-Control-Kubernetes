@@ -1627,3 +1627,21 @@ at 22:15. **Fixed:** `make_queue` takes `administrator_starts` (migration 0127,
 `work_queues.administrator_starts`); such a draft gives no turn, the standing order leaves it
 to the administrator, and `start_queue` on it waits for the administrator whatever the
 project lets the supervisor do.
+
+**The migration handed over (17 December, morning).** The administrator handed the whole
+migration of Knative and Temporal over, to be carried out with the supervisor on the console.
+Every migration queue stood paused: Falcone's #1331 and #1340 had failed because what they
+build on was never delivered (the STO-03.t1 activation, dedup and outbox schema; the MIG-01.t1
+legacy response and error fixtures), and falcone-workflow's #81 waits for #383, a change of
+`.github/workflows/ci.yml` that no run may make. Asked on the supervisor's page, the supervisor
+drafted the two missing prerequisites; approved on Falcone's Issues page, they became #2142 and
+#2143. Two things failed, both the platform's:
+
+- **An issue the supervisor drafted had no type once approved**, so `make_queue` left #2142
+  and #2143 out ("Nobody has said whether it is a bug or an enhancement"). **Fixed:**
+  `propose_items` takes `type` for an issue, kept on the draft; approving the draft is the
+  administrator's word on it too, so the issue is created with its label and can be queued
+  (`workspace_publishing.approve_issue`). The two were typed on the Issues page by hand.
+- **A removal proposed for the files at the root of the repository was titled "Remove Knative
+  from ."** **Fixed:** it reads "Remove Knative from the root of the repository"
+  (`service_retire.propose`).

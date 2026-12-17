@@ -415,7 +415,8 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "Propose new backlog items for a project. Each appears in the backlog as proposed "
         "by you, for the administrator to accept, edit or reject. Give each a section when "
         "one fits (read the project first) and always a reason."
-        " For technical issues use section issues and include the full delivery brief.",
+        " For technical issues use section issues, include the full delivery brief and say "
+        "whether it is a bug or an enhancement (type).",
         _schema(
             {
                 "project": _PROJECT,
@@ -433,6 +434,13 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
                             },
                             "reason": _REASON,
                             "delivery": _schema(_DELIVERY_BRIEF, tuple(_DELIVERY_BRIEF)),
+                            "type": {
+                                "type": "string",
+                                "enum": ["bug", "enhancement"],
+                                "description": "For an issue: whether it is a bug or an "
+                                "enhancement. Approving the draft keeps it; without it the "
+                                "issue cannot be queued until someone says which it is.",
+                            },
                         },
                         ("title", "reason"),
                     ),

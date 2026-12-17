@@ -191,6 +191,15 @@ def approve_issue(session: Session, project: ProjectRecord, key: UUID) -> UUID |
         return None
     if item.workspace_review not in ("pending", "publishing"):
         raise ProjectConflict("This issue has no pending workspace approval")
+    if (
+        item.proposed_by == "supervisor"
+        and item.execution_type in ("bug", "enhancement")
+        and not item.type_confirmed
+    ):
+        # The supervisor's draft said what it is; approving the draft is the
+        # administrator's word on that too, so the issue can be queued and is created
+        # with its label (17 December: #2142 and #2143 of falcone were left untyped).
+        confirm_classification(session, project, item, item.execution_type)
     queue_review(session, project.id, "issues", item.id, item.title)
     if item.issue_number:
         item.workspace_review = "publishing"

@@ -229,7 +229,8 @@ class ServiceRetire:
                 f"use {by} instead. Done when a search of this folder for {service_name} "
                 "finds nothing."
             )
-            title = f"Remove {service_name} from {folder}"
+            where = "the root of the repository" if folder in (".", "") else folder
+            title = f"Remove {service_name} from {where}"
             self.planning.save(name, "issues", title, text, [])
             written.append(folder)
         with self.sessions.begin() as db:

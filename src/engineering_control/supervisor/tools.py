@@ -1482,6 +1482,8 @@ class Toolbox:
                 if section == "issues":
                     brief = item.get("delivery")
                     delivery_brief(brief if isinstance(brief, dict) else {})
+                if item.get("type") not in (None, "bug", "enhancement"):
+                    raise ProjectInvalid("An issue is a bug or an enhancement")
                 if section and section not in keys:
                     raise ProjectInvalid(f"The project {project} has no section {section}")
             titles = "; ".join(_words(item.get("title"), 80) for item in items[:5])
@@ -2121,7 +2123,11 @@ class Toolbox:
                             body=delivery_brief(item["delivery"]),
                             origin="supervisor-issue:"
                             + hashlib.sha256(title.casefold().encode()).hexdigest(),
-                            category=None,
+                            # What it is, as the supervisor said: kept when the
+                            # administrator approves the draft (approve_issue).
+                            category=(
+                                item["type"] if item.get("type") in ("bug", "enhancement") else None
+                            ),
                             facts={},
                         )
                     if result["existing"]:
