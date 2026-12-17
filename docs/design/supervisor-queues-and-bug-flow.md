@@ -1767,10 +1767,3 @@ platform's rule that the administrator let the issue change `.github/workflows/`
 obeyed the later one and refused #81's repair four times. When the word is given and the
 project has rules of its own, the run is now told last that the word stands above any such
 rule for `.github/workflows/` only; every other protected path stays forbidden.
-
-**Six steps at once, not four (17 December, the administrator's choice).**
-`ENGINEERING_SANDBOX_PARALLEL_STEPS` is 6. The sandbox quota grows with it: eight pods, and
-8 GiB and 4 processors in requests, which stay within the node (30 GiB, 12 processors). Its
-limits are 40 GiB and 24 processors, which go past the node: six steps of 6 GiB would not fit
-otherwise, and a step rarely takes all of it. A step that does, on a full node, is ended by
-the node and can be taken up again. Going back to four is the one setting and the quota.

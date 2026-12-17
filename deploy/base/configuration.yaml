@@ -51,7 +51,7 @@ data:
   ENGINEERING_SANDBOX_CLUSTER_NAMESPACES: '["in-falcone-staging"]'
   # Steps in sandboxes at the same time. The node takes four agent steps of 6 GiB each;
   # deploy/sandboxes/quota.yaml is the cluster's ceiling behind this number.
-  ENGINEERING_SANDBOX_PARALLEL_STEPS: "6"
+  ENGINEERING_SANDBOX_PARALLEL_STEPS: "4"
   # The sandboxes' way out (deploy/base/egress.yaml): where the proxy listens, and where
   # the launcher tells a sandbox to find it. A sandbox has no name server, so the launcher
   # looks this name up and hands the sandbox the address.
