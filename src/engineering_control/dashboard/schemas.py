@@ -180,6 +180,13 @@ class ItemStateInput(DashboardModel):
     state: str = Field(pattern=r"^(proposed|accepted|skipped|done)$")
 
 
+class ItemWorkflowsInput(DashboardModel):
+    """Whether the runs of one issue may change its CI workflows."""
+
+    csrf_token: str = Field(min_length=20, max_length=200)
+    allowed: bool
+
+
 class ItemBulkInput(DashboardModel):
     """One change to every item the filters match. It needs the password again."""
 

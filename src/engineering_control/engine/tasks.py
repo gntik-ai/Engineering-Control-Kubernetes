@@ -19,7 +19,7 @@ import dataclasses
 import functools
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, ClassVar, Final, Protocol
 
@@ -187,7 +187,12 @@ class Context:
         return default
 
     def toolchain(self) -> deliver.Toolchain:
-        return deliver.Toolchain.from_dict(self.data.get("toolchain"))
+        found = deliver.Toolchain.from_dict(self.data.get("toolchain"))
+        return replace(found, workflows=self.workflows_allowed())
+
+    def workflows_allowed(self) -> bool:
+        """Whether the administrator let this run's issue change its CI workflows."""
+        return (self.data.get("item") or {}).get("workflows") is True
 
     def minutes(self) -> int:
         wanted = self.node.params.get("minutes")
@@ -1480,7 +1485,11 @@ class CollectChange:
         paths = [str(file.get("path")) for file in bundle["files"]]
         # A fix of the past that is only read, in a measurement, is not an agent's change
         # on its way to GitHub: what it touched is what it touched.
-        refused = [] if ctx.data.get("measure") else deliver.protected_paths(paths)
+        refused = (
+            []
+            if ctx.data.get("measure")
+            else deliver.protected_paths(paths, workflows=ctx.workflows_allowed())
+        )
         if refused:
             return Failed(
                 "protected_files",
@@ -2647,7 +2656,13 @@ class Merge:
             )
         method = str(ctx.params.get("method") or "squash")
         try:
-            made = await github.merge(str(data["repository"]), number, sha=sha, method=method)
+            made = await github.merge(
+                str(data["repository"]),
+                number,
+                sha=sha,
+                method=method,
+                workflows=ctx.workflows_allowed(),
+            )
         except GitHubAppError as error:
             if "conflict" in str(error).lower() and ctx.node.next.get("conflicts"):
                 # GitHub had not said so when the pull request was read: it says so now.

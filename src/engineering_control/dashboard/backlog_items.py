@@ -711,6 +711,25 @@ class BacklogItems:
             found = session.get(ProjectSection, item.section_id) if item.section_id else None
             return serialize(item, record, found)
 
+    def allow_workflows(self, item_id: UUID, allowed: bool) -> dict[str, Any]:
+        """The administrator lets the runs of this one issue change its CI workflows
+        (``.github/workflows/``), or takes that back. Nothing else under ``.github/`` and
+        no other issue is concerned; a run started before keeps what it was started with."""
+        with self.sessions() as session:
+            item, record = self._item(session, item_id)
+            facts = dict(item.facts or {})
+            if allowed:
+                facts["workflows_allowed"] = {
+                    "by": "administrator",
+                    "at": datetime.now(UTC).isoformat(),
+                }
+            else:
+                facts.pop("workflows_allowed", None)
+            item.facts = facts
+            session.commit()
+            found = session.get(ProjectSection, item.section_id) if item.section_id else None
+            return serialize(item, record, found)
+
     def missing_workspace_issues(self, project: str, seen: set[int]) -> list[int]:
         with self.sessions() as session:
             record = self._project(session, project)

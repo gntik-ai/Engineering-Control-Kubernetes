@@ -679,6 +679,8 @@ export interface ItemFacts {
   original?: { pull_request?: string; delivery?: string; closure?: string; [key: string]: unknown };
   /** Why the supervisor set the item aside. */
   skipped_reason?: string;
+  /** The administrator let the runs of this issue change its CI workflows. */
+  workflows_allowed?: { by: string; at: string };
   [key: string]: unknown;
 }
 

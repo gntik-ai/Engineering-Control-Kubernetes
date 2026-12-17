@@ -230,6 +230,7 @@ def test_dashboard_exposes_only_typed_mutations_and_no_raw_journal_route(
         "/api/dashboard/runs/{run_id}/decide",
         "/api/dashboard/items/{item_id}/deliver",
         "/api/dashboard/items/{item_id}/edit",
+        "/api/dashboard/items/{item_id}/workflows",
         "/api/dashboard/projects/{name}/bring-over",
         "/api/dashboard/projects/{name}/bring-over/preview",
         "/api/dashboard/projects/{name}/cut-over",

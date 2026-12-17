@@ -328,6 +328,8 @@ def item_facts(item: BacklogItem) -> dict[str, Any]:
         "by": "github" if item.source == "github" else (item.proposed_by or "administrator"),
         **({"kind": str(facts["kind"])} if facts.get("kind") else {}),
         **({"severity": str(facts["severity"])} if facts.get("severity") else {}),
+        # The administrator let its run change the CI workflows (Backlog.allow_workflows).
+        **({"workflows": True} if facts.get("workflows_allowed") else {}),
     }
 
 

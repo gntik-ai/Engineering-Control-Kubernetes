@@ -45,6 +45,9 @@ COMMIT: Final = re.compile(r"[0-9a-f]{40}")
 PROVIDERS: Final = ("chatgpt", "claude")
 # Files an agent may not change: continuous integration and the agents' own configuration.
 PROTECTED: Final = (".github/", ".claude/", ".codex/", ".mcp.json", "CLAUDE.md", "AGENTS.md")
+# What the administrator may let the run of one issue change all the same: its CI
+# workflows (17 December: falcone-workflow #383 needed a PostgreSQL service in ci.yml).
+WORKFLOWS: Final = ".github/workflows/"
 IDENTITY: Final = {
     "GIT_AUTHOR_NAME": "Engineering Control",
     "GIT_AUTHOR_EMAIL": "engineering-control@users.noreply.github.com",
@@ -371,6 +374,8 @@ class Toolchain:
     tests: tuple[Command, ...] = ()
     note: str | None = None
     rules: tuple[str, ...] = field(default=())
+    # The administrator let this run's issue change the CI workflows (WORKFLOWS).
+    workflows: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -1052,8 +1057,15 @@ def rules(toolchain: Toolchain) -> str:
     rules = [
         "Work only inside this repository checkout. Dependencies are already installed; "
         "do not add or upgrade a dependency unless the issue requires it.",
-        "Never change files under .github/, nor .claude/, .codex/, .mcp.json, CLAUDE.md "
-        "or AGENTS.md. A change that touches them is refused.",
+        (
+            "The administrator let this issue change the CI workflows under "
+            ".github/workflows/: change there only what the issue asks. Never change other "
+            "files under .github/, nor .claude/, .codex/, .mcp.json, CLAUDE.md or AGENTS.md. "
+            "A change that touches them is refused."
+            if toolchain.workflows
+            else "Never change files under .github/, nor .claude/, .codex/, .mcp.json, "
+            "CLAUDE.md or AGENTS.md. A change that touches them is refused."
+        ),
         "Follow the conventions in the repository's AGENTS.md or CONTRIBUTING file when "
         "there is one; these rules win where they disagree.",
         "Never write a credential, a token or a key into a file.",
@@ -1252,9 +1264,16 @@ def agent_errors(provider: str, commands: list[dict[str, Any]]) -> str:
     return "\n".join(part for part in found if part.strip())[-4000:]
 
 
-def protected_paths(paths: list[str]) -> list[str]:
+def protected_paths(paths: list[str], *, workflows: bool = False) -> list[str]:
+    """The paths of a change that no agent may change; with ``workflows``, the CI
+    workflows are allowed, as the administrator said for that one issue."""
     return sorted(
         path
         for path in paths
         if any(path == name or (name.endswith("/") and path.startswith(name)) for name in PROTECTED)
+        and not (workflows and path.startswith(WORKFLOWS))
     )
+
+
+def touches_workflows(paths: list[str]) -> bool:
+    return any(path.startswith(WORKFLOWS) for path in paths)

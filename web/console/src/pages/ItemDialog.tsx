@@ -129,6 +129,20 @@ export function ItemDialog({
       setPending(false);
     }
   };
+  const allowWorkflows = async (allowed: boolean) => {
+    if (!shown || pending) return;
+    setPending(true);
+    setProblem(null);
+    try {
+      await postJson(`items/${shown.id}/workflows`, { allowed });
+      item.reload();
+      onChanged();
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setPending(false);
+    }
+  };
   const own = shown ? shown.issue_number === null : false;
   const pull = shown?.facts?.pull_request;
   return (
@@ -204,6 +218,22 @@ export function ItemDialog({
                     This item is an issue of the repository. Its text is read from GitHub when work on it starts.
                   </p>
                 )}
+                <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <span className="text-muted-foreground">
+                    {shown.facts?.workflows_allowed
+                      ? 'Its runs may change the CI workflows under .github/workflows/, on your word.'
+                      : 'Its runs may not change the CI workflows, like every run.'}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    loading={pending}
+                    onClick={() => void allowWorkflows(!shown.facts?.workflows_allowed)}
+                  >
+                    {shown.facts?.workflows_allowed ? 'Take that back' : 'Let its runs change CI workflows'}
+                  </Button>
+                </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
                   {shown.source_run_id ? (
                     <Link href={`${BASE}/run?id=${shown.source_run_id}`}>The run that produced it</Link>

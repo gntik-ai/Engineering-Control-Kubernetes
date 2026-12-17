@@ -157,6 +157,17 @@ class ChangedFile:
     content: bytes | None
 
 
+def _writing(
+    permissions: dict[str, str], files: list[ChangedFile], workflows: bool = False
+) -> dict[str, str]:
+    """The permissions of a token that writes these files: GitHub refuses a commit that
+    changes a CI workflow unless the token may write workflows. Only the platform's checks
+    let such a change get this far (``deliver.protected_paths``)."""
+    if workflows or any(file.path.startswith(".github/workflows/") for file in files):
+        return {**permissions, "workflows": "write"}
+    return permissions
+
+
 @dataclass(frozen=True)
 class PullRequest:
     number: int
@@ -982,7 +993,10 @@ class GitHubApp:
             raise GitHubAppError("There is no change to push")
         if merged is not None and (not COMMIT.fullmatch(merged) or merged == parent):
             raise GitHubAppError("That is not a commit the branch can be brought up to")
-        token = await self.repository_token(full_name, {"contents": "write"})
+        # Brought up to date, the branch takes what its base has, CI workflows too.
+        token = await self.repository_token(
+            full_name, _writing({"contents": "write"}, files, merged is not None)
+        )
         try:
             commit = await self._commit(full_name, token, parent, message, files, merged=merged)
             await self._request(
@@ -1020,7 +1034,8 @@ class GitHubApp:
         if not files or not COMMIT.fullmatch(base_sha) or not BRANCH.fullmatch(branch):
             raise GitHubAppError("There is no change to publish")
         token = await self.repository_token(
-            full_name, {"contents": "write", "pull_requests": "write"}
+            full_name,
+            _writing({"contents": "write", "pull_requests": "write"}, files),
         )
         repository = f"/repos/{full_name}"
         missing = f"{full_name} no longer has what the change was made on"
@@ -1524,13 +1539,17 @@ class GitHubApp:
             )
         return found
 
-    async def merge(self, full_name: str, number: int, *, sha: str, method: str) -> str:
+    async def merge(
+        self, full_name: str, number: int, *, sha: str, method: str, workflows: bool = False
+    ) -> str:
         """Merge a pull request as it stands at ``sha``, and at no other commit: GitHub
-        refuses when the branch has moved since. Returns the commit the merge made."""
+        refuses when the branch has moved since. Returns the commit the merge made. With
+        ``workflows`` it may change CI workflows, as the administrator let its issue."""
         if method not in MERGE_METHODS or not COMMIT.fullmatch(sha) or number < 1:
             raise GitHubAppError("That is not a pull request that can be merged")
         token = await self.repository_token(
-            full_name, {"contents": "write", "pull_requests": "write"}
+            full_name,
+            _writing({"contents": "write", "pull_requests": "write"}, [], workflows),
         )
         try:
             merged = await self._request(

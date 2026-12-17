@@ -135,6 +135,7 @@ from engineering_control.dashboard.schemas import (
     ItemEditInput,
     ItemRouteInput,
     ItemStateInput,
+    ItemWorkflowsInput,
     JudgeTrialRunInput,
     LineSwitchInput,
     ManagedCoverageInput,
@@ -6167,6 +6168,18 @@ def create_app(
             ItemStateInput,
             lambda body: service(request).set_item_state(item_id, body.state),
             event="dashboard.item_state_changed",
+            subject=str(item_id),
+        )
+
+    @app.post("/api/dashboard/items/{item_id}/workflows")
+    async def item_workflows_api(item_id: UUID, request: Request) -> Response:
+        """The administrator's word that the runs of this issue may change its CI
+        workflows. No tool of the supervisor gives it."""
+        return await project_change(
+            request,
+            ItemWorkflowsInput,
+            lambda body: service(request).allow_item_workflows(item_id, body.allowed),
+            event="dashboard.item_workflows_allowed",
             subject=str(item_id),
         )
 

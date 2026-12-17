@@ -428,6 +428,9 @@ class DashboardService:
     async def set_item_state(self, item_id: UUID, state: str) -> dict[str, object]:
         return await asyncio.to_thread(self.repository.backlog.set_state, item_id, state)
 
+    async def allow_item_workflows(self, item_id: UUID, allowed: bool) -> dict[str, object]:
+        return await asyncio.to_thread(self.repository.backlog.allow_workflows, item_id, allowed)
+
     async def inbox(self) -> dict[str, object]:
         # An account nobody can work with stops everything, so it comes first.
         entries = await asyncio.to_thread(self.repository.toolbox.inbox_entries)
