@@ -1753,3 +1753,10 @@ bug from that run. A run keeps what its issue was when it began, and the word ca
 issue that has not ended or that failed and may be taken up again, from its next step on. A run
 that ended stays as it was. For #81 the word was given again in the console once this was
 deployed.
+
+**A step given an account that never began gives its call back (17 December).** A supervisor turn
+was given codex two seconds before the line was emptied for a deploy, and did not start. Asking
+again, it was told that the line was being emptied, and waited; its call stayed out with the
+account, so the line never looked empty and the account looked busy. **Changed:** a step that asks
+for an account again without having begun first puts the call it was given back in the line, in
+its place.

@@ -983,3 +983,26 @@ def test_a_step_sent_back_to_wait_returns_its_call_to_the_line(world: Any) -> No
     with world.sessions() as session:
         states = list(session.scalars(select(ModelCall.state).where(ModelCall.step_id == step_id)))
     assert states == ["out"]
+
+
+def test_a_step_given_an_account_that_never_began_does_not_keep_its_call_out(
+    world: Any,
+) -> None:
+    # 17 December: a supervisor turn was given codex two seconds before the line was
+    # emptied, and did not start. Asking again, it was told the line was being emptied,
+    # while its call stayed out with the account: the line never looked empty.
+    codex = UUID(world.accounts.create(name="codex one", provider="chatgpt")["id"])
+    world.accounts.signed_in(codex, None)
+    run = world.runs.start_account_check(codex)
+    with world.sessions() as session:
+        step_id = session.scalars(
+            select(SandboxStep.id).where(SandboxStep.run_id == UUID(run["id"]))
+        ).one()
+    assert world.runs.lease(step_id) is not None
+    from engineering_control.models import calls
+
+    calls.drain(world.sessions, True)
+    assert world.runs.lease(step_id) is None
+    with world.sessions() as session:
+        (ticket,) = session.scalars(select(ModelCall).where(ModelCall.step_id == step_id))
+        assert (ticket.state, ticket.account_id) == ("waiting", None)

@@ -1608,6 +1608,12 @@ class Runs:
             step = session.get(SandboxStep, step_id)
             if step is None or step.provider is None:
                 return None
+            if step.state == "pending" and step.started_at is None:
+                # A step that asks again never began with the account it was given
+                # last: that call goes back to the line, in its place (17 December: a
+                # supervisor turn given codex two seconds before the line was emptied
+                # did not start, and its call stayed out with the account).
+                calls.quietly(session, calls.step_back, step)
             # Its ticket: it waits for an account from the first time it asks for one.
             asking = session.get(SandboxRun, step.run_id)
             wanted_model = model if model is not None else _wanted_model(step, asking)
