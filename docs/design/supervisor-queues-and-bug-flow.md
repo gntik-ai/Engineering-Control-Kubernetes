@@ -1760,3 +1760,10 @@ again, it was told that the line was being emptied, and waited; its call stayed 
 account, so the line never looked empty and the account looked busy. **Changed:** a step that asks
 for an account again without having begun first puts the call it was given back in the line, in
 its place.
+
+**The administrator's word on workflows stands above a project's own rule (17 December).**
+falcone-workflow's manifest has its own maker rule "Never edit .github/". It came after the
+platform's rule that the administrator let the issue change `.github/workflows/`, so the agent
+obeyed the later one and refused #81's repair four times. When the word is given and the
+project has rules of its own, the run is now told last that the word stands above any such
+rule for `.github/workflows/` only; every other protected path stays forbidden.

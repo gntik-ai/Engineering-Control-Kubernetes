@@ -121,3 +121,15 @@ def test_a_run_started_before_the_word_has_it_when_taken_up_again(
         assert all("workflows" not in item for item in told().values())
     finally:
         client.close()
+
+
+def test_the_word_stands_above_a_project_rule_that_forbids_github() -> None:
+    """falcone-workflow's own rule 9 said "Never edit .github/"; coming after rule 2, the
+    agent obeyed it and refused #81's repair four times though the word was given."""
+    own = ("Never edit .github/ (CI and release workflows).",)
+    told = deliver.rules(deliver.Toolchain(workflows=True, rules=own))
+    lines = told.splitlines()
+    assert lines[-2].endswith(own[0])
+    assert "rule 2 stands above it" in lines[-1]
+    assert "stands above" not in deliver.rules(deliver.Toolchain(rules=own))
+    assert "stands above" not in deliver.rules(deliver.Toolchain(workflows=True))
