@@ -28,7 +28,7 @@ from engineering_control.db.models import (
     WorkspaceCandidate,
     WorkspaceImport,
 )
-from engineering_control.models.service import Models, Question, Reply
+from engineering_control.models.service import ModelError, Models, Question, Reply
 from tests.test_dashboard_web import _authenticated_client
 from tests.test_workspace_progress import BASE, post
 
@@ -720,6 +720,51 @@ def test_a_review_asks_again_for_comparisons_that_came_back_unusable(tmp_path: P
         assert asyncio.run(repo.planning_analysis.tick(cast(Models, model)))
         with repo.sessions() as db:
             assert db.get(PlanningReview, key).status not in ("queued", "failed")
+    finally:
+        client.__exit__(None, None, None)
+
+
+class UnusableModel:
+    """Every answer comes back in another shape than the one asked."""
+
+    async def aclose(self) -> None:
+        pass
+
+    async def ask(self, q: Question, *, retry: bool = True) -> Reply:
+        raise ModelError("invalid", "The answer did not have the asked shape: no relevant.")
+
+
+def test_an_answer_of_another_shape_is_asked_again_in_its_place(tmp_path: Path) -> None:
+    """One answer without the asked shape puts the review back first in line, with what it
+    had read; three in a row fail it (18 December, falcone-serverless on a subscription)."""
+    client, repo = _authenticated_client(tmp_path)
+    ids = seed(repo)
+    key = (ids["project"], "stories", ids["Respond to failures"])
+    other = (ids["project"], "stories", ids["Audit executions"])
+    read = {"revision": "r", "selected": [], "cursor": None, "screened": False, "scanned": 0}
+    try:
+        with repo.sessions.begin() as db:
+            for job in db.scalars(select(PlanningReview)):
+                job.status = "covered"
+            for k, days in ((key, 2), (other, 1)):
+                job = db.get(PlanningReview, k) or PlanningReview(
+                    project_id=k[0], kind=k[1], record_id=k[2], title=str(k[2]), scope="full"
+                )
+                job.status, job.due_at = "queued", datetime.now(UTC) - timedelta(days=days)
+                db.add(job)
+        model = cast(Models, UnusableModel())
+        for _ in range(2):
+            assert asyncio.run(repo.planning_analysis.tick(model))
+            with repo.sessions() as db:
+                job, behind = db.get(PlanningReview, key), db.get(PlanningReview, other)
+                assert job.status == "queued" and "asked shape" in job.result["detail"]
+                assert job.due_at < behind.due_at
+        with repo.sessions.begin() as db:
+            db.get(PlanningReview, key).progress = read
+        assert asyncio.run(repo.planning_analysis.tick(model))
+        with repo.sessions() as db:
+            assert db.get(PlanningReview, key).status == "failed"
+            assert db.get(PlanningReview, other).status == "queued"
     finally:
         client.__exit__(None, None, None)
 

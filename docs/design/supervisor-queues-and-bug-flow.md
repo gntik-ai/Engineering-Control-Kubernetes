@@ -1805,3 +1805,9 @@ After the falcone-serverless review limit was raised to $28, the four alpha reco
 ## A comparison batch shows its records by short keys (18 December)
 
 Even with these readings, falcone-serverless comparisons kept failing. The console log showed why: a model cited `166a0000-0000-0000-0000-000000000000` for an issue, most likely issue #166 written as an ID of its own making. Models copy short keys far more reliably than UUIDs. A comparison batch therefore now shows each User Story as S1, S2 … and each issue as I1, I2 …, including in an issue's `manual_stories`, and the instruction asks for those keys exactly as supplied. An answer by a key is read back as the record it stands for. Real IDs and the earlier readings are still accepted.
+
+## An answer of another shape is asked again in its place (18 December)
+
+After falcone-serverless's planning reviews moved from an API key to the Claude subscription, two alpha reviews failed after 768 and 832 records with "The answer did not have the asked shape: the answer has no relevant". An API key holds the model to the asked shape. A subscription is only asked for it, so an occasional answer leaves a field out. One such answer used to fail the whole review at once, even though every page before it had been read.
+
+Such an answer is now treated like the unusable comparisons above. The review is queued again from its checkpoint, first in line, and only the page that came back unusable is asked again. Reading a page sets the attempts back to zero, so three unusable answers in a row on one page still fail the review. Other errors that cannot be asked again later still fail it at once.

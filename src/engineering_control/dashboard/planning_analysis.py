@@ -768,7 +768,14 @@ class PlanningAnalysis:
         except review_budget.ReviewBudgetHeld:
             await asyncio.to_thread(self.defer_for_budget, key, token)
         except ModelError as exc:
-            await asyncio.to_thread(self.fail, key, name, token, str(exc), exc.later)
+            # An answer that did not have the asked shape is asked again from the checkpoint,
+            # in its place: a subscription is not held to the shape as an API key is, and one
+            # such answer among hundreds failed reviews 800 records in (18 December,
+            # falcone-serverless). Three in a row on one page still fail it.
+            unusable = exc.label == "invalid"
+            await asyncio.to_thread(
+                self.fail, key, name, token, str(exc), exc.later or unusable, unusable
+            )
         except ProjectConflict as exc:
             await asyncio.to_thread(self.fail, key, name, token, str(exc), True)
         except ValueError as exc:
