@@ -182,7 +182,21 @@ def save_record(
         optional = kind == "issues" and is_bug(session, project.id, row.id)
         if optional and parents:
             raise ProjectInvalid(BUG_HAS_NO_STORY)
-        replace_parents(session, kind, project.id, row.id, parents, allow_empty=optional)
+        # An Issue saved without a User Story stays so when only its text is edited:
+        # the edit does not ask for a Story it never had.
+        unlinked = (
+            kind == "issues"
+            and key is not None
+            and not parents
+            and not session.scalar(
+                select(ProjectIssueStory.story_id)
+                .where(ProjectIssueStory.item_id == row.id)
+                .limit(1)
+            )
+        )
+        replace_parents(
+            session, kind, project.id, row.id, parents, allow_empty=optional or unlinked
+        )
     if key is None:
         queue_review(session, project.id, kind, row.id, row.title, review_scope)
     else:

@@ -1767,3 +1767,18 @@ platform's rule that the administrator let the issue change `.github/workflows/`
 obeyed the later one and refused #81's repair four times. When the word is given and the
 project has rules of its own, the run is now told last that the word stands above any such
 rule for `.github/workflows/` only; every other protected path stays forbidden.
+
+### A revised draft the administrator accepts replaces the words of the one it matches (18 December)
+
+The supervisor revised a falcone-serverless draft (the Python worker pool) after the
+administrator allowed Python for non-production installations only. The revision kept the
+title, so accepting it matched the existing draft and kept that draft's old words: the
+acceptance was reported as done, and the old text stayed in place for its planning review.
+Now a draft that is still pending and not yet published takes the accepted words, its planning
+review starts again on them, and the result says `revised`. A published issue keeps the words it
+was published with.
+
+Correcting such a draft by hand was also refused: the Edit form asked for a User Story the
+supervisor's draft never had. An Issue saved without a User Story now stays so when only its
+text is edited, as the Link User Stories form already allowed; one linked to a Story still keeps
+at least one.

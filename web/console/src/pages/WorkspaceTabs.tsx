@@ -223,7 +223,8 @@ function RecordEditor({
   const label = singular[kind];
   const [classification, setClassification] = useState<IssueType | undefined>(newBug ? 'bug' : undefined);
   const bug = classification ? classification === 'bug' : Boolean(row?.story_optional);
-  const allowUnassigned = bug || !row || Boolean(row.proposal && row.automatic_review);
+  // An Issue saved without a User Story may keep its place when only its text changes.
+  const allowUnassigned = bug || !row || Boolean(row.proposal && row.automatic_review) || (kind === 'issues' && !row.proposal && !row.story_ids?.length);
   const save = useSubmit(
     () =>
       postJson(row ? path + '/' + row.id + (row.proposal ? '/proposal' : '/update') : path, {

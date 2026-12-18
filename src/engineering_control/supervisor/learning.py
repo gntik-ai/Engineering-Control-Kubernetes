@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from engineering_control.config import get_settings
 from engineering_control.dashboard.backlog_items import clean_title
-from engineering_control.dashboard.planning_queue import queue_review
+from engineering_control.dashboard.planning_queue import queue_review, record_changed
 from engineering_control.dashboard.project_records import (
     ProjectConflict,
     ProjectInvalid,
@@ -106,6 +106,19 @@ def draft_issue(
         .limit(1)
     )
     existed = item is not None
+    revised = False
+    if (
+        item is not None
+        and item.workspace_review == "pending"
+        and item.issue_number is None
+        and item.description != body
+    ):
+        # The administrator accepted this text: a draft not yet published takes it,
+        # and its planning review starts again on what it now says.
+        item.description = body
+        item.updated_at = datetime.now(UTC)
+        record_changed(db, target.id, "issues", item.id, item.title)
+        revised = True
     if item is None:
         item = BacklogItem(
             project_id=target.id,
@@ -130,6 +143,7 @@ def draft_issue(
         "id": str(item.id),
         "title": item.title,
         "existing": existed,
+        "revised": revised,
         "state": item.workspace_review or item.state,
         "url": f"/console/workspace/{target.name}?tab=issues&record={item.id}",
     }

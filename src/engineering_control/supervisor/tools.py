@@ -2130,7 +2130,7 @@ class Toolbox:
                             ),
                             facts={},
                         )
-                    if result["existing"]:
+                    if result["existing"] and not result["revised"]:
                         repeated.append(result["title"])
                     else:
                         proposed.append(result)
