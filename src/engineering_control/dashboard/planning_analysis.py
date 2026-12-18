@@ -383,12 +383,18 @@ class PlanningAnalysis:
                 project.paused_at
                 or not src
                 or source_revision(src, project, *chosen) != work.revision
-                or any(
-                    shown["id"] not in rows or excerpt(rows[shown["id"]]) != shown
-                    for shown in work.prompt["records"]
-                )
             ):
                 reset_review(job)
+                return
+            if any(
+                shown["id"] not in rows or excerpt(rows[shown["id"]]) != shown
+                for shown in work.prompt["records"]
+            ):
+                # Another record on this page changed while it was asked: only this page is
+                # asked again, with what it shows now, first in line. Started over instead,
+                # a review lost every page it had read whenever a record it was shown was
+                # approved or edited (18 December: falcone-serverless, 1,147 records twice).
+                job.status, job.lease, job.due_at = "queued", None, front(db, project.id)
                 return
             if work.screen:
                 # What was not offered is left out, and past the shortlist the rest, in the

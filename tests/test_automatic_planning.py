@@ -368,6 +368,51 @@ def test_a_review_reads_all_its_pages_before_the_next_begins(workspace: Any) -> 
     assert worker.prepare(*again).last
 
 
+def test_a_shown_record_that_changes_asks_only_its_page_again(workspace: Any) -> None:
+    """Another record changed while a page was asked: that page is asked again, first in
+    line, and the pages read before it are kept."""
+    client, repo = workspace
+    pid = repo.projects.identity_of("falcone")
+    configure(repo, client)
+    with repo.sessions.begin() as db:
+        db.add_all(
+            ProjectEpic(project_id=pid, id=UUID(int=n + 1), title=f"Existing epic {n}")
+            for n in range(80)
+        )
+    uid = repo.planning.save(
+        "falcone", "epics", "Cross-cutting change", "Move the service registry.", []
+    )["id"]
+    other = repo.planning.save("falcone", "epics", "Other change", "Move the scheduler.", [])
+    worker = repo.planning_analysis
+    work = worker.prepare(*worker.claim())
+    worker.apply(work, {"relevant": [str(UUID(int=1))]})
+    read = dict(worker_progress(repo, pid, uid))
+    second = worker.prepare(*worker.claim())
+    assert second.screen and second.last
+    with repo.sessions.begin() as db:
+        db.get(ProjectEpic, UUID(int=second_shown(second))).title = "Renamed meanwhile"
+    worker.apply(second, {"relevant": []})
+    with repo.sessions() as db:
+        job = db.get(PlanningReview, (pid, "epics", UUID(uid)))
+        waiting = db.get(PlanningReview, (pid, "epics", UUID(other["id"])))
+        assert job.status == "queued" and job.lease is None
+        assert job.progress == read and job.due_at < waiting.due_at
+    again = worker.prepare(*worker.claim())
+    assert again.key == second.key and again.last
+    assert {r["id"]: r for r in again.prompt["records"]}[str(UUID(int=second_shown(second)))][
+        "title"
+    ] == "Renamed meanwhile"
+
+
+def worker_progress(repo: DashboardRepository, pid: UUID, uid: str) -> dict[str, Any]:
+    with repo.sessions() as db:
+        return dict(db.get(PlanningReview, (pid, "epics", UUID(uid))).progress)
+
+
+def second_shown(work: Any) -> int:
+    return min(UUID(r["id"]).int for r in work.prompt["records"] if UUID(r["id"]).int <= 80)
+
+
 def test_checkpoint_recovers_expired_lease_and_rejects_old_results(workspace: Any) -> None:
     client, repo = workspace
     pid = repo.projects.identity_of("falcone")

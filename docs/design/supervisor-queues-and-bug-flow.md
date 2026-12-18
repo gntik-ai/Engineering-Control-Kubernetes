@@ -1811,3 +1811,9 @@ Even with these readings, falcone-serverless comparisons kept failing. The conso
 After falcone-serverless's planning reviews moved from an API key to the Claude subscription, two alpha reviews failed after 768 and 832 records with "The answer did not have the asked shape: the answer has no relevant". An API key holds the model to the asked shape. A subscription is only asked for it, so an occasional answer leaves a field out. One such answer used to fail the whole review at once, even though every page before it had been read.
 
 Such an answer is now treated like the unusable comparisons above. The review is queued again from its checkpoint, first in line, and only the page that came back unusable is asked again. Reading a page sets the attempts back to zero, so three unusable answers in a row on one page still fail the review. Other errors that cannot be asked again later still fail it at once.
+
+## A record that changes during a page asks only that page again (18 December)
+
+When a page's answer came back, the review checked whether any record shown on that page had changed in the meantime. If one had, the review started over from nothing. Approving a draft changes that draft's record, so approving the alpha drafts of falcone-serverless cost two other running reviews their whole progress (1,145 and 1,147 records read), twice in one evening.
+
+Now only a change to the record under review, the project's description or repository, or the model starts the review over. A change to another record shown on the page puts the review back first in line with its checkpoint kept. That page is then asked again with the records as they stand.
