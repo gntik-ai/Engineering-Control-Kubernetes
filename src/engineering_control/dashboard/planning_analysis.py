@@ -14,7 +14,12 @@ from uuid import UUID, uuid4
 from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from engineering_control.dashboard import organize_auto, review_budget, review_flows
+from engineering_control.dashboard import (
+    organize_auto,
+    review_budget,
+    review_flows,
+    review_settings,
+)
 from engineering_control.dashboard.backlog_items import clean_description, clean_title
 from engineering_control.dashboard.connection_records import digest
 from engineering_control.dashboard.issue_coverage import Coverage, IssueCoverage
@@ -208,6 +213,19 @@ class PlanningAnalysis:
             # Where a run of Organize starts by itself, it organizes the records that
             # arrive: they are not reviewed one by one as well.
             by_runs = organize_auto.organized_projects(db)
+            # A project whose reviews have reached their limit in dollars asks no model until
+            # it is raised: its reviews are not taken up. Taken, each one was refused and put
+            # back at once, the next taken, and so on without end (18 December:
+            # falcone-serverless, about two a second for hours).
+            spent_out = [
+                pid
+                for pid in db.scalars(
+                    select(j.project_id)
+                    .where(j.status.in_(("queued", "running")), j.due_at <= now)
+                    .distinct()
+                )
+                if review_settings.over(db, pid)
+            ]
             first = db.execute(
                 select(j.project_id, j.kind, j.record_id, ProjectRecord.name)
                 .join(ProjectRecord, ProjectRecord.id == j.project_id)
@@ -231,6 +249,7 @@ class PlanningAnalysis:
                     ProjectRecord.id.not_in(review_budget.held_projects()),
                     func.coalesce(ProjectRecord.planning_model, WorkspaceImport.model).is_not(None),
                     *((ProjectRecord.id.not_in(by_runs),) if by_runs else ()),
+                    *((ProjectRecord.id.not_in(spent_out),) if spent_out else ()),
                 )
                 .order_by(j.due_at, j.created_at, j.record_id)
                 .limit(1)

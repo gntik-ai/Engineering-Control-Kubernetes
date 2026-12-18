@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from engineering_control.dashboard import review_budget
+from engineering_control.dashboard import review_budget, review_settings
 from engineering_control.dashboard.workspace_import import WorkspaceImports
 from engineering_control.db.models import (
     PlanningReview,
@@ -166,6 +166,43 @@ def test_budget_holds_workers_until_authorized_and_preserves_manual_stops(tmp_pa
         with repo.sessions() as db:
             assert review_budget.status(db, ids["project"])["used"] == len(models.comparisons) * 12
             assert db.scalar(select(ProjectConnection.status)) == "paused"
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_a_project_at_its_limit_in_dollars_is_not_taken_up_for_planning_reviews(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Taken up, each review was refused for the dollars and put back at once, and the
+    next taken: the worker went round the project's queue without end."""
+    client, repo = _authenticated_client(tmp_path)
+    ids = seed(repo)
+    monkeypatch.setattr(review_settings, "FRESH_SECONDS", 0.0)
+    try:
+        with repo.sessions.begin() as db:
+            db.add(
+                PlanningReview(
+                    project_id=ids["project"],
+                    kind="stories",
+                    record_id=ids["Respond to failures"],
+                    title="Respond",
+                    scope="full",
+                )
+            )
+        spent = {"dollar_limit": 0.005, "makers": ["fixture"], "rounds": 1}
+        assert post(client, "review-settings", **spent).status_code == 200
+        # The limit counts what was spent since it was set.
+        with repo.sessions.begin() as db:
+            db.add(
+                WorkspaceModelUsage(
+                    project_id=ids["project"],
+                    usage={"cost": 0.01, "workflow": "automatic_review"},
+                )
+            )
+        assert repo.planning_analysis.claim() is None
+        raised = {**spent, "dollar_limit": 1}
+        assert post(client, "review-settings", **raised).status_code == 200
+        assert repo.planning_analysis.claim() is not None
     finally:
         client.__exit__(None, None, None)
 

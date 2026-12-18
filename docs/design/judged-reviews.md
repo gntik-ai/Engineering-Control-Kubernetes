@@ -572,3 +572,5 @@ A check that is set to run by itself is not listed under "Not asked yet": it sta
 - **falcone-serverless, "Review related work".** It had been held for the project's tokens, which have room since. It went on, asked its first question, and the answer was cut off at the 384 tokens it may have: "The output limit was reached. Usage was recorded." (1,845 tokens used). That is a failure of the review itself, not of what held it, and is not looked into here.
 - **The inbox** lost both "held" entries and has one for each run as it ended, with these reasons and the link to the review.
 
+
+**At the limit in dollars, the automatic planning reviews stand down.** A project whose reviews have reached their limit in dollars is not taken up by the planning-review worker, just as a project held for its tokens is not. Before this, each of its reviews was taken, refused for the dollars, put back at once, and the next one taken, about twice a second for as long as the limit held, with no model asked and nothing on the page to show it (18 December: falcone-serverless, from 01:42 UTC). Raising the limit under Reviews, Settings lets the queue go on from where it stood.
