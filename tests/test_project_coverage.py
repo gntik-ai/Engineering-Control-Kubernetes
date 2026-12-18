@@ -810,3 +810,32 @@ def test_a_review_held_at_a_limit_keeps_its_place_in_line(tmp_path: Path) -> Non
             assert held.status == "queued" and held.due_at < behind.due_at
     finally:
         client.__exit__(None, None, None)
+
+
+def test_an_identifier_written_in_one_issue_is_read_as_that_issue() -> None:
+    """A change request's ID in the text of one supplied issue names that issue; one written
+    in two issues, or in a User Story too, names neither."""
+    a, b, story = str(uuid4()), str(uuid4()), str(uuid4())
+    request, shared = str(uuid4()), str(uuid4())
+    page = issue_coverage.Page(
+        stories=[{"id": story, "title": "S", "description": f"Mentions {shared[:13]}"}],
+        issues=[
+            {
+                "id": a,
+                "number": 7,
+                "title": "A",
+                "description": f"Request: `{request}` and {shared}",
+            },
+            {"id": b, "number": 8, "title": "B", "description": f"Also {shared}"},
+        ],
+        story_versions={story: "1"},
+        issue_versions={a: "1", b: "1"},
+    )
+    out = page.repaired(
+        [
+            {"issue": request, "story": story, "full": False, "evidence": "e"},
+            {"issue": shared, "story": story, "full": False, "evidence": "e"},
+            {"issue": shared[:13], "story": story, "full": False, "evidence": "e"},
+        ]
+    )
+    assert [m["issue"] for m in out] == [a, shared, shared[:13]]

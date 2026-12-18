@@ -421,37 +421,54 @@ class Page:
 
     def repaired(self, matches: Any) -> list[Row]:
         """The matches with each ID read as the supplied one it plainly names: in another
-        case or in braces, an issue by its number, a unique start of an ID, or an issue and
-        a Story given in each other's place. Nothing is guessed: what names none, or more
-        than one, is left as it came (18 December: falcone-serverless reviews stopped,
-        again and again, on IDs outside their batch)."""
-        stories = list(self.story_versions)
-        issues = list(self.issue_versions)
-        numbers = {str(r["number"]): r["id"] for r in self.issues if r.get("number") is not None}
+        case or in braces, an issue by its number, a unique start of an ID, an issue and a
+        Story given in each other's place, or an identifier written in the text of exactly
+        one supplied record of its kind and of no record of the other (falcone-serverless
+        issues carry the IDs of their change requests in their text, and a model cites those
+        for the issue). Nothing is guessed: what names none, or more than one, is left as it
+        came (18 December: falcone-serverless reviews stopped, again and again, on IDs
+        outside their batch)."""
+        ids = {"issues": list(self.issue_versions), "stories": list(self.story_versions)}
+        numbers: dict[str, str] = {
+            str(r["number"]): str(r["id"]) for r in self.issues if r.get("number") is not None
+        }
+        texts: dict[str, dict[str, str]] = {
+            "issues": {
+                str(r["id"]): json.dumps(r, ensure_ascii=False).lower() for r in self.issues
+            },
+            "stories": {
+                str(r["id"]): json.dumps(r, ensure_ascii=False).lower() for r in self.stories
+            },
+        }
 
-        def named(value: Any, ids: list[str], by_number: dict[str, str]) -> str | None:
+        def named(value: Any, kind: str) -> str | None:
             text = str(value).strip().strip("{}\"'`").strip().lower()
-            if text in ids:
+            if text in ids[kind]:
                 return text
             bare = text.removeprefix("#")
-            if bare.isdigit() and bare in by_number:
-                return by_number[bare]
+            if kind == "issues" and bare.isdigit() and bare in numbers:
+                return numbers[bare]
             plain = text.replace("-", "")
-            if len(plain) >= 8:
-                found = [i for i in ids if i.replace("-", "").startswith(plain)]
-                if len(found) == 1:
-                    return found[0]
+            if len(plain) < 8:
+                return None
+            found = [i for i in ids[kind] if i.replace("-", "").startswith(plain)]
+            if len(found) == 1:
+                return found[0]
+            other = "stories" if kind == "issues" else "issues"
+            within = [i for i, written in texts[kind].items() if text in written]
+            if len(within) == 1 and not any(text in w for w in texts[other].values()):
+                return within[0]
             return None
 
         out: list[Row] = []
         for match in matches if isinstance(matches, list) else []:
             if not isinstance(match, dict):
                 continue
-            issue = named(match.get("issue"), issues, numbers)
-            story = named(match.get("story"), stories, {})
+            issue = named(match.get("issue"), "issues")
+            story = named(match.get("story"), "stories")
             if issue is None and story is None:
-                swapped_issue = named(match.get("story"), issues, numbers)
-                swapped_story = named(match.get("issue"), stories, {})
+                swapped_issue = named(match.get("story"), "issues")
+                swapped_story = named(match.get("issue"), "stories")
                 if swapped_issue and swapped_story:
                     issue, story = swapped_issue, swapped_story
             out.append(
