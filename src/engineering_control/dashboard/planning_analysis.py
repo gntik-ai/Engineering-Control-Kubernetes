@@ -376,9 +376,24 @@ class PlanningAnalysis:
                 reset_review(job)
                 return
             if work.screen:
-                relevant = set(answer["relevant"])
-                if len(relevant) > SHORTLIST or not relevant <= work.ids:
-                    raise ProjectInvalid("The model returned invalid project evidence.")
+                # What was not offered is left out, and past the shortlist the rest, in the
+                # model's order. Refused whole, every review of a large project failed here
+                # once a page carried the shortlist and a new page together, and what it had
+                # cost was lost (18 December: falcone-serverless, every review, for hours).
+                returned = list(dict.fromkeys(answer["relevant"]))
+                offered = [i for i in returned if i in work.ids]
+                relevant = set(offered[:SHORTLIST])
+                if len(relevant) < len(returned):
+                    logging.getLogger(__name__).info(
+                        "Planning review screen left out %d of %d records project=%s: "
+                        "not offered (%d); past the shortlist of %d (%d)",
+                        len(returned) - len(relevant),
+                        len(returned),
+                        work.name,
+                        len(returned) - len(offered),
+                        SHORTLIST,
+                        max(len(offered) - SHORTLIST, 0),
+                    )
                 job.progress = {
                     "revision": work.revision,
                     "selected": sorted(relevant),

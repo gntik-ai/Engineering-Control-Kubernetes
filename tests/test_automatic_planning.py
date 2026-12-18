@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import func, select
 from starlette.testclient import TestClient
 
-from engineering_control.dashboard.planning_analysis import PlanningAnalysis
+from engineering_control.dashboard.planning_analysis import PAGE, SHORTLIST, PlanningAnalysis
 from engineering_control.dashboard.repository import DashboardRepository
 from engineering_control.dashboard.workspace_issues import import_issues
 from engineering_control.db.models import (
@@ -315,6 +315,33 @@ def test_incremental_github_inventory_keeps_identity_and_ambiguous_orphans(works
     assert not client.get(BASE + "planning/issues", params={"issue_state": "open"}).json()["items"][
         0
     ]["orphan"]
+
+
+def test_a_screen_keeps_what_was_offered_up_to_the_shortlist(workspace: Any) -> None:
+    """A model that names a record it was not shown, or keeps more than the shortlist,
+    does not fail the review and lose what it cost: the rest is left out."""
+    client, repo = workspace
+    pid = repo.projects.identity_of("falcone")
+    configure(repo, client)
+    with repo.sessions.begin() as db:
+        db.add_all(
+            ProjectEpic(project_id=pid, id=UUID(int=n + 1), title=f"Existing epic {n}")
+            for n in range(80)
+        )
+    uid = repo.planning.save(
+        "falcone", "epics", "Cross-cutting change", "Move the service registry.", []
+    )["id"]
+    worker = repo.planning_analysis
+    work = worker.prepare(*worker.claim())
+    assert work.screen and len(work.ids) == PAGE
+    shown = sorted(work.ids)
+    never = str(UUID(int=999))
+    worker.apply(work, {"relevant": [never, *shown, shown[0]]})
+    with repo.sessions() as db:
+        job = db.get(PlanningReview, (pid, "epics", UUID(uid)))
+        assert job.status == "queued"
+        assert job.progress["selected"] == sorted(shown[:SHORTLIST])
+        assert never not in job.progress["selected"]
 
 
 def test_checkpoint_recovers_expired_lease_and_rejects_old_results(workspace: Any) -> None:
