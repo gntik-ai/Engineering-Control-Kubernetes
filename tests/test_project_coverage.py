@@ -698,12 +698,25 @@ def test_a_review_asks_again_for_comparisons_that_came_back_unusable(tmp_path: P
                 )
             )
         key = (ids["project"], "stories", ids["Respond to failures"])
+        other = (ids["project"], "stories", ids["Audit executions"])
+        with repo.sessions.begin() as db:
+            # Another review waits behind it, queued long before it was taken.
+            behind = db.get(PlanningReview, other) or PlanningReview(
+                project_id=ids["project"],
+                kind="stories",
+                record_id=ids["Audit executions"],
+                title="Audit executions",
+                scope="children",
+            )
+            behind.status, behind.due_at = "queued", datetime.now(UTC) - timedelta(days=1)
+            db.add(behind)
+            db.get(PlanningReview, key).due_at = datetime.now(UTC) - timedelta(days=2)
         assert asyncio.run(repo.planning_analysis.tick(cast(Models, model)))
         with repo.sessions() as db:
             job = db.get(PlanningReview, key)
             assert job.status == "queued" and "Coverage batch" in job.result["detail"]
-        with repo.sessions.begin() as db:
-            db.get(PlanningReview, key).due_at = datetime.now(UTC) - timedelta(minutes=1)
+            # It keeps its place: it is asked again before the review behind it.
+            assert job.due_at < db.get(PlanningReview, other).due_at
         assert asyncio.run(repo.planning_analysis.tick(cast(Models, model)))
         with repo.sessions() as db:
             assert db.get(PlanningReview, key).status not in ("queued", "failed")
@@ -733,5 +746,67 @@ def test_retrying_a_failed_review_keeps_what_it_had_read(tmp_path: Path) -> None
         with repo.sessions() as db:
             job = db.get(PlanningReview, key)
             assert (job.status, job.progress, job.attempts) == ("queued", read, 0)
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_ids_a_model_gives_in_another_form_are_read_as_the_supplied_ones(tmp_path: Path) -> None:
+    """An ID in capitals or braces, an issue by its number, a unique start of an ID, or an
+    issue and a Story in each other's place name what was supplied; what names nothing, or
+    more than one, is left as it came."""
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        ids = seed(repo)
+        service = issue_coverage.IssueCoverage(repo.sessions)
+        stories = {str(ids["Audit executions"]), str(ids["Respond to failures"])}
+        page = service.page("falcone", stories, "fixture", "analysis", lambda _: None, False)
+        assert isinstance(page, issue_coverage.Page)
+        by_number = {row["number"]: row["id"] for row in page.issues}
+        audit = str(ids["Audit executions"])
+        issue = by_number[41]
+        given = [
+            {"issue": "{" + issue.upper() + "}", "story": audit},
+            {"issue": "#41", "story": audit.upper()},
+            {"issue": issue[:13], "story": audit},
+            {"issue": audit, "story": issue},
+            {"issue": "not-an-id", "story": audit},
+            {"issue": "4", "story": audit},
+        ]
+        out = page.repaired([{**g, "full": True, "evidence": "e"} for g in given])
+        assert [(m["issue"], m["story"]) for m in out[:4]] == [(issue, audit)] * 4
+        assert (out[4]["issue"], out[4]["story"]) == ("not-an-id", audit)
+        assert out[5]["issue"] == "4" or out[5]["issue"] in by_number.values()
+        assert all(m["evidence"] == "e" and m["full"] for m in out)
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_a_review_held_at_a_limit_keeps_its_place_in_line(tmp_path: Path) -> None:
+    """Put back when the limit holds it, the first review in line is still the first when the
+    limit is lifted, not behind every review queued before it was taken."""
+    client, repo = _authenticated_client(tmp_path)
+    ids = seed(repo)
+    first = (ids["project"], "stories", ids["Respond to failures"])
+    second = (ids["project"], "stories", ids["Audit executions"])
+    try:
+        with repo.sessions.begin() as db:
+            for job in db.scalars(select(PlanningReview)):
+                job.status = "covered"
+            for key, days in ((first, 2), (second, 1)):
+                job = db.get(PlanningReview, key) or PlanningReview(
+                    project_id=key[0],
+                    kind=key[1],
+                    record_id=key[2],
+                    title=str(key[2]),
+                    scope="children",
+                )
+                job.status, job.due_at = "queued", datetime.now(UTC) - timedelta(days=days)
+                db.add(job)
+        claimed = repo.planning_analysis.claim()
+        assert claimed is not None and claimed[0] == first
+        repo.planning_analysis.defer_for_budget(first, claimed[2])
+        with repo.sessions() as db:
+            held, behind = db.get(PlanningReview, first), db.get(PlanningReview, second)
+            assert held.status == "queued" and held.due_at < behind.due_at
     finally:
         client.__exit__(None, None, None)

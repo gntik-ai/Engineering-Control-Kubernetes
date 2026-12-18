@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -418,6 +419,50 @@ class Page:
     def prompt(self) -> str:
         return self.render(self.stories, self.issues)
 
+    def repaired(self, matches: Any) -> list[Row]:
+        """The matches with each ID read as the supplied one it plainly names: in another
+        case or in braces, an issue by its number, a unique start of an ID, or an issue and
+        a Story given in each other's place. Nothing is guessed: what names none, or more
+        than one, is left as it came (18 December: falcone-serverless reviews stopped,
+        again and again, on IDs outside their batch)."""
+        stories = list(self.story_versions)
+        issues = list(self.issue_versions)
+        numbers = {str(r["number"]): r["id"] for r in self.issues if r.get("number") is not None}
+
+        def named(value: Any, ids: list[str], by_number: dict[str, str]) -> str | None:
+            text = str(value).strip().strip("{}\"'`").strip().lower()
+            if text in ids:
+                return text
+            bare = text.removeprefix("#")
+            if bare.isdigit() and bare in by_number:
+                return by_number[bare]
+            plain = text.replace("-", "")
+            if len(plain) >= 8:
+                found = [i for i in ids if i.replace("-", "").startswith(plain)]
+                if len(found) == 1:
+                    return found[0]
+            return None
+
+        out: list[Row] = []
+        for match in matches if isinstance(matches, list) else []:
+            if not isinstance(match, dict):
+                continue
+            issue = named(match.get("issue"), issues, numbers)
+            story = named(match.get("story"), stories, {})
+            if issue is None and story is None:
+                swapped_issue = named(match.get("story"), issues, numbers)
+                swapped_story = named(match.get("issue"), stories, {})
+                if swapped_issue and swapped_story:
+                    issue, story = swapped_issue, swapped_story
+            out.append(
+                {
+                    **match,
+                    "issue": issue or match.get("issue"),
+                    "story": story or match.get("story"),
+                }
+            )
+        return out
+
     @classmethod
     def for_batch(cls, data: Inventory, group: list[str], issues: list[Row], policy: str) -> Page:
         stories = [data.stories[s] for s in group]
@@ -519,7 +564,8 @@ class IssueCoverage:
             issues = {r["id"]: r for r in page.issues}
             per_story: dict[str, dict[str, Row]] = defaultdict(dict)
             uncertain: dict[str, set[str]] = defaultdict(set)
-            problems: dict[str, int] = {}
+            problems: dict[str, str] = {}
+            cited: list[tuple[str, str]] = []
             for index, match in enumerate(matches, 1):
                 s, i = match["story"], match["issue"]
                 evidence = match["evidence"].strip()
@@ -532,7 +578,10 @@ class IssueCoverage:
                     errors.append("empty evidence")
                 if errors:
                     for error in errors:
-                        problems.setdefault(error, index)
+                        problems.setdefault(error, f"match {index}")
+                    # What was cited goes to the log only, never to what the console shows,
+                    # so a model that keeps citing what was not supplied can be looked into.
+                    cited.append((str(i)[:40], str(s)[:40]))
                     # An unrecognizable ID could refer to any member of its dimension.
                     # Leave those pairs undecided unless separately supported by a valid match.
                     for story in [s] if s in page.story_versions else page.story_versions:
@@ -584,7 +633,10 @@ class IssueCoverage:
             batch = digest(
                 [sorted(page.story_versions.items()), sorted(page.issue_versions.items())]
             )
-            reasons = ", ".join(f"{reason} (match {n})" for reason, n in problems.items())
+            reasons = ", ".join(f"{reason} ({where})" for reason, where in problems.items())
+            logging.getLogger(__name__).info(
+                "Coverage batch %s cited what was not supplied: %s", batch[:12], cited[:6]
+            )
             raise CoverageUnresolved(
                 f"Coverage batch {batch[:12]} received {reasons}. "
                 f"{remaining} unresolved comparisons in this batch. Resume to retry them."
@@ -636,5 +688,8 @@ class IssueCoverage:
             second = await review_budget.ask_judge(
                 self.sessions, pid, models, asked, reply, workflow, run_id=run_id, stage="matching"
             )
-            matches = both_matched(reply.data["matches"], second.data if second else None)
+            judged = second.data if second else None
+            if isinstance(judged, dict) and isinstance(judged.get("matches"), list):
+                judged = {**judged, "matches": page.repaired(judged["matches"])}
+            matches = both_matched(page.repaired(reply.data["matches"]), judged)
             await asyncio.to_thread(self.persist, name, provider, model, page, matches, guard)

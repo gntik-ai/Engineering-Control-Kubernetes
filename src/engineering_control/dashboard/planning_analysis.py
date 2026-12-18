@@ -607,7 +607,15 @@ class PlanningAnalysis:
             ),
         }
 
-    def fail(self, key: Key, name: str, token: UUID, message: str, transient: bool) -> None:
+    def fail(
+        self,
+        key: Key,
+        name: str,
+        token: UUID,
+        message: str,
+        transient: bool,
+        keep_place: bool = False,
+    ) -> None:
         with self.sessions.begin() as db:
             active_project(db, name, lock=True)
             job = db.get(PlanningReview, key)
@@ -618,7 +626,15 @@ class PlanningAnalysis:
             job.status = "queued" if transient and job.attempts < 3 else "failed"
             if job.status == "failed":
                 review_flows.finish(db, job, "failed")
-            job.due_at = datetime.now(UTC) + timedelta(seconds=30 * job.attempts)
+            # A review asked again for what came back unusable keeps its place: it was the
+            # first in line when it was taken. Put behind every other, it waited for the whole
+            # queue, and the money of the reviews was spent on those (18 December). Others
+            # wait a little first, as a model that asked to be left alone for a while does.
+            job.due_at = (
+                front(db, job.project_id)
+                if keep_place and job.status == "queued"
+                else datetime.now(UTC) + timedelta(seconds=30 * job.attempts)
+            )
             job.result = {**job.result, "detail": message[:400]}
 
     def defer_for_budget(self, key: Key, token: UUID) -> None:
@@ -631,7 +647,10 @@ class PlanningAnalysis:
                     PlanningReview.record_id == key[2],
                     PlanningReview.lease == token,
                 )
-                .values(status="queued", lease=None, due_at=datetime.now(UTC))
+                # It keeps its place for when the limit is lifted: put back as of now, it
+                # came after every review queued before it (18 December: four alpha records
+                # of falcone-serverless, first in line, came last after a raise).
+                .values(status="queued", lease=None, due_at=front(db, key[0]))
             )
 
     def owns(self, key: Key, token: UUID) -> bool:
@@ -755,9 +774,8 @@ class PlanningAnalysis:
         except ValueError as exc:
             # Comparisons that came back unusable are asked again, from the checkpoint:
             # only those are sent, and the review keeps what it had read.
-            await asyncio.to_thread(
-                self.fail, key, name, token, str(exc), isinstance(exc, CoverageUnresolved)
-            )
+            unresolved = isinstance(exc, CoverageUnresolved)
+            await asyncio.to_thread(self.fail, key, name, token, str(exc), unresolved, unresolved)
         except ProjectNotFound:
             pass
         except Exception:  # noqa: BLE001 - checkpoint is durable and a failed batch is bounded

@@ -1793,3 +1793,11 @@ interruption: the review is queued again from its checkpoint, up to three times,
 open comparisons are sent. "Retry review" on a failed review also keeps its checkpoint, which
 names the record's text, the project and the model and is used only while none of them changed,
 so a retried review does not read the whole project again.
+
+## A review keeps its place in line when it is put back, and IDs given in another form are read (18 December)
+
+After the falcone-serverless review limit was raised to $28, the four alpha records that had been moved to the front were taken. Three of them stopped again on comparisons that cited an ID outside their batch. They were put back with a due time 30 seconds ahead, which placed them behind every one of the 335 reviews queued before them, so the new money went to those instead. A review held at a limit had the same fault: it was put back as of the moment it was held, and so came after the older reviews once the limit was lifted.
+
+- A review put back for comparisons that came back unusable (`CoverageUnresolved`), or held at a limit (`defer_for_budget`), keeps its place: its due time is set just before the project's first waiting review, as "Review it next" does. Other temporary failures, such as a model that asked to be left alone for a while, still wait 30 seconds per attempt. A review that came back unusable is still asked at most three times before it fails.
+- Before the answer of the reviewer and of the judge are compared, each ID is read as the supplied one it plainly names. This covers an ID in capitals or braces, an issue given by its number, a unique start of an ID, and an issue and a User Story given in each other's place. An ID that names none of the supplied ones, or more than one, is left as it came and is still reported as unusable.
+- What a model cited that was not supplied is written to the console's log, never to what the console shows, so the next case can be looked into.
