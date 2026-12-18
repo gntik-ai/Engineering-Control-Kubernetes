@@ -1782,3 +1782,14 @@ Correcting such a draft by hand was also refused: the Edit form asked for a User
 supervisor's draft never had. An Issue saved without a User Story now stays so when only its
 text is edited, as the Link User Stories form already allowed; one linked to a Story still keeps
 at least one.
+
+### A comparison that came back unusable is asked again, and a retried review keeps what it read (18 December)
+
+Three falcone-serverless planning reviews read all 1,145 records and then failed in their
+coverage comparisons: the model named an issue ID it had not been given. The comparison stage
+already keeps what was decided and leaves only the unusable pairs open ("Resume to retry them"),
+but the planning review counted that as a permanent failure. Such a batch is now treated like an
+interruption: the review is queued again from its checkpoint, up to three times, and only the
+open comparisons are sent. "Retry review" on a failed review also keeps its checkpoint, which
+names the record's text, the project and the model and is used only while none of them changed,
+so a retried review does not read the whole project again.

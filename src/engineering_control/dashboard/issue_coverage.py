@@ -40,6 +40,12 @@ from engineering_control.db.models import (
 )
 from engineering_control.models.service import Models, Question
 
+
+class CoverageUnresolved(ProjectInvalid):
+    """Some comparisons of a batch came back unusable. What was decided is kept, and asking
+    again resumes with the rest only."""
+
+
 ISSUE_PAGE = 12
 STORY_PAGE = 6
 EXCERPT_CHARACTERS = 3600
@@ -579,7 +585,7 @@ class IssueCoverage:
                 [sorted(page.story_versions.items()), sorted(page.issue_versions.items())]
             )
             reasons = ", ".join(f"{reason} (match {n})" for reason, n in problems.items())
-            raise ProjectInvalid(
+            raise CoverageUnresolved(
                 f"Coverage batch {batch[:12]} received {reasons}. "
                 f"{remaining} unresolved comparisons in this batch. Resume to retry them."
             )

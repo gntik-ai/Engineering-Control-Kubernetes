@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -669,5 +669,69 @@ def test_bad_citation_only_retries_ambiguous_pairs(
             project = db.get(ProjectRecord, ids["project"])
             assert remaining.link(db, project) == 1
             assert remaining.link(db, project) == 0
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_a_review_asks_again_for_comparisons_that_came_back_unusable(tmp_path: Path) -> None:
+    """An answer naming an Issue it was not given leaves those comparisons open: the review
+    is queued again from its checkpoint, not failed (18 December, falcone-serverless)."""
+    client, repo = _authenticated_client(tmp_path)
+    ids = seed(repo)
+    model = CoverageModel()
+    # Its first comparison names an Issue outside the batch.
+    model.fail_once, model.comparisons = True, [[0]]
+    client.app.state.models = model
+    try:
+        with repo.sessions.begin() as db:
+            wizard = db.get(WorkspaceImport, ids["project"])
+            wizard.stage, wizard.progress = "issues", {"review_mode": "gaps"}
+            for job in db.scalars(select(PlanningReview)):
+                job.status = "covered"
+            db.add(
+                PlanningReview(
+                    project_id=ids["project"],
+                    kind="stories",
+                    record_id=ids["Respond to failures"],
+                    title="Respond to failures",
+                    scope="children",
+                )
+            )
+        key = (ids["project"], "stories", ids["Respond to failures"])
+        assert asyncio.run(repo.planning_analysis.tick(cast(Models, model)))
+        with repo.sessions() as db:
+            job = db.get(PlanningReview, key)
+            assert job.status == "queued" and "Coverage batch" in job.result["detail"]
+        with repo.sessions.begin() as db:
+            db.get(PlanningReview, key).due_at = datetime.now(UTC) - timedelta(minutes=1)
+        assert asyncio.run(repo.planning_analysis.tick(cast(Models, model)))
+        with repo.sessions() as db:
+            assert db.get(PlanningReview, key).status not in ("queued", "failed")
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_retrying_a_failed_review_keeps_what_it_had_read(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    ids = seed(repo)
+    key = (ids["project"], "stories", ids["Audit executions"])
+    read = {"revision": "r", "selected": ["a"], "cursor": "a", "screened": False, "scanned": 64}
+    try:
+        with repo.sessions.begin() as db:
+            job = db.get(PlanningReview, key) or PlanningReview(
+                project_id=ids["project"],
+                kind="stories",
+                record_id=ids["Audit executions"],
+                title="Audit executions",
+                scope="full",
+            )
+            job.status, job.progress, job.attempts = "failed", read, 3
+            db.add(job)
+        assert repo.planning_analysis.retry("falcone", "stories", ids["Audit executions"]) == {
+            "status": "queued"
+        }
+        with repo.sessions() as db:
+            job = db.get(PlanningReview, key)
+            assert (job.status, job.progress, job.attempts) == ("queued", read, 0)
     finally:
         client.__exit__(None, None, None)

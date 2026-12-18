@@ -22,7 +22,7 @@ from engineering_control.dashboard import (
 )
 from engineering_control.dashboard.backlog_items import clean_description, clean_title
 from engineering_control.dashboard.connection_records import digest
-from engineering_control.dashboard.issue_coverage import Coverage, IssueCoverage
+from engineering_control.dashboard.issue_coverage import Coverage, CoverageUnresolved, IssueCoverage
 from engineering_control.dashboard.issue_types import bugs_with_optional_stories
 from engineering_control.dashboard.planning import replace_parents
 from engineering_control.dashboard.planning_queue import (
@@ -753,7 +753,11 @@ class PlanningAnalysis:
         except ProjectConflict as exc:
             await asyncio.to_thread(self.fail, key, name, token, str(exc), True)
         except ValueError as exc:
-            await asyncio.to_thread(self.fail, key, name, token, str(exc), False)
+            # Comparisons that came back unusable are asked again, from the checkpoint:
+            # only those are sent, and the review keeps what it had read.
+            await asyncio.to_thread(
+                self.fail, key, name, token, str(exc), isinstance(exc, CoverageUnresolved)
+            )
         except ProjectNotFound:
             pass
         except Exception:  # noqa: BLE001 - checkpoint is durable and a failed batch is bounded
@@ -950,5 +954,9 @@ class PlanningAnalysis:
                 raise ProjectNotFound(str(key))
             if job.status not in ("failed", "needs_input"):
                 raise ProjectConflict("This review is already queued or finished.")
+            # What a failed review had read is kept: its checkpoint names the record's text,
+            # the project and the model, and is used again only where none of them changed.
+            kept = job.progress if job.status == "failed" else {}
             reset_review(job)
+            job.progress = kept
             return {"status": job.status}
