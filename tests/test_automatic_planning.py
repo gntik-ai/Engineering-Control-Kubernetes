@@ -344,6 +344,30 @@ def test_a_screen_keeps_what_was_offered_up_to_the_shortlist(workspace: Any) -> 
         assert never not in job.progress["selected"]
 
 
+def test_a_review_reads_all_its_pages_before_the_next_begins(workspace: Any) -> None:
+    """Put back behind the others after each page, no review of a large project finished
+    before every one had read its first page."""
+    client, repo = workspace
+    pid = repo.projects.identity_of("falcone")
+    configure(repo, client)
+    with repo.sessions.begin() as db:
+        db.add_all(
+            ProjectEpic(project_id=pid, id=UUID(int=n + 1), title=f"Existing epic {n}")
+            for n in range(80)
+        )
+    first = repo.planning.save("falcone", "epics", "First change", "Move the registry.", [])["id"]
+    repo.planning.save("falcone", "epics", "Second change", "Move the scheduler.", [])
+    worker = repo.planning_analysis
+    claimed = worker.claim()
+    assert claimed[0][2] == UUID(first)
+    work = worker.prepare(*claimed)
+    assert work.screen and not work.last
+    worker.apply(work, {"relevant": [str(UUID(int=1))]})
+    again = worker.claim()
+    assert again and again[0][2] == UUID(first)
+    assert worker.prepare(*again).last
+
+
 def test_checkpoint_recovers_expired_lease_and_rejects_old_results(workspace: Any) -> None:
     client, repo = workspace
     pid = repo.projects.identity_of("falcone")

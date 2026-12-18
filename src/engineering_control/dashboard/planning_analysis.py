@@ -201,6 +201,21 @@ def source_revision(
     return digest([source, project.source_repository, project.description, provider, model])
 
 
+def front(db: Session, project: UUID) -> datetime:
+    """A moment before every review of the project that waits or is taken up: a review
+    given it is the project's next."""
+    first = db.scalar(
+        select(func.min(PlanningReview.due_at)).where(
+            PlanningReview.project_id == project,
+            PlanningReview.status.in_(("queued", "running")),
+        )
+    )
+    now = datetime.now(UTC)
+    if first is not None and first.tzinfo is None:
+        first = first.replace(tzinfo=UTC)
+    return (min(first, now) if first else now) - timedelta(seconds=1)
+
+
 class PlanningAnalysis:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self.sessions = sessions
@@ -401,10 +416,15 @@ class PlanningAnalysis:
                     "screened": work.last,
                     "scanned": work.scanned,
                 }
+                # It keeps its place at the front: a review reads all its pages before the
+                # next begins. Put back behind the others, every record of a large project
+                # had its first page read before any had its second, and none finished
+                # (18 December: falcone-serverless spent its limit on 150 first pages, the
+                # three records moved first among them).
                 job.status, job.lease, job.due_at, job.attempts = (
                     "queued",
                     None,
-                    datetime.now(UTC),
+                    front(db, project.id),
                     0,
                 )
                 return
@@ -919,17 +939,7 @@ class PlanningAnalysis:
                 raise ProjectNotFound(str(key))
             if review_id(job) != control_id or job.status != "queued":
                 raise ProjectConflict("This planning review has changed. Refresh its status.")
-            first = db.scalar(
-                select(func.min(PlanningReview.due_at)).where(
-                    PlanningReview.project_id == project.id,
-                    PlanningReview.status.in_(("queued", "running")),
-                )
-            )
-            now = datetime.now(UTC)
-            if first is not None and first.tzinfo is None:
-                first = first.replace(tzinfo=UTC)
-            earliest = min(first, now) if first else now
-            job.due_at = earliest - timedelta(seconds=1)
+            job.due_at = front(db, project.id)
             return {"status": job.status}
 
     def retry(self, name: str, kind: str, key: UUID) -> dict[str, str]:
