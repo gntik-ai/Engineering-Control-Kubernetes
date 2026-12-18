@@ -513,7 +513,7 @@ def test_combined_partial_coverage_and_abandoned_history(tmp_path: Path) -> None
                 reply = await super().ask(q, retry=retry)
                 for issue in ctx["imported_issues"]:
                     if issue["number"] in (46, 47) and any(
-                        s["id"] == str(ids["Respond to failures"]) for s in ctx["stories"]
+                        s["title"] == "Respond to failures" for s in ctx["stories"]
                     ):
                         reply.data["matches"].append(
                             {
@@ -839,3 +839,32 @@ def test_an_identifier_written_in_one_issue_is_read_as_that_issue() -> None:
         ]
     )
     assert [m["issue"] for m in out] == [a, shared, shared[:13]]
+
+
+def test_records_are_shown_by_short_keys_and_read_back_by_them() -> None:
+    """The model sees S1… and I1… in place of long IDs, a Story an issue is restricted to by
+    its key as well, and an answer by those keys names the records themselves."""
+    s1, s2, i1, i2 = (str(uuid4()) for _ in range(4))
+    page = issue_coverage.Page(
+        stories=[{"id": s1, "title": "A"}, {"id": s2, "title": "B"}],
+        issues=[
+            {"id": i1, "number": 166, "title": "X", "manual_stories": None},
+            {"id": i2, "number": 167, "title": "Y", "manual_stories": [s2, str(uuid4())]},
+        ],
+        story_versions={s1: "1", s2: "1"},
+        issue_versions={i1: "1", i2: "1"},
+    )
+    shown = json.loads(page.prompt())
+    assert [s["id"] for s in shown["stories"]] == ["S1", "S2"]
+    assert [i["id"] for i in shown["imported_issues"]] == ["I1", "I2"]
+    assert shown["imported_issues"][1]["manual_stories"] == ["S2"]
+    assert s1 not in page.prompt() and i1 not in page.prompt()
+    out = page.repaired(
+        [
+            {"issue": "I2", "story": "s2", "full": True, "evidence": "e"},
+            {"issue": "S1", "story": "I1", "full": False, "evidence": "e"},
+            {"issue": "166a0000-0000-0000-0000-000000000000", "story": "S1"},
+        ]
+    )
+    assert [(m["issue"], m["story"]) for m in out[:2]] == [(i2, s2), (i1, s1)]
+    assert out[2]["issue"] == "166a0000-0000-0000-0000-000000000000" and out[2]["story"] == s1

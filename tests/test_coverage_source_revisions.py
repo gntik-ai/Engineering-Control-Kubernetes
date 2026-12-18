@@ -82,7 +82,9 @@ def test_tail_only_github_import_rechecks_only_the_eligible_pair(tmp_path: Path)
             44,
             prefix + "\nVerify the recovery log.",
         )
-        assert issue["manual_stories"] == [parent]
+        # The model sees the Story by its short key.
+        key = pending.keys(pending.stories, pending.issues)
+        assert issue["manual_stories"] == [key[parent]]
 
         sync("\r\nVerify the signed recovery log.")
         with pytest.raises(ProjectConflict):
@@ -94,9 +96,10 @@ def test_tail_only_github_import_rechecks_only_the_eligible_pair(tmp_path: Path)
         with repo.sessions() as db:
             project = db.get_one(ProjectRecord, pid)
             graph = review_graph.snapshot(db, project, False, "fixture", "analysis", "")
-            key = review_graph.source_key(pid, "issues", UUID(issue["id"]))
+            issue_id = UUID(pending.issues[0]["id"])
+            key = review_graph.source_key(pid, "issues", issue_id)
             assert graph["records"][key]["body"] == record["description"]
-            assert db.get_one(BacklogItem, UUID(issue["id"])).description == prefix
+            assert db.get_one(BacklogItem, issue_id).description == prefix
         matcher.persist("falcone", "fixture", "analysis", retry, [], guard)
         sync("\r\nVerify the signed recovery log.")
         assert isinstance(page(), issue_coverage.Coverage)
@@ -356,8 +359,9 @@ def test_full_sources_fit_batch_ceiling_and_preserve_manual_pairs(
             prompt = nxt.prompt()
             if len(prompt.encode()) > 900:
                 assert len(nxt.stories) == len(nxt.issues) == 1
+            shown = {k: i for i, k in nxt.keys(nxt.stories, nxt.issues).items()}
             for r in json.loads(prompt)["imported_issues"]:
-                assert r["description"] == bodies[r["id"]]
+                assert r["description"] == bodies[shown[r["id"]]]
             pairs = {
                 (s, i["id"])
                 for s in nxt.story_versions

@@ -80,9 +80,11 @@ MATCHES = {
 INSTRUCTION = (
     "Compare each imported technical issue with each supplied User Story in this project. "
     "Use the actual scope and acceptance criteria even when titles and wording differ. "
-    "Return one match for each clearly supported issue and Story pair, with the supplied IDs "
-    "and a short account of exactly which criteria the issue addresses. A shared topic alone "
-    "is insufficient. Set full true only if this issue accounts for the entire Story. "
+    "Return one match for each clearly supported issue and Story pair, with the id of each "
+    "copied exactly as supplied (S1, S2 … for Stories, I1, I2 … for issues), never an issue "
+    "number or an ID written in a description, and a short account of exactly which "
+    "criteria the issue addresses. A shared topic alone is insufficient. "
+    "Set full true only if this issue accounts for the entire Story. "
     "Open issues represent planned work; completed issues can cover delivered work. "
     "Link a related closed not_planned issue for its history, but give it no coverage credit. "
     "If manual_stories is a list, only its listed Stories are eligible. "
@@ -401,17 +403,29 @@ class Page:
     policy: str = ""
 
     @staticmethod
+    def keys(story_rows: list[Row], issue_rows: list[Row]) -> dict[str, str]:
+        """The short key each record of the batch is shown by, S1… for Stories and I1… for
+        issues. A model copies these where it miswrote a long ID: one cited issue #166 as
+        "166a0000-0000-0000-0000-000000000000" (18 December, falcone-serverless)."""
+        shown = {str(s["id"]): f"S{n}" for n, s in enumerate(story_rows, 1)}
+        shown.update({str(i["id"]): f"I{n}" for n, i in enumerate(issue_rows, 1)})
+        return shown
+
+    @staticmethod
     def render(story_rows: list[Row], issue_rows: list[Row]) -> str:
-        # Only send parent IDs that the model may cite in this particular batch.
-        stories = {s["id"] for s in story_rows}
+        # Only send parent IDs that the model may cite in this particular batch, each by
+        # its short key.
+        key = Page.keys(story_rows, issue_rows)
+        stories = [{**s, "id": key[str(s["id"])]} for s in story_rows]
         issues = []
         for row in issue_rows:
             item = {k: v for k, v in row.items() if v is not None}
+            item["id"] = key[str(row["id"])]
             if row["manual_stories"] is not None:
-                item["manual_stories"] = [s for s in row["manual_stories"] if s in stories]
+                item["manual_stories"] = [key[s] for s in row["manual_stories"] if s in key]
             issues.append(item)
         return json.dumps(
-            {"stories": story_rows, "imported_issues": issues},
+            {"stories": stories, "imported_issues": issues},
             ensure_ascii=False,
             separators=(",", ":"),
         )
@@ -420,9 +434,10 @@ class Page:
         return self.render(self.stories, self.issues)
 
     def repaired(self, matches: Any) -> list[Row]:
-        """The matches with each ID read as the supplied one it plainly names: in another
-        case or in braces, an issue by its number, a unique start of an ID, an issue and a
-        Story given in each other's place, or an identifier written in the text of exactly
+        """The matches with each ID read as the supplied one it plainly names: its short key,
+        the ID itself in another case or in braces, an issue by its number, a unique start
+        of an ID, an issue and a Story given in each other's place, or an identifier written
+        in the text of exactly
         one supplied record of its kind and of no record of the other (falcone-serverless
         issues carry the IDs of their change requests in their text, and a model cites those
         for the issue). Nothing is guessed: what names none, or more than one, is left as it
@@ -441,10 +456,16 @@ class Page:
             },
         }
 
+        by_key: dict[str, dict[str, str]] = {"issues": {}, "stories": {}}
+        for i, k in self.keys(self.stories, self.issues).items():
+            by_key["issues" if k[0] == "I" else "stories"][k.lower()] = i
+
         def named(value: Any, kind: str) -> str | None:
             text = str(value).strip().strip("{}\"'`").strip().lower()
             if text in ids[kind]:
                 return text
+            if text in by_key[kind]:
+                return by_key[kind][text]
             bare = text.removeprefix("#")
             if kind == "issues" and bare.isdigit() and bare in numbers:
                 return numbers[bare]
