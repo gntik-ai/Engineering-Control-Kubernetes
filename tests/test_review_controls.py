@@ -3,6 +3,7 @@
 import asyncio
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -231,6 +232,51 @@ def test_stop_automatic_queue_and_individual_reviews_preserves_progress(tmp_path
         assert item["status"] == "paused" and item["scanned"] == 9
         assert post(client, action, control_id=item["control_id"], paused=False).status_code == 200
         assert analysis.claim()
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_one_queued_review_is_taken_up_next(tmp_path: Path) -> None:
+    """A record needed now does not wait behind the project's other reviews."""
+    client, repo = _authenticated_client(tmp_path)
+    ids = seed(repo)
+    first, wanted = ids["Respond to failures"], ids["Audit executions"]
+    try:
+        with repo.sessions.begin() as db:
+            db.execute(
+                update(PlanningReview)
+                .where(PlanningReview.project_id == ids["project"])
+                .values(status="covered")
+            )
+            for key, title in ((first, "Respond"), (wanted, "Audit")):
+                db.add(
+                    PlanningReview(
+                        project_id=ids["project"],
+                        kind="stories",
+                        record_id=key,
+                        title=title,
+                        scope="full",
+                    )
+                )
+        with repo.sessions.begin() as db:
+            db.get(PlanningReview, (ids["project"], "stories", wanted)).due_at += timedelta(hours=1)
+        item = next(
+            j
+            for j in client.get(BASE + "planning-reviews").json()["items"]
+            if j["id"] == str(wanted)
+        )
+        action = f"planning-reviews/stories/{wanted}/next"
+        assert post(client, action, control_id="stale").status_code == 409
+        assert post(client, action, control_id=item["control_id"]).json() == {"status": "queued"}
+        claimed = repo.planning_analysis.claim()
+        assert claimed and claimed[0][2] == wanted
+        # One that is taken up already cannot be moved.
+        item = next(
+            j
+            for j in client.get(BASE + "planning-reviews").json()["items"]
+            if j["id"] == str(wanted)
+        )
+        assert post(client, action, control_id=item["control_id"]).status_code == 409
     finally:
         client.__exit__(None, None, None)
 

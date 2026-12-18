@@ -37,6 +37,8 @@ export function RecordReview({ project, kind, id, result, reload, showPrefix = t
   const canControl = !!result.control_id && ['running', 'queued', 'paused'].includes(result.status);
   const control = useSubmit(() => postJson('projects/' + encodeURIComponent(project) + '/planning-reviews/' + kind + '/' + id + '/pause',
     { control_id: result.control_id, paused: result.status !== 'paused' }), reload);
+  const next = useSubmit(() => postJson('projects/' + encodeURIComponent(project) + '/planning-reviews/' + kind + '/' + id + '/next',
+    { control_id: result.control_id }), reload);
   const proposals = result.proposals ?? [];
   const label = (showPrefix ? 'Planning review · ' : '') + (result.status_label ?? result.status)
     + (proposals.length ? ' (' + proposals.length + ')' : '');
@@ -58,6 +60,9 @@ export function RecordReview({ project, kind, id, result, reload, showPrefix = t
       {canControl && <Button className="justify-self-start" size="sm" variant="secondary" disabled={control.pending}
         loading={control.pending} onClick={() => void control.submit()}>{result.status === 'paused' ? 'Resume' : 'Stop'}</Button>}
       {control.problem && <Alert tone="warning" title={control.problem} />}
+      {result.status === 'queued' && !!result.control_id && <Button className="justify-self-start" size="sm" variant="secondary"
+        disabled={next.pending} loading={next.pending} onClick={() => void next.submit()}>Review it next</Button>}
+      {next.problem && <Alert tone="warning" title={next.problem} />}
       {canRetry && <Button className="justify-self-start" size="sm" variant="secondary"
         disabled={retry.pending} loading={retry.pending} onClick={() => void retry.submit()}>Retry review</Button>}
       {retry.problem && <Alert tone="destructive" title={retry.problem} />}

@@ -173,6 +173,7 @@ from engineering_control.dashboard.schemas import (
     QueueCreateInput,
     QueueItemsInput,
     QueueUpdateInput,
+    RecordNextInput,
     RecordPauseInput,
     RecordsApplyInput,
     RecordsInput,
@@ -2222,6 +2223,20 @@ def create_app(
                 body.paused,
             ),
             event="planning.review_pause_changed",
+            subject=name,
+        )
+
+    @app.post("/api/dashboard/projects/{name}/planning-reviews/{kind}/{key}/next")
+    async def review_planning_record_next(
+        name: str, kind: Kind, key: UUID, request: Request
+    ) -> Response:
+        return await project_change(
+            request,
+            RecordNextInput,
+            lambda body: asyncio.to_thread(
+                repo(request).planning_analysis.review_next, name, kind, key, body.control_id
+            ),
+            event="planning.review_moved_first",
             subject=name,
         )
 

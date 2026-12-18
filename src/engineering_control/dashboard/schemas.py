@@ -581,6 +581,10 @@ class RecordPauseInput(ReviewPauseInput):
     control_id: str = Field(min_length=1, max_length=100)
 
 
+class RecordNextInput(PlainChangeInput):
+    control_id: str = Field(min_length=1, max_length=100)
+
+
 class WorkspaceControlInput(PlainChangeInput):
     control_id: str = Field(min_length=1, max_length=80)
 

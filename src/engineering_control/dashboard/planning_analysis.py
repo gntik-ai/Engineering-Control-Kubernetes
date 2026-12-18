@@ -907,6 +907,31 @@ class PlanningAnalysis:
             )
             return {"status": job.status}
 
+    def review_next(self, name: str, kind: str, key: UUID, control_id: str) -> dict[str, str]:
+        """The administrator has one queued review taken up before the project's others,
+        so a record that is needed now does not wait, and cost, behind hundreds (18
+        December: three alpha issues of falcone-serverless waited behind 350 reviews,
+        under a limit in dollars)."""
+        with self.sessions.begin() as db:
+            project = active_project(db, name, lock=True)
+            job = db.get(PlanningReview, (project.id, kind, key))
+            if not job:
+                raise ProjectNotFound(str(key))
+            if review_id(job) != control_id or job.status != "queued":
+                raise ProjectConflict("This planning review has changed. Refresh its status.")
+            first = db.scalar(
+                select(func.min(PlanningReview.due_at)).where(
+                    PlanningReview.project_id == project.id,
+                    PlanningReview.status.in_(("queued", "running")),
+                )
+            )
+            now = datetime.now(UTC)
+            if first is not None and first.tzinfo is None:
+                first = first.replace(tzinfo=UTC)
+            earliest = min(first, now) if first else now
+            job.due_at = earliest - timedelta(seconds=1)
+            return {"status": job.status}
+
     def retry(self, name: str, kind: str, key: UUID) -> dict[str, str]:
         with self.sessions.begin() as db:
             p = active_project(db, name, lock=True)
