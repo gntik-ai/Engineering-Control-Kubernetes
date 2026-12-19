@@ -2384,6 +2384,7 @@ class Runs:
         why: str | None = None,
         at_pull_request: bool = False,
         rounds: int | None = None,
+        held_by: str | None = None,
     ) -> dict[str, Any]:
         """Take a run that failed up again at the task it failed at, with everything it
         had: its volume, what its steps left, what was changed for it. The step that
@@ -2527,7 +2528,7 @@ class Runs:
                 said += " It is held until it is let go on."
                 data["pause"] = {
                     "why": f"Taken up again at {stands['at']} and held, to be changed first.",
-                    "by": by[:16],
+                    "by": (held_by or by)[:16],
                     "at": _when(datetime.now(UTC)),
                 }
             run.data = {

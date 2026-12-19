@@ -525,6 +525,9 @@ class Toolbox:
         if why is None and self._over_limit(run_id):
             why = "The supervisor reached its limit of actions taken without asking."
         if why is not None:
+            if name in ("take_up_run", "extend_correction") and arguments.get("held") is True:
+                # A take-up the administrator confirms and holds is theirs to let go on.
+                arguments["_hold_by"] = "administrator"
             if name == "propose_flow":
                 # A flow proposed again replaces the proposal that still waits.
                 self._withdraw_flow(
@@ -2200,6 +2203,7 @@ class Toolbox:
                 UUID(str(arguments["run"])),
                 by="supervisor",
                 held=hold,
+                held_by=str(arguments.get("_hold_by") or "supervisor"),
                 # What is added to its sandbox first, kept for the project's next runs.
                 first=self._first(arguments),
                 why=_words(arguments.get("reason"), 600),
@@ -2218,6 +2222,7 @@ class Toolbox:
                     UUID(failed["id"]),
                     by="supervisor",
                     held=hold,
+                    held_by=str(arguments.get("_hold_by") or "supervisor"),
                     why=_words(arguments.get("reason"), 600),
                     rounds=ROUNDS_CEILING,
                 )

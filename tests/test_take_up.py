@@ -27,7 +27,7 @@ from engineering_control.db.models import (
 from engineering_control.engine import provide
 from engineering_control.sandbox import pods
 from engineering_control.sandbox.queues import Budgets, Queues
-from engineering_control.sandbox.runs import commands_of_project
+from engineering_control.sandbox.runs import commands_of_project, pause_of
 from engineering_control.supervisor.service import toolbox_from
 from tests.test_chat import ADMINISTRATOR, FakeTransport
 from tests.test_provide import ADDED, NO_BROWSER
@@ -999,4 +999,29 @@ async def test_more_rounds_go_on_with_the_change_the_run_made(
             select(SandboxRun).where(SandboxRun.item_id == UUID(str(world.item_id)))
         ).all()
     assert [str(r.id) for r in runs] == [failed["id"]]
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_take_up_the_administrator_confirmed_and_held_is_theirs_to_let_go(
+    world: Any,  # noqa: F811
+) -> None:
+    # On 19 December a held take-up the administrator had confirmed was let go on by the
+    # supervisor itself, before the administrator had read the notes put on it.
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    toolbox = toolbox_from(world.sessions, None)
+    asked = {
+        "run": failed["id"],
+        "reason": "Corrected notes go on first.",
+        "confidence": "high",
+        "held": True,
+        "_hold_by": "administrator",
+    }
+    done = toolbox._perform("take_up_run", asked)
+    assert done["held"] is True
+    assert pause_of(world.run(failed["id"])["data"])["by"] == "administrator"
+    intent = toolbox._intent("resume_run", {"run": str(run_id), "reason": "Notes are on."})
+    assert intent.confirm == "The administrator paused this run."
+    world.runs.resume(run_id, by="administrator")
     await world.github.aclose()

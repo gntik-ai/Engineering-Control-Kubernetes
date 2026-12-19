@@ -654,7 +654,8 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "the administrator when you are not sure, when the run was taken up twice "
         "already, or when the reason it failed for is one that does not pass. With held "
         "true the run is paused as it is taken up: give its step a note or other "
-        "settings first (add_run_note, amend_run), then resume_run. With add, what the "
+        "settings first (add_run_note, amend_run), then resume_run; a take-up the "
+        "administrator confirmed is held for them, and they let it go on. With add, what the "
         "platform adds by name (rust, go, playwright-chromium, postgres, redis) is added "
         "to its sandbox by a step of its own before the step that failed; with commands "
         "(and environment, title), what you install yourself: lines run without a shell "
@@ -1160,7 +1161,8 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "resume_run",
         "operate",
         "Let a paused run go on",
-        "Let a run go on that you paused. A run the administrator paused is theirs to let go.",
+        "Let a run go on that you paused. A run the administrator paused, or one taken up "
+        "held with their confirmation, is theirs to let go.",
         _schema({"run": _RUN, "reason": _REASON}, ("run", "reason")),
         modes=MODES,
     ),
