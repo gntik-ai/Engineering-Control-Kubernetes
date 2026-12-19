@@ -1817,3 +1817,9 @@ Such an answer is now treated like the unusable comparisons above. The review is
 When a page's answer came back, the review checked whether any record shown on that page had changed in the meantime. If one had, the review started over from nothing. Approving a draft changes that draft's record, so approving the alpha drafts of falcone-serverless cost two other running reviews their whole progress (1,145 and 1,147 records read), twice in one evening.
 
 Now only a change to the record under review, the project's description or repository, or the model starts the review over. A change to another record shown on the page puts the review back first in line with its checkpoint kept. That page is then asked again with the records as they stand.
+
+## More rounds of correction go on with the run's change (19 December)
+
+A delivery whose rounds of correction ran out could be given five rounds instead of three only by starting its item again from main. That threw away the change the rounds had brought closer. On 18 December #2162's restart rebuilt its change from nothing and ran out of rounds again. On 19 December #2199's run ended one review finding short, with its reviewed change kept.
+
+Now, while the failed run can still be taken up (its volume is kept for about a day), more rounds take it up where it failed. It keeps its change and its checkout, stays in the round it was in, and has five rounds from there. With `held` the run is paused as it is taken up, so that its next steps can be given notes before it goes on; the administrator lets it go on. Once the run can no longer be taken up, more rounds start the item again from main, as before.

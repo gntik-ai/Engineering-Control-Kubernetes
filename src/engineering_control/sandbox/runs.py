@@ -2383,6 +2383,7 @@ class Runs:
         first: dict[str, Any] | None = None,
         why: str | None = None,
         at_pull_request: bool = False,
+        rounds: int | None = None,
     ) -> dict[str, Any]:
         """Take a run that failed up again at the task it failed at, with everything it
         had: its volume, what its steps left, what was changed for it. The step that
@@ -2393,7 +2394,9 @@ class Runs:
         when it is let go on. ``first``: what is added to the run's sandbox before the
         step that failed (the settings of the task "Add to the sandbox"): the task that
         adds it runs first, then the step. ``at_pull_request``: the run is taken up at
-        the task that follows its pull request, whatever step failed after it."""
+        the task that follows its pull request, whatever step failed after it.
+        ``rounds``: the rounds of correction the run has from here on, for one whose
+        rounds ran out: it goes on with its change, in the round it was in."""
         if first and at_pull_request:
             raise ProjectInvalid(
                 "Nothing can be added to a sandbox there: at its pull request the run "
@@ -2517,6 +2520,9 @@ class Runs:
             if by != "platform":
                 # Whoever takes it up by hand starts the platform's own count anew.
                 data.pop("left", None)
+            if rounds is not None:
+                data["max_rounds"] = int(rounds)
+                said += f" It has {deliver.rounds_of(data)} rounds of correction."
             if held:
                 said += " It is held until it is let go on."
                 data["pause"] = {

@@ -949,3 +949,54 @@ async def test_a_changed_run_taken_up_follows_the_platforms_flow_as_it_is_now(wo
     world.runs.take_up(run_id, by="administrator")
     assert world.run(failed["id"])["detail"] == "Taken up again at implement by the administrator."
     await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_more_rounds_go_on_with_the_change_the_run_made(
+    world: Any,  # noqa: F811
+) -> None:
+    # On 19 December #2199's run ended one finding short of its third round with its
+    # reviewed change kept; more rounds started the item again from main, where #2162's
+    # restart of 18 December had lost its change and run out of rounds once more. A run
+    # that can still be taken up goes on with its change, held for its notes if asked.
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.outcome = "changes_requested"
+        run.detail = "The reviewer asks for changes. That was round 3, the last one."
+    toolbox = toolbox_from(world.sessions, None)
+    asked = {
+        "run": failed["id"],
+        "reason": "Each round fixed what it was asked to.",
+        "confidence": "high",
+        "held": True,
+    }
+    intent = toolbox._intent("extend_correction", asked)
+    assert intent.summary.endswith(
+        "up again at implement with its change, with 5 rounds of correction instead of 3. "
+        "It is held until it is let go on."
+    ), intent.summary
+    done = toolbox._perform("extend_correction", asked)
+    assert done == {
+        "run": failed["id"],
+        "state": "running",
+        "at": "implement",
+        "rounds": 5,
+        "kept": True,
+        "held": True,
+    }, done
+    again = world.run(failed["id"])
+    assert again["id"] == failed["id"] and again["data"]["max_rounds"] == 5
+    assert "It has 5 rounds of correction." in again["detail"]
+    assert again["data"]["pause"]["by"] == "supervisor"
+    # The step it failed at is taken again in the round it was in.
+    assert again["steps"][-1]["name"] == "implement"
+    assert again["steps"][-1]["input"]["round"] == 1
+    # Only the one run: nothing was started from main.
+    with world.sessions() as session:
+        runs = session.scalars(
+            select(SandboxRun).where(SandboxRun.item_id == UUID(str(world.item_id)))
+        ).all()
+    assert [str(r.id) for r in runs] == [failed["id"]]
+    await world.github.aclose()

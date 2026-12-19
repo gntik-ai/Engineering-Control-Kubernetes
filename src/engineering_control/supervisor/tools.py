@@ -1704,6 +1704,19 @@ class Toolbox:
             confirm = self._unsure(arguments)
             if confirm is None and tries >= TRIES_A_DAY:
                 confirm = f"This work already ran {tries} times within a day."
+            # Where the run can still be taken up, it goes on with the change it made, in
+            # the round it was in: starting the item again from main lost the reviewed
+            # change of #2162's run on 18 December and ran out of rounds once more.
+            stands = self.runs.taking_up(UUID(run["id"]))
+            if stands["can"]:
+                held = " It is held until it is let go on." if arguments.get("held") is True else ""
+                return Intent(
+                    f"Take “{_words(run['title'], 120)}” up again at {stands['at']} with its "
+                    f"change, with {ROUNDS_CEILING} rounds of correction instead of {had}.{held}",
+                    project=run["project"],
+                    confirm=confirm,
+                    lifts=self._fairly(arguments, confirm),
+                )
             return Intent(
                 f"Try “{_words(run['title'], 140)}” again with {ROUNDS_CEILING} rounds of "
                 f"correction instead of {had}.",
@@ -2199,6 +2212,23 @@ class Toolbox:
             }
         if name == "extend_correction":
             failed = self.runs.get(UUID(str(arguments["run"])))
+            if self.runs.taking_up(UUID(failed["id"]))["can"]:
+                hold = arguments.get("held") is True
+                taken = self.runs.take_up(
+                    UUID(failed["id"]),
+                    by="supervisor",
+                    held=hold,
+                    why=_words(arguments.get("reason"), 600),
+                    rounds=ROUNDS_CEILING,
+                )
+                return {
+                    "run": taken["id"],
+                    "state": taken["state"],
+                    "at": taken["at"],
+                    "rounds": ROUNDS_CEILING,
+                    "kept": True,
+                    **({"held": True} if hold else {}),
+                }
             run = self.runs.start_item(
                 UUID(failed["item_id"]),
                 toolchain=toolchain_for(str(failed["project"])).as_dict(),
