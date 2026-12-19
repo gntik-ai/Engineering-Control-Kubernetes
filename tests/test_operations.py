@@ -798,6 +798,34 @@ async def test_a_delivery_out_of_rounds_can_be_given_more_up_to_the_ceiling(site
 
 
 @pytest.mark.asyncio
+async def test_a_held_extension_started_again_from_main_is_paused_before_its_first_step(
+    site: Any,
+) -> None:
+    from engineering_control.sandbox.runs import pause_of
+
+    # #2162 on 19 December: given five rounds with held true, the run could not be taken
+    # up and was started again from main unheld, so its first step ran before its notes.
+    turn, token = await site.running_turn("It ran out of rounds.")
+    out = _failed_run(site, outcome="changes_requested", detail="That was round 3, the last one.")
+    said, error = site.call(
+        turn,
+        token,
+        "extend_correction",
+        run=out,
+        reason="Each round fixed more; notes first.",
+        confidence="high",
+        held=True,
+    )
+    assert not error and "It is held until it is let go on." in said, said
+    granted = site.runs.get(UUID(_last_run(site)))
+    assert granted["id"] != out and granted["data"]["max_rounds"] == 5
+    held = pause_of(granted["data"])
+    assert held is not None and held["by"] == "supervisor"
+    site.runs.resume(UUID(granted["id"]), by="administrator")
+    assert pause_of(site.runs.get(UUID(granted["id"]))["data"]) is None
+
+
+@pytest.mark.asyncio
 async def test_a_run_with_more_rounds_goes_back_to_the_implementer_past_the_third(
     site: Any,
 ) -> None:

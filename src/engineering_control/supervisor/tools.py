@@ -1720,9 +1720,10 @@ class Toolbox:
                     confirm=confirm,
                     lifts=self._fairly(arguments, confirm),
                 )
+            held = " It is held until it is let go on." if arguments.get("held") is True else ""
             return Intent(
                 f"Try “{_words(run['title'], 140)}” again with {ROUNDS_CEILING} rounds of "
-                f"correction instead of {had}.",
+                f"correction instead of {had}.{held}",
                 project=run["project"],
                 confirm=confirm,
                 lifts=self._fairly(arguments, confirm),
@@ -2234,12 +2235,21 @@ class Toolbox:
                     "kept": True,
                     **({"held": True} if hold else {}),
                 }
+            # A fresh run that is held is paused before its first step, as a run that
+            # is taken up held is: the notes go on before anything of it begins.
+            hold = arguments.get("held") is True
             run = self.runs.start_item(
                 UUID(failed["item_id"]),
                 toolchain=toolchain_for(str(failed["project"])).as_dict(),
                 max_rounds=ROUNDS_CEILING,
+                held_by=str(arguments.get("_hold_by") or "supervisor") if hold else None,
             )
-            return {"run": run["id"], "state": run["state"], "rounds": ROUNDS_CEILING}
+            return {
+                "run": run["id"],
+                "state": run["state"],
+                "rounds": ROUNDS_CEILING,
+                **({"held": True} if hold else {}),
+            }
         if name == "pause_project":
             paused = self.projects.pause(
                 str(arguments["project"]),

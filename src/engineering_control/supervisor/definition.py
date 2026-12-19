@@ -713,8 +713,9 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "it made, in the round it was in; after that the item is started again from main. "
         "Use it when the rounds were converging; it waits for the administrator when you "
         "are not sure or the work already ran several times within a day. With held true "
-        "the run is paused as it is taken up: give its next steps their notes first "
-        "(add_run_note), then it is let go on.",
+        "the run is paused as it is taken up, or, started again from main, before its "
+        "first step: give its next steps their notes first (add_run_note), then it is "
+        "let go on.",
         _schema(
             {
                 "run": _RUN,
@@ -722,7 +723,10 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
                 "confidence": _CONFIDENCE,
                 "held": {
                     "type": "boolean",
-                    "description": "Pause the run as it is taken up, to give it notes first.",
+                    "description": (
+                        "Pause the run as it is taken up, or before its first step when "
+                        "it starts again from main, to give it notes first."
+                    ),
                 },
             },
             ("run", "reason", "confidence"),

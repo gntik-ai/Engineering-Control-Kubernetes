@@ -627,10 +627,12 @@ class Runs:
         max_rounds: int | None = None,
         queue_entry: UUID | None = None,
         candidate: str | None = None,
+        held_by: str | None = None,
     ) -> dict[str, Any]:
         """Start work on a backlog item: the run its section's flow says. With
         ``candidate``, the run follows that flow instead, which has to be one that is
-        tried beside the section's own.
+        tried beside the section's own. With ``held_by``, the run is paused from the
+        start, for that one to give it notes first and then let it go on.
 
         Most items are delivered: a run implements what the item asks for, has it reviewed
         and tested, and then waits for the administrator before anything reaches GitHub.
@@ -785,6 +787,15 @@ class Runs:
                 if max_rounds is not None:
                     # More rounds of correction than usual, granted for this run.
                     run.data = {**run.data, "max_rounds": int(max_rounds)}
+            if held_by:
+                # Paused before its first step begins: nothing of it runs until it is
+                # let go on.
+                why = "Started held, to be given its notes first."
+                run.data = {
+                    **run.data,
+                    "pause": {"why": why, "by": held_by[:16], "at": _when(datetime.now(UTC))},
+                }
+                _event(session, run, "paused", detail=why, facts={"by": held_by[:16]})
             session.add(
                 SandboxStep(run_id=run.id, position=1, name=start, state="pending", attempt=0)
             )
