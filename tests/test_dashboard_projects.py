@@ -200,7 +200,7 @@ def test_what_cannot_be_a_project_is_refused(tmp_path: Path) -> None:
         assert _create(client, unexpected="field").status_code == 422
         # What exists already stands in the way.
         assert _create(client, name="falcone").status_code == 409
-        connected = _create(client, repository="GNTIK-AI/Falcone-Charts")
+        connected = _create(client, repository="GNTIK-AI/Falcone")
         assert connected.status_code == 409
         assert "already connected to the project falcone" in connected.json()["detail"]
         # The projects the original system worked on cannot be removed.
@@ -273,5 +273,25 @@ def test_removing_a_project_needs_the_password_again(tmp_path: Path) -> None:
             path, json={"csrf_token": _csrf(client), "current_password": PASSWORD}
         )
         assert blocked.status_code == 429 and "docs" in _names(client)
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_a_separate_deployment_repository_can_become_one_project(tmp_path: Path) -> None:
+    """falcone deploys from falcone-charts; a project may work on falcone-charts itself,
+    once, and the repository list names that project for it."""
+    client, repository = _authenticated_client(tmp_path)
+    try:
+        charts = _create(client, name="falcone-charts", repository="gntik-ai/falcone-charts")
+        assert charts.status_code == 201, charts.text
+        again = _create(client, name="charts-again", repository="GNTIK-AI/Falcone-Charts")
+        assert again.status_code == 409
+        assert "already connected to the project falcone-charts" in again.json()["detail"]
+        connected = repository.projects.connected_repositories()
+        assert connected["gntik-ai/falcone-charts"] == "falcone-charts"
+        assert connected["gntik-ai/falcone"] == "falcone"
+        assert connected["gntik-ai/musematic-deploy"] == "musematic"
+        # A self-contained project's repository stays taken.
+        assert _create(client, name="ui-again", repository="gntik-ai/gntik-ui").status_code == 409
     finally:
         client.__exit__(None, None, None)

@@ -197,9 +197,13 @@ class ProjectRecords:
     def connected_repositories(self) -> dict[str, str]:
         """Lower-cased repository -> the active project it is connected to."""
         connected: dict[str, str] = {}
-        for record in self.active():
+        records = self.active()
+        # A project that works on a repository as its source names it before a project
+        # that only deploys there (a separate deployment repository may be both).
+        for record in records:
+            connected.setdefault(record.deployment_repository.lower(), record.name)
+        for record in records:
             connected[record.source_repository.lower()] = record.name
-            connected[record.deployment_repository.lower()] = record.name
         return connected
 
     def exists(self, name: str) -> bool:
@@ -260,11 +264,14 @@ class ProjectRecords:
                 if taken.archived_at is not None
                 else f"A project with the identifier {name} already exists"
             )
+        # A repository is the source of one project at most. A project's separate
+        # deployment repository (falcone-charts for falcone) may also become the source
+        # of one project, so that runs can deliver changes to it; a self-contained
+        # project's repository is its source and stays taken.
         connected = session.scalar(
             select(ProjectRecord).where(
                 ProjectRecord.archived_at.is_(None),
-                (func.lower(ProjectRecord.source_repository) == repository.lower())
-                | (func.lower(ProjectRecord.deployment_repository) == repository.lower()),
+                func.lower(ProjectRecord.source_repository) == repository.lower(),
             )
         )
         if connected is not None:
