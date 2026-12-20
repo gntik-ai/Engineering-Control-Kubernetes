@@ -19,6 +19,8 @@ from tests.test_model_edits import stage  # noqa: F401 - a fixture
 from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
     _implemented,
     _prepared,
+    _reviewed,
+    _verified,
     world,
 )
 
@@ -229,6 +231,42 @@ async def test_a_run_follows_its_flow_with_what_was_changed_for_it(world: Any) -
     await world.launcher.tick()
     with pytest.raises(Exception, match="The run has ended"):
         amend_run("rounds", None, rounds=2)
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_run_sent_back_goes_back_even_when_the_step_under_way_fails(world: Any) -> None:  # noqa: F811
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    run_id = UUID(run["id"])
+    await world.step("prepare", _prepared())
+    await world.step("implement", _implemented())
+    await world.step("review", _reviewed())
+    # The change is sent back while its scan is under way; the scan finds a credential.
+    log = _verified(0, 0, secrets=23)
+    await world.launcher.tick()
+    assert _pod(world) == "verify"
+    world.fake.finish(log)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "scan"
+    world.runs.amend(run_id, kind="back", step="implement", value={}, by="administrator", why=WHY)
+    world.fake.finish(log)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    after = world.run(run["id"])
+    # It is not ended by the scan: it goes back to implement, as a round, once.
+    assert after["state"] != "failed"
+    assert after["steps"][-2]["outcome"] == "secret_found"
+    assert after["steps"][-1]["name"] == "implement"
+    assert after["steps"][-1]["input"]["round"] == 2 and after["data"]["send_back"] is None
+    # Without a send-back the same scan ends the run, as before.
+    await world.step("implement", _implemented())
+    await world.step("review", _reviewed())
+    await world.step("verify", _verified(0, 0, secrets=23))
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("failed", "secret_found")
     await world.github.aclose()
 
 

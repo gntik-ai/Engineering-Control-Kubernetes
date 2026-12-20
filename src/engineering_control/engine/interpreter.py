@@ -255,6 +255,8 @@ class Engine:
                     detail=f"{concluded.detail} {provide.titles(known)} had been added to "
                     "this run's sandbox before this step.",
                 )
+        if isinstance(concluded, Failed) and (back := self._sent_back(ctx, concluded)):
+            concluded = back
         if isinstance(concluded, Done):
             # How the task ended, in the flow's own words: what a simulation of a changed
             # flow goes by when it is asked how this run would have gone on.
@@ -682,6 +684,8 @@ class Engine:
         except ValueError as error:
             return _failed("unknown", str(error))
         concluded = await MODEL[ctx.node.task].answered(ctx, reply)
+        if isinstance(concluded, Failed) and (back := self._sent_back(ctx, concluded)):
+            concluded = back
         if isinstance(concluded, Done):
             await asyncio.to_thread(self.runs.note_step, item.step_id, {"went": concluded.outcome})
         if isinstance(concluded, Failed):
@@ -815,6 +819,24 @@ class Engine:
                     f"allows ${dollars:,}. No further task is started."
                 )
         return None
+
+    @staticmethod
+    def _sent_back(ctx: Context, failed: Failed) -> Done | None:
+        """A run that was sent back goes back when the step under way has ended, however
+        it ended: a step that fails, such as a scan that finds a credential in the change,
+        does not end the run then, it is routed back like any other outcome. That is what
+        a send-back is for: the step is taken again with the notes it was given."""
+        if ctx.dry:
+            return None
+        sent = ctx.item.run_data.get("send_back")
+        if not isinstance(sent, dict) or ctx.document.node(str(sent.get("to") or "")) is None:
+            return None
+        return Done(
+            outcome=failed.label,
+            label=failed.label,
+            detail=f"{failed.detail} The run was sent back to {sent.get('to')}, and goes there.",
+            output=failed.output,
+        )
 
     async def _route(self, ctx: Context, done: Done) -> Result:
         item, document, node = ctx.item, ctx.document, ctx.node
