@@ -112,8 +112,10 @@ spec:
             limits:
               # The API serves requests alongside the project review workers. At 1Gi it
               # was killed when a heavy page met the workers' first pass after a start
-              # (2 December 2026); the process says in its log what it holds.
-              memory: 1536Mi
+              # (2 December 2026); the process says in its log what it holds. At 1536Mi it
+              # was killed again (20 December 2026, resident 1.2-1.3Gi, largest 1510Mi) while
+              # a new project's first documentation read met slow planning-health pages.
+              memory: 2560Mi
           volumeMounts:
             - name: secrets
               mountPath: /var/run/secrets/engineering-control
