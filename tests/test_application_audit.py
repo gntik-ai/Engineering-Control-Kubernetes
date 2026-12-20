@@ -35,6 +35,12 @@ from tests.test_sandbox_delivery import REPOSITORY, world  # noqa: F401 - ``worl
 from tests.test_sandbox_producers import AUDITED, _by_claude, _checked_out, _codex, _round
 from tests.test_sandbox_runs import NAMESPACE, SANDBOXES
 
+
+def _agent_of(job: dict) -> dict:
+    """The agent's command of a job: a reader's job notes its checkout first."""
+    return next(c for c in job["commands"] if c["name"] == "agent")
+
+
 PROJECT = "falcone-workflow"
 KEY = b"g" * 64
 
@@ -263,7 +269,7 @@ async def test_a_ui_audit_looks_at_the_application_and_proposes_what_is_confirme
     await world.launcher.tick()
     pod = world.fake.only_pod()
     job = world.job()
-    agent = job["commands"][0]
+    agent = _agent_of(job)
     assert agent["env"]["APPLICATION_URL"] == "https://staging.example.com/app"
     assert "tester" not in json.dumps(job) and 'password":' not in json.dumps(job)
     env = {entry["name"]: entry["value"] for entry in pod["spec"]["containers"][0]["env"]}
@@ -296,13 +302,13 @@ async def test_a_ui_audit_looks_at_the_application_and_proposes_what_is_confirme
     await world.launcher.tick()
     pod = world.fake.only_pod()
     job = world.job()
-    assert job["commands"][0]["argv"][0] == "claude"
-    assert job["commands"][0]["env"]["APPLICATION_URL"] == "https://staging.example.com/app"
+    assert _agent_of(job)["argv"][0] == "claude"
+    assert _agent_of(job)["env"]["APPLICATION_URL"] == "https://staging.example.com/app"
     assert (
         "Independently verify candidate findings about the running application"
-        in (job["commands"][0]["stdin"])
+        in (_agent_of(job)["stdin"])
     )
-    assert "The sign-in form accepts an empty password" in job["commands"][0]["stdin"]
+    assert "The sign-in form accepts an empty password" in _agent_of(job)["stdin"]
     env = {entry["name"]: entry["value"] for entry in pod["spec"]["containers"][0]["env"]}
     assert granted(KEY, env["SANDBOX_BROWSER_GRANT"], "staging.example.com")
     world.fake.finish(_by_claude(_round((1, True, True, True, True, None))))

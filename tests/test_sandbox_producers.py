@@ -32,6 +32,11 @@ from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
 from tests.test_sandbox_runs import SANDBOXES
 
 
+def _agent_of(job: dict) -> dict:
+    """The agent's command of a job: a reader's job notes its checkout first."""
+    return next(c for c in job["commands"] if c["name"] == "agent")
+
+
 @pytest.fixture
 def site(world: Any) -> Any:  # noqa: F811 - the fixture of the delivery tests
     """The delivery tests' project, with the flows that produce items assigned and a
@@ -63,7 +68,7 @@ def _by_claude(answer: dict[str, Any]) -> str:
 
 
 def _prompt(site: Any) -> str:
-    return str(site.job()["commands"][0]["stdin"])
+    return str(_agent_of(site.job())["stdin"])
 
 
 # --- an item that is not an issue ---------------------------------------------------------
@@ -232,7 +237,7 @@ async def test_an_audit_proposes_only_the_findings_verified_twice(site: Any) -> 
     pod = site.fake.only_pod()
     assert pod["metadata"]["labels"]["engineering-control/step"] == "audit"
     job = site.job()
-    assert job["commands"][0]["argv"][:2] == ["codex", "exec"]
+    assert _agent_of(job)["argv"][:2] == ["codex", "exec"]
     assert job["commands"][-1]["name"] == "restore"
     assert json.loads(job["files"][0]["content"]) == audit.AUDIT_SCHEMA
     prompt = _prompt(site)
@@ -265,7 +270,7 @@ async def test_an_audit_proposes_only_the_findings_verified_twice(site: Any) -> 
         await site.launcher.tick()
         pod = site.fake.only_pod()
         assert pod["metadata"]["labels"]["engineering-control/step"] == "verify"
-        assert site.job()["commands"][0]["argv"][0] == "claude"
+        assert _agent_of(site.job())["argv"][0] == "claude"
         prompt = _prompt(site)
         assert f"Independent reproduction ordinal: {ordinal}." in prompt
         assert "Finding 1: Expired sessions are accepted" in prompt
@@ -592,7 +597,7 @@ async def test_a_search_proposes_only_what_the_review_approved(site: Any) -> Non
     pod = site.fake.only_pod()
     assert pod["metadata"]["labels"]["engineering-control/step"] == "discover"
     job = site.job()
-    assert job["commands"][0]["argv"][:2] == ["codex", "exec"]
+    assert _agent_of(job)["argv"][:2] == ["codex", "exec"]
     assert json.loads(job["files"][0]["content"]) == discover.DISCOVER_SCHEMA
     prompt = _prompt(site)
     assert "Separate product friction from correctness defects" in prompt
@@ -613,7 +618,7 @@ async def test_a_search_proposes_only_what_the_review_approved(site: Any) -> Non
     await site.launcher.tick()
     pod = site.fake.only_pod()
     assert pod["metadata"]["labels"]["engineering-control/step"] == "review"
-    assert site.job()["commands"][0]["argv"][0] == "claude"
+    assert _agent_of(site.job())["argv"][0] == "claude"
     prompt = _prompt(site)
     assert "Approve one only when it is not a defect or duplicate" in prompt
     assert "Proposal 2: Dark mode" in prompt and "Make it better" not in prompt

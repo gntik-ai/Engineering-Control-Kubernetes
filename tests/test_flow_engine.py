@@ -41,6 +41,11 @@ from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
 from tests.test_sandbox_runs import SANDBOXES
 
 
+def _agent_of(job: dict) -> dict:
+    """The agent's command of a job: a reader's job notes its checkout first."""
+    return next(c for c in job["commands"] if c["name"] == "agent")
+
+
 def _raw(key: str) -> dict[str, Any]:
     return copy.deepcopy(BUILTIN[key].as_dict())
 
@@ -437,13 +442,13 @@ async def test_a_run_follows_the_version_in_force_when_it_started(world: Any) ->
     await world.step("prepare", _prepared())
     await world.launcher.tick()
     job = world.job()
-    assert job["commands"][0]["argv"][0] == "claude", "the flow's order of subscriptions"
+    assert _agent_of(job)["argv"][0] == "claude", "the flow's order of subscriptions"
     # The model and how hard it reasons, as the flow chose them for this subscription.
-    argv = job["commands"][0]["argv"]
+    argv = _agent_of(job)["argv"]
     assert argv[argv.index("--model") + 1] == "opus"
     assert argv[argv.index("--effort") + 1] == "xhigh"
     assert "gpt-6.1-sol" not in argv
-    prompt = job["commands"][0]["stdin"]
+    prompt = _agent_of(job)["stdin"]
     assert prompt.startswith(
         f"You implement issue #11 of {REPOSITORY}. Keep the change as small as it can be."
     )
@@ -462,7 +467,7 @@ async def test_a_run_follows_the_version_in_force_when_it_started(world: Any) ->
 
     # The review goes to the other subscription than the one that implemented.
     await world.launcher.tick()
-    argv = world.job()["commands"][0]["argv"]
+    argv = _agent_of(world.job())["argv"]
     assert argv[0] == "codex"
     # Codex is told before the word that says its prompt comes on standard input.
     assert argv[-1] == "-" and argv[argv.index("-m") + 1] == "gpt-6-astra"

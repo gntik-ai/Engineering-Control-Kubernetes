@@ -1005,6 +1005,29 @@ def touched_files(commands: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {"count": max(int(lines[0]), len(paths)), "paths": paths}
 
 
+# Where a reader's checkout is noted before it starts: the commit, then the branch if any.
+READER_PIN: Final = f"{RUN_DIR}/reader-pin"
+# Noting never stops the reader: without a note the restore does what it did before.
+PIN_CHECKOUT: Final = (
+    'mkdir -p "$(dirname "$PIN")" && '
+    '{ git rev-parse HEAD && { git symbolic-ref -q HEAD || true; }; } > "$PIN" '
+    '|| rm -f "$PIN"'
+)
+# Back to the noted branch at the noted commit, whatever the reader did; without a note,
+# what HEAD holds now, as before.
+RESTORE_CHECKOUT: Final = (
+    "git config core.hooksPath /dev/null; "
+    'if [ -s "$PIN" ]; then '
+    'sha=$(sed -n 1p "$PIN"); ref=$(sed -n 2p "$PIN"); '
+    'if [ -n "$ref" ] && git show-ref -q --verify "$ref"; '
+    'then git checkout -q -f "${ref#refs/heads/}"; '
+    'else git checkout -q -f --detach "$sha"; fi; '
+    'git reset --quiet --hard "$sha"; '
+    "else git reset --quiet --hard HEAD; fi; "
+    "git clean -fdq"
+)
+
+
 def review_job(
     provider: str, generation: int, prompt: str, schema: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -1012,15 +1035,27 @@ def review_job(
     a change, an auditor, a verifier."""
     job = _agent(provider, generation, prompt, schema or CHECKER_SCHEMA)
     # Whatever the reviewer changed while looking is thrown away: what goes on is the
-    # commit it was asked to review.
-    job["commands"].append(
+    # commit it was asked to review. The commit and the branch are noted before it starts,
+    # since a reader may also move the checkout itself (a `git checkout <base> --` to
+    # compare): resetting to wherever HEAD stands then would keep the base, and the tests
+    # and the collection after it would see no change at all.
+    job["commands"] = [
+        {
+            "name": "pin",
+            "argv": ["bash", "-euc", PIN_CHECKOUT],
+            "cwd": REPO,
+            "env": {"PIN": READER_PIN},
+            "timeout": 60,
+        },
+        *job["commands"],
         {
             "name": "restore",
-            "argv": ["bash", "-euc", "git reset --quiet --hard HEAD && git clean -fdq"],
+            "argv": ["bash", "-euc", RESTORE_CHECKOUT],
             "cwd": REPO,
+            "env": {"PIN": READER_PIN},
             "timeout": 120,
-        }
-    )
+        },
+    ]
     return job
 
 

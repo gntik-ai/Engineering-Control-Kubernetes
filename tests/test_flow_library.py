@@ -39,6 +39,11 @@ from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
 from tests.test_sandbox_runs import SANDBOXES
 
 
+def _agent_of(job: dict) -> dict:
+    """The agent's command of a job: a reader's job notes its checkout first."""
+    return next(c for c in job["commands"] if c["name"] == "agent")
+
+
 def _copy(of: str, key: str, name: str, **changes: Any) -> dict[str, Any]:
     raw = copy.deepcopy(BUILTIN[of].as_dict())
     return {**raw, "key": key, "name": name, **changes}
@@ -163,7 +168,7 @@ async def test_a_flow_made_here_runs_for_its_section_like_the_platforms_own(worl
     assert run["data"]["branch"].startswith("engineering-control/issue-11-")
     await world.step("prepare", _prepared())
     await world.launcher.tick()
-    assert world.job()["commands"][0]["stdin"].startswith(
+    assert _agent_of(world.job())["stdin"].startswith(
         f"You implement issue #11 of {REPOSITORY} with great care."
     )
     world.fake.finish(_implemented())
@@ -277,7 +282,7 @@ async def test_code_clean_proposes_what_can_be_taken_out_as_clean_up_items(world
     world.fake.finish(_checked_out())
     await world.launcher.tick()
     await world.launcher.tick()
-    asked = world.job()["commands"][0]["stdin"]
+    asked = _agent_of(world.job())["stdin"]
     assert asked.startswith(f"You look for what can be cleaned up in {REPOSITORY}")
     assert "Give it the lens maintainability" in asked and "maintainability." in asked
     # What the platform fixes is there as in any audit.
@@ -291,7 +296,7 @@ async def test_code_clean_proposes_what_can_be_taken_out_as_clean_up_items(world
     world.fake.finish(_codex({**AUDITED, "findings": [unused]}))
     await world.launcher.tick()
     await world.launcher.tick()
-    assert "Independently check candidate clean-ups" in world.job()["commands"][0]["stdin"]
+    assert "Independently check candidate clean-ups" in _agent_of(world.job())["stdin"]
     world.fake.finish(_by_claude(_round((1, True, True, True, True, None))))
     await world.launcher.tick()
     await world.launcher.tick()

@@ -43,6 +43,12 @@ from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
 from tests.test_suspects import _map
 from tests.test_workbench import _bench_pod, _running, _steps
 
+
+def _agent_of(job: dict) -> dict:
+    """The agent's command of a job: a reader's job notes its checkout first."""
+    return next(c for c in job["commands"] if c["name"] == "agent")
+
+
 DIFF = """diff --git a/src/session.ts b/src/session.ts
 index 1111111..2222222 100644
 --- a/src/session.ts
@@ -365,7 +371,7 @@ async def test_a_plan_goes_back_once_and_a_fix_its_reader_passes_is_weighed(
     # The plan is the maker's: it works on the subscription that wrote the test, reads
     # only, and names a cause.
     job = await _sandbox(stage, "fix_plan", _reviewed(PLAN, provider="chatgpt"))
-    asked = job["commands"][0]["stdin"]
+    asked = _agent_of(job)["stdin"]
     assert "Before anything is changed, find the cause" in asked
     assert "Where the bug most likely is" in asked or "src/session.ts" in asked
     plan = _steps(stage, run["id"])["fix_plan"]
@@ -376,10 +382,10 @@ async def test_a_plan_goes_back_once_and_a_fix_its_reader_passes_is_weighed(
     # A reader of the other subscription does not accept it: it goes back, once, with
     # the objection, before any code is written.
     job = await _sandbox(stage, "plan_read", _reviewed(REJECTED))
-    assert "returns the session without looking at expiresAt" in job["commands"][0]["stdin"]
+    assert "returns the session without looking at expiresAt" in _agent_of(job)["stdin"]
     assert stage.run(run["id"])["data"]["ran"]["plan_read"] == "claude"
     again = await _sandbox(stage, "fix_plan", _reviewed(PLAN, provider="chatgpt"))
-    assert "The expiry is dropped when it is parsed." in again["commands"][0]["stdin"]
+    assert "The expiry is dropped when it is parsed." in _agent_of(again)["stdin"]
     assert stage.run(run["id"])["data"]["fix_plan"]["times"] == 2
     # Not accepted a second time: the fix goes on, with the objection beside the plan.
     await _sandbox(stage, "plan_read", _reviewed(REJECTED))
@@ -419,14 +425,14 @@ async def test_a_plan_goes_back_once_and_a_fix_its_reader_passes_is_weighed(
     job = await _sandbox(stage, "review", _reviewed(invented))
     assert (
         "passage is a passage of the change, copied exactly from the diff"
-        in (job["commands"][0]["stdin"])
+        in (_agent_of(job)["stdin"])
     )
-    assert "Fixed the cookie check." in job["commands"][0]["stdin"]
+    assert "Fixed the cookie check." in _agent_of(job)["stdin"]
     once = [step for step in stage.run(run["id"])["steps"] if step["name"] == "review"]
     assert [(step["state"], step["outcome"]) for step in once][0] == ("succeeded", "unsupported")
     stage.provider.answers = [_decided(0.93, 0.04, "sound")]
     job = await _sandbox(stage, "review", _reviewed(_answers()))
-    assert "the passage you gave for cause is not in the change" in job["commands"][0]["stdin"]
+    assert "the passage you gave for cause is not in the change" in _agent_of(job)["stdin"]
     review = [step for step in stage.run(run["id"])["steps"] if step["name"] == "review"][-1]
     assert (review["outcome"], review["output"]["read"]["unsupported"]) == ("passed", [])
 
@@ -759,7 +765,7 @@ async def test_the_reading_is_tried_on_fixes_that_were_merged(stage: Any) -> Non
         await stage.launcher.tick()
     assert reading is not None and set(reading) == {own, other}
     asked = json.loads(reading[other]["spec"]["containers"][0]["env"][0]["value"])
-    assert f"git diff {PARENT}..HEAD" in asked["commands"][0]["stdin"]
+    assert f"git diff {PARENT}..HEAD" in _agent_of(asked)["stdin"]
     for run, pod in reading.items():
         provider = pod["metadata"]["labels"].get("engineering-control/provider") or (
             stage.run(run)["steps"][-1].get("provider")

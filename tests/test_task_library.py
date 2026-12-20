@@ -35,6 +35,12 @@ from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
     world,
 )
 
+
+def _agent_of(job: dict) -> dict:
+    """The agent's command of a job: a reader's job notes its checkout first."""
+    return next(c for c in job["commands"] if c["name"] == "agent")
+
+
 PLAN = "Say which files have to change and in which order. Do not change anything."
 POLISH = "Add an entry for this change to CHANGELOG.md, under Unreleased."
 LINT = "Check that every new function has a docstring."
@@ -213,7 +219,7 @@ async def test_a_run_goes_through_a_report_a_change_and_a_check_by_instruction(
 
     # The report: an agent that reads, told the instruction, whose changes are discarded.
     job = await _started(world, "plan")
-    prompt = job["commands"][0]["stdin"]
+    prompt = _agent_of(job)["stdin"]
     assert f"set it:\n{PLAN}" in prompt and "Do not change files" in prompt
     assert [command["name"] for command in job["commands"]][-1] == "restore"
     world.fake.finish(_reported("Two files.", "1. src/auth.ts\n2. src/session.ts"))
@@ -227,14 +233,14 @@ async def test_a_run_goes_through_a_report_a_change_and_a_check_by_instruction(
 
     # The implementer is given the report as notes.
     job = await _started(world, "implement")
-    assert "From the task plan:\n1. src/auth.ts" in job["commands"][0]["stdin"]
+    assert "From the task plan:\n1. src/auth.ts" in _agent_of(job)["stdin"]
     world.fake.finish(_changed("src/auth.ts"))
     await world.launcher.tick()
 
     # The change by instruction: on the implementer's subscription, committed like its own.
     job = await _started(world, "polish")
-    assert job["commands"][0]["argv"][0] == "claude", "the subscription that first wrote"
-    prompt = job["commands"][0]["stdin"]
+    assert _agent_of(job)["argv"][0] == "claude", "the subscription that first wrote"
+    prompt = _agent_of(job)["stdin"]
     assert f"set it:\n{POLISH}" in prompt and "git diff" in prompt
     assert "Never change files under .github/" in prompt
     assert [command["name"] for command in job["commands"]][-2:] == ["commit", "touched"]
@@ -246,7 +252,7 @@ async def test_a_run_goes_through_a_report_a_change_and_a_check_by_instruction(
 
     # The check by instruction asks for changes: the implementer is given its findings.
     job = await _started(world, "lint")
-    assert f"set it:\n{LINT}" in job["commands"][0]["stdin"]
+    assert f"set it:\n{LINT}" in _agent_of(job)["stdin"]
     asked = {
         "decision": "REQUEST_CHANGES",
         "summary": "One function has none.",
@@ -255,7 +261,7 @@ async def test_a_run_goes_through_a_report_a_change_and_a_check_by_instruction(
     world.fake.finish(_log([_ran("agent", _claude(asked)), _ran("restore")]))
     await world.launcher.tick()
     job = await _started(world, "implement")
-    assert "[minor] src/auth.ts: No docstring." in job["commands"][0]["stdin"]
+    assert "[minor] src/auth.ts: No docstring." in _agent_of(job)["stdin"]
     assert world.run(run["id"])["steps"][-1]["input"]["round"] == 2
     world.fake.finish(_changed("src/auth.ts", "CHANGELOG.md"))
     await world.launcher.tick()
@@ -264,8 +270,8 @@ async def test_a_run_goes_through_a_report_a_change_and_a_check_by_instruction(
 
     # And then the review every change needs, by the other subscription.
     job = await _started(world, "review")
-    assert job["commands"][0]["argv"][0] == "codex"
-    assert "From the task plan:" in job["commands"][0]["stdin"]
+    assert _agent_of(job)["argv"][0] == "codex"
+    assert "From the task plan:" in _agent_of(job)["stdin"]
     await world.github.aclose()
 
 

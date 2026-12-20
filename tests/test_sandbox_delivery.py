@@ -34,6 +34,12 @@ from engineering_control.sandbox.launcher import Launcher
 from engineering_control.sandbox.runs import Runs
 from tests.test_sandbox_runs import NAMESPACE, SANDBOXES, FakeCluster
 
+
+def _agent_of(job: dict) -> dict:
+    """The agent's command of a job: a reader's job notes its checkout first."""
+    return next(c for c in job["commands"] if c["name"] == "agent")
+
+
 BASE = "a" * 40
 HEAD = "b" * 40
 REPOSITORY = "gntik-ai/falcone-workflow"
@@ -616,9 +622,9 @@ async def test_an_issue_is_delivered_and_published_only_after_the_decision(world
     pod = world.fake.only_pod()
     assert pod["metadata"]["labels"]["engineering-control/account"] == str(claude)
     job = world.job()
-    assert job["commands"][0]["argv"][0] == "claude"
-    assert f"git diff {BASE}..HEAD" in job["commands"][0]["stdin"]
-    assert "Fixed the cookie check." in job["commands"][0]["stdin"]
+    assert _agent_of(job)["argv"][0] == "claude"
+    assert f"git diff {BASE}..HEAD" in _agent_of(job)["stdin"]
+    assert "Fixed the cookie check." in _agent_of(job)["stdin"]
     assert job["commands"][-1]["name"] == "restore"
     world.fake.finish(_reviewed())
     await world.launcher.tick()
@@ -763,10 +769,10 @@ async def test_a_reviewer_who_asks_for_changes_sends_the_work_back_a_limited_num
     for round_number in (1, 2, 3):
         await world.launcher.tick()
         job = world.job()
-        assert job["commands"][0]["argv"][0] == "codex", "the same implementer every round"
+        assert _agent_of(job)["argv"][0] == "codex", "the same implementer every round"
         if round_number > 1:
-            assert "Use seconds." in job["commands"][0]["stdin"]
-            assert "<review>" in job["commands"][0]["stdin"]
+            assert "Use seconds." in _agent_of(job)["stdin"]
+            assert "<review>" in _agent_of(job)["stdin"]
         world.fake.finish(_implemented())
         await world.launcher.tick()
         await world.step("review", _reviewed(asked))
@@ -816,7 +822,7 @@ async def test_tests_that_passed_before_and_fail_after_go_back_and_old_failures_
         True,
     )
     await world.launcher.tick()
-    prompt = world.job()["commands"][0]["stdin"]
+    prompt = _agent_of(world.job())["stdin"]
     assert "<failures>" in prompt and "pnpm run typecheck" in prompt and "boom" in prompt
     world.fake.finish(_implemented())
     await world.launcher.tick()
@@ -870,7 +876,7 @@ async def test_a_refused_subscription_is_recorded_and_the_step_goes_to_another_a
     await world.launcher.tick()
     pod = world.fake.only_pod()
     assert pod["metadata"]["labels"]["engineering-control/account"] == str(claude)
-    assert world.job()["commands"][0]["argv"][0] == "claude"
+    assert _agent_of(world.job())["argv"][0] == "claude"
     world.fake.finish(_implemented("claude"))
     await world.launcher.tick()
     await world.launcher.tick()
@@ -1228,7 +1234,7 @@ async def test_work_is_kept_when_the_implementer_ends_without_its_closing_answer
     # What the repository's own output said about tokens and limits is not about the account.
     assert world.accounts.get(codex)["state"] == "unchecked"
     await world.launcher.tick()
-    prompt = world.job()["commands"][0]["stdin"]
+    prompt = _agent_of(world.job())["stdin"]
     assert "ended without its closing answer" in prompt, "the reviewer is told"
     world.fake.finish(_reviewed())
     await world.launcher.tick()
