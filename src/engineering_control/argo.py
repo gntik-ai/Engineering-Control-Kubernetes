@@ -197,7 +197,10 @@ def own_tags(images: list[str], repository: str | None) -> list[str]:
     its repository."""
     owner = (repository or "").split("/", 1)[0].lower()
     own = [image for image in images if owner and f"/{owner}/" in f"/{image.lower()}"]
-    return sorted({image.rsplit(":", 1)[1] for image in own if ":" in image.rsplit("/", 1)[-1]})
+    # An image pinned by its digest names no version: on 21 December the digest of a
+    # workflow image was read as one, and a merge built for staging was not written there.
+    named = [image.split("@", 1)[0] for image in own]
+    return sorted({image.rsplit(":", 1)[1] for image in named if ":" in image.rsplit("/", 1)[-1]})
 
 
 def commit_of(tags: list[str]) -> str | None:

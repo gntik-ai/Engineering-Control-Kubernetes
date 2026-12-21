@@ -339,6 +339,14 @@ def test_what_argo_cd_would_install_is_read_from_its_manifests() -> None:
     assert argo.own_tags(images, "other/shop") == []
     assert argo.commit_of(["sha-1234567", "sha-7654321"]) is None
     assert argo.commit_of(["1.4.0"]) is None
+    # An image pinned by its digest names no version; a tag beside a digest still does.
+    digest = "sha256:" + "9e" * 32
+    pinned = [
+        *images,
+        f"ghcr.io/example/engine@{digest}",
+        f"ghcr.io/example/ui:sha-7654321@{digest}",
+    ]
+    assert argo.own_tags(pinned, "example/shop") == ["sha-1234567", "sha-7654321"]
     # A part that is not healthy is named with what Argo CD says of it.
     found = application("example")
     found["status"]["resources"] = [
