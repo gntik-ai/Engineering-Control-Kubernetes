@@ -347,3 +347,76 @@ def _feed(world: Any, run_id: UUID) -> list[Any]:  # noqa: F811
                 select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.created_at)
             )
         )
+
+
+def test_a_step_whose_change_is_taken_back_gives_way_to_the_task_in_its_place(world: Any) -> None:  # noqa: F811
+    from datetime import UTC, datetime, timedelta
+
+    from engineering_control.db.models import KeptVolume
+
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    run_id = UUID(run["id"])
+
+    def put(name: str) -> dict[str, Any]:
+        return world.runs.amend(
+            run_id,
+            kind="before",
+            step="install",
+            value={"id": name, "task": "check.tests"},
+            by="supervisor",
+            why=WHY,
+        )
+
+    first = put("extra")
+    second = put("second")
+    # As a take-up leaves a run: the step that was put in is next already.
+    with world.sessions.begin() as session:
+        for step in session.scalars(select(SandboxStep).where(SandboxStep.run_id == run_id)):
+            step.state = "succeeded"
+        session.add(
+            SandboxStep(run_id=run_id, position=2, name="extra", state="pending", attempt=0)
+        )
+    world.runs.take_back_amendment(run_id, UUID(first["id"]))
+    # It would begin a task the flow no longer has; the task in its place is next instead.
+    with world.sessions() as session:
+        pending = [
+            step.name
+            for step in session.scalars(
+                select(SandboxStep).where(
+                    SandboxStep.run_id == run_id, SandboxStep.state == "pending"
+                )
+            )
+        ]
+    assert pending == ["second"]
+
+    # A run that failed at a task whose change was taken back is taken up in its place.
+    with world.sessions.begin() as session:
+        step = session.scalar(
+            select(SandboxStep).where(SandboxStep.run_id == run_id, SandboxStep.state == "pending")
+        )
+        step.state, step.outcome, step.detail = "failed", "not_started", "no task"
+        row = session.get(SandboxRun, run_id)
+        row.state, row.finished_at = "failed", datetime.now(UTC)
+        session.add(
+            KeptVolume(
+                claim=f"kept-{run_id.hex[:12]}",
+                run_id=run_id,
+                kept_until=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+    # Its own change was taken back while it ran, as the supervisor did on a live run.
+    with world.sessions.begin() as session:
+        session.get(SandboxRun, run_id).state = "running"
+    world.runs.take_back_amendment(run_id, UUID(second["id"]))
+    with world.sessions.begin() as session:
+        session.get(SandboxRun, run_id).state = "failed"
+    taken = world.runs.take_up(run_id, by="administrator")
+    assert taken["outcome"] == "taken_up"
+    with world.sessions() as session:
+        last = session.scalar(
+            select(SandboxStep)
+            .where(SandboxStep.run_id == run_id)
+            .order_by(SandboxStep.position.desc())
+            .limit(1)
+        )
+        assert (last.name, last.state, last.provider) == ("install", "pending", None)

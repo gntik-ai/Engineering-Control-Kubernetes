@@ -2451,6 +2451,24 @@ class Runs:
             if pulled is not None and stands["at"] == pulled:
                 # At its pull request: no step is taken again, the platform's task is.
                 begins = None
+            moved = False
+            if begins is not None:
+                # The step failed at a task the run's flow no longer has (the change that
+                # put it in was taken back): it is taken up at the task in its place.
+                started = self._started_with(session, run)
+                if started is not None:
+                    current = amend.apply(
+                        started, [_note_row(row) for row in self._amendments(session, run.id)]
+                    )
+                    if current.node(begins) is None:
+                        instead = self._in_place_of(session, run, started, current, begins)
+                        if instead is None:
+                            raise ProjectConflict(
+                                f"The run failed at {begins}, which its flow no longer has, "
+                                "and no task stands in its place: start the work again."
+                            )
+                        begins, moved = instead, True
+                        stands = {**stands, "at": instead}
             if first and begins is None:
                 raise ProjectInvalid(
                     f"Nothing can be added to a sandbox there: the run stopped at "
@@ -2500,7 +2518,7 @@ class Runs:
                         position=last.position + 1,
                         name=begins,
                         state="pending",
-                        provider=None if first else last.provider,
+                        provider=None if first or moved else last.provider,
                         input={
                             key: value
                             for key, value in (last.input or {}).items()
@@ -2796,6 +2814,42 @@ class Runs:
         )
 
     @staticmethod
+    def _in_place_of(
+        session: Session, run: SandboxRun, started: Document, current: Document, name: str
+    ) -> str | None:
+        """A task the run's flow no longer has, because the change that put it in was taken
+        back: the task that stands where it stood now. What followed it is followed, by
+        every change made to the run, taken back or not, until a task the flow has."""
+        if current.node(name) is not None:
+            return name
+        every = list(
+            session.scalars(
+                select(RunAmendment)
+                .where(
+                    RunAmendment.run_id == run.id,
+                    RunAmendment.kind.in_(amend.DOCUMENT_KINDS),
+                )
+                .order_by(RunAmendment.created_at, RunAmendment.id)
+            )
+        )
+        try:
+            had = amend.apply(started, [_note_row(row) for row in every])
+        except amend.Refused:
+            return None
+        seen: set[str] = set()
+        while current.node(name) is None:
+            node = had.node(name)
+            if node is None or name in seen:
+                return None
+            seen.add(name)
+            following = {found for found in node.next.values() if found}
+            # A task put in for one run leads to one task, however it ends.
+            if len(following) != 1:
+                return None
+            name = following.pop()
+        return name
+
+    @staticmethod
     def _under_way(session: Session, run: SandboxRun) -> tuple[set[str], set[str]]:
         """The tasks of the run that are under way, and the ones that are next already."""
         running: set[str] = set()
@@ -3007,6 +3061,23 @@ class Runs:
                         f"back first ({refused.text})"
                     ) from refused
                 row.taken_back_at = now
+                # A step the change put in that is next already would begin a task the
+                # flow no longer has, and end the run: the task that stands in its place
+                # is next instead.
+                for step in session.scalars(
+                    select(SandboxStep).where(
+                        SandboxStep.run_id == run.id, SandboxStep.state == "pending"
+                    )
+                ):
+                    if after.node(step.name) is not None:
+                        continue
+                    instead = self._in_place_of(session, run, started, after, step.name)
+                    if instead is None:
+                        continue
+                    if instead in running or instead in _pending:
+                        session.delete(step)
+                    else:
+                        step.name, step.provider = instead, None
                 if any(other["kind"] in amend.DOCUMENT_KINDS for other in left):
                     run.data = {**data, "flow_document": after.as_dict()}
                 else:
