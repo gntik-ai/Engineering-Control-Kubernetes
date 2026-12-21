@@ -807,6 +807,24 @@ class Queues:
                     entry.detail = None
                     continue
                 concluded = True
+            # An item that failed here and was then carried through by another run of its
+            # own (taken up again from the inbox) is done, by that run: on 21 December an
+            # item merged that way stood as failed in its queue.
+            for entry in entries:
+                if entry.state != "failed":
+                    continue
+                later = session.scalars(
+                    select(SandboxRun)
+                    .where(
+                        SandboxRun.item_id == entry.item_id,
+                        SandboxRun.state == "succeeded",
+                        SandboxRun.id != entry.run_id,
+                    )
+                    .order_by(SandboxRun.finished_at.desc())
+                ).first()
+                if later is not None and _since(later.finished_at, self._ended_at(session, entry)):
+                    entry.state, entry.run_id = "done", later.id
+                    entry.detail = "Carried through by a later run of its own."
             if queue.state != "running":
                 # A paused queue that holds nothing to go on with has finished: it cannot
                 # be resumed, and standing paused it kept the next queue from being made.

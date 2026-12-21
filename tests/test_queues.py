@@ -461,6 +461,67 @@ def test_failures_looked_at_before_a_resume_do_not_pause_the_queue_again(world: 
     assert ended["state"] == "finished" and ended["pause_reason"] is None
 
 
+def test_an_item_carried_through_by_a_later_run_of_its_own_is_done_in_its_queue(
+    world: Any,
+) -> None:
+    """21 December: an item failed in its queue, was taken up again from the inbox by a run
+    of its own and merged, and still stood as failed in the queue."""
+    queue = world.queue(0, 2)
+    queue_id = UUID(queue["id"])
+    world.queues.start(queue_id)
+    assert world.queues.advance() == 1
+    world.end(0, "failed", "Blocked.")
+    world.queues.pause(queue_id)
+    world.queues.advance()
+    assert dict(world.states(queue["id"]))["Expired cookie"] == "failed"
+    # A run of an item of the queue's that failed, then another of the same item that
+    # ends well afterwards.
+    with world.sessions.begin() as session:
+        failed = session.scalars(
+            select(SandboxRun).where(SandboxRun.item_id == world.items[0])
+        ).one()
+        failed.finished_at = datetime.now(UTC) - timedelta(minutes=5)
+        session.add(
+            SandboxRun(
+                kind="deliver_issue",
+                state="succeeded",
+                title="#11 Expired cookie",
+                cancel_requested=False,
+                data={},
+                item_id=world.items[0],
+                finished_at=datetime.now(UTC),
+            )
+        )
+    world.queues.advance()
+    states = dict(world.states(queue["id"]))
+    assert states["Expired cookie"] == "done" and states["Slow search"] == "waiting"
+    entry = next(e for e in world.queues.get(queue_id)["entries"] if e["title"] == "Expired cookie")
+    assert entry["detail"] == "Carried through by a later run of its own."
+    # A run that ended well before the failure says nothing of it.
+    queue = world.queue(3)
+    other_id = UUID(queue["id"])
+    world.queues.start(other_id)
+    assert world.queues.advance() == 1
+    with world.sessions.begin() as session:
+        session.add(
+            SandboxRun(
+                kind="deliver_issue",
+                state="succeeded",
+                title="#14 Wrong total",
+                cancel_requested=False,
+                data={},
+                item_id=world.items[3],
+                finished_at=datetime.now(UTC) - timedelta(days=1),
+            )
+        )
+    with world.sessions.begin() as session:
+        entry_row = session.query(WorkQueueEntry).filter_by(queue_id=other_id).one()
+        own = session.get(SandboxRun, entry_row.run_id)
+        own.state, own.finished_at = "failed", datetime.now(UTC)
+    world.queues.advance()
+    assert dict(world.states(queue["id"]))["Wrong total"] == "failed"
+
+
 def test_budgets_hold_back_what_the_platform_starts_by_itself(world: Any) -> None:
     listing = world.budgets.listing()
     assert listing["platform"] == {
