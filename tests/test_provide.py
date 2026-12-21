@@ -319,3 +319,26 @@ async def test_tests_that_cannot_reach_a_database_run_again_beside_one(world: An
     ]
     assert after["state"] == "running"
     await world.github.aclose()
+
+
+def test_what_a_step_adds_is_found_by_name_in_its_own_commands() -> None:
+    """21 December: a step's own check ran the image's python3, not the one it had just
+    put in $PROVIDED_BIN."""
+    (own,) = provide.wanted({"commands": ["true"], "title": "a tool"})
+    (command,) = [c for c in provide.job([own])["commands"] if c["name"] == "provide 1.1"]
+    assert command["env"]["PATH"] == f"{provide.BIN}:{provide.IMAGE_PATH}"
+    # Folders given by earlier steps stay on the path, after the step's own.
+    earlier = {
+        "provided": [{**provide.kept(own, step="before"), "path": ["/workspace/.provided/go/bin"]}]
+    }
+    (equipped,) = [
+        c
+        for c in provide.equip(provide.job([own]), earlier)["commands"]
+        if c["name"] == "provide 1.1"
+    ]
+    assert equipped["env"]["PATH"] == (
+        f"{provide.BIN}:/workspace/.provided/go/bin:{provide.IMAGE_PATH}"
+    )
+    # Something the platform adds with no folder of its own keeps the path it had.
+    (redis,) = provide.wanted({"add": "redis"})
+    assert all("PATH" not in c.get("env", {}) for c in provide.job([redis])["commands"])

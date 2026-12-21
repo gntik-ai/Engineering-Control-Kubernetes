@@ -12,10 +12,13 @@ The step is described by the JSON in SANDBOX_JOB, written by the platform:
       "commands": [{"name": "...", "argv": [...], "cwd": "/workspace", "env": {...},
                     "stdin": "...", "timeout": 600, "allow_failure": false,
                     "echo": 2000000,            how much of its output is copied to ours
-                    "quiet": {"seconds": 480}}],
+                    "quiet": {"seconds": 480},
                                                 end a client that says what it does as
                                                 JSON lines once it has printed nothing for
                                                 so long with nothing of its own under way
+                    "answered": {"seconds": 60}}],
+                                                end a client still running so long after
+                                                it printed its closing answer
       "artifacts": [{"name": "bundle", "path": "/workspace/.run/bundle.json",
                      "max_bytes": 3000000}]     a JSON file handed back whole
     }
@@ -117,6 +120,36 @@ class Quiet:
 
     def silent(self):
         return not self.under_way and time.monotonic() - self.seen > self.seconds
+
+
+class Answered:
+    """Watches a client that prints its closing answer as one JSON line: a ``result``
+    event with a ``structured_output``. Once that is printed the step has what it asked
+    for. A client still running ``seconds`` later waits on something of its own, such as
+    a command it left running in the background, and is ended: the answer stands. On 21
+    December a reviewer's client gave its verdict and then sat for half an hour on a test
+    suite it had started in the background."""
+
+    def __init__(self, rule):
+        self.seconds = float(rule["seconds"])
+        self.at = None
+
+    def said(self, line):
+        if self.at is not None or not line.startswith(b"{") or b'"result"' not in line:
+            return
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return
+        if (
+            isinstance(event, dict)
+            and event.get("type") == "result"
+            and isinstance(event.get("structured_output"), dict)
+        ):
+            self.at = time.monotonic()
+
+    def lingers(self):
+        return self.at is not None and time.monotonic() - self.at > self.seconds
 
 
 def _carried(name):
@@ -222,11 +255,19 @@ def run(command, environment):
         return {"name": command["name"], "exit_code": 127, "timed_out": False, "seconds": 0.0,
                 "stdout": "", "stderr": f"could not start: {error}"}
     quiet = Quiet(command["quiet"]) if command.get("quiet") else None
+    answered = Answered(command["answered"]) if command.get("answered") else None
+    listeners = [watch.said for watch in (quiet, answered) if watch is not None]
+
+    def heard(line):
+        for listener in listeners:
+            listener(line)
+
+    watching = bool(listeners)
     echo = command.get("echo", ECHO)
     readers = [
         threading.Thread(
             target=pump,
-            args=(process.stdout, sys.stdout, out, STDOUT_TAIL, echo, quiet.said if quiet else None),
+            args=(process.stdout, sys.stdout, out, STDOUT_TAIL, echo, heard if watching else None),
         ),
         threading.Thread(
             target=pump,
@@ -243,11 +284,12 @@ def run(command, environment):
             pass
     timed_out = False
     silent = None
+    lingered = False
     deadline = started + command.get("timeout", 600)
     while True:
         left = deadline - time.monotonic()
         try:
-            process.wait(timeout=max(0.0, left if quiet is None else min(left, 1.0)))
+            process.wait(timeout=max(0.0, min(left, 1.0) if watching else left))
             break
         except subprocess.TimeoutExpired:
             if time.monotonic() >= deadline:
@@ -263,7 +305,16 @@ def run(command, environment):
                     flush=True,
                 )
                 break
-    if timed_out or silent is not None:
+            if answered is not None and answered.lingers():
+                lingered = True
+                print(
+                    f"sandbox-step: {command['name']} gave its answer and was still running "
+                    f"{int(answered.seconds)} seconds later, and is ended. The answer stands.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                break
+    if timed_out or silent is not None or lingered:
         try:
             os.killpg(process.pid, 15)
             process.wait(timeout=10)
@@ -285,6 +336,8 @@ def run(command, environment):
     }
     if silent is not None:
         result["silent"] = {"seconds": int(quiet.seconds), "ran": silent}
+    if lingered:
+        result["answered"] = {"seconds": int(answered.seconds)}
     return result
 
 

@@ -465,3 +465,57 @@ def test_a_client_ended_for_silence_is_said_so_and_its_work_is_kept() -> None:
         "its client said nothing more for 8 minutes after its last command and was ended"
     )
     assert why_no_answer("chatgpt", [{**ended, "timed_out": True}]) == "it ran out of time"
+
+
+_ANSWERING = """
+import json, sys, time
+structured = {"decision": "APPROVE"} if sys.argv[1] == "yes" else None
+print(json.dumps({"type": "result", "structured_output": structured}), flush=True)
+time.sleep(float(sys.argv[2]))
+"""
+
+
+def _answering(answered: bool, afterwards: float, rule: dict[str, Any] | None) -> dict[str, Any]:
+    command: dict[str, Any] = {
+        "name": "agent",
+        "argv": [sys.executable, "-c", _ANSWERING, "yes" if answered else "no", str(afterwards)],
+        "timeout": 30,
+        "allow_failure": True,
+    }
+    if rule:
+        command["answered"] = rule
+    ran = subprocess.run(  # noqa: S603 - the repository's own step runner
+        [sys.executable, str(STEP)],
+        env={"PATH": "/usr/bin:/bin", "SANDBOX_JOB": json.dumps({"commands": [command]})},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert ran.returncode == 0, ran.stderr
+    line = next(row for row in ran.stdout.splitlines() if row.startswith("::sandbox-result::"))
+    (result,) = json.loads(base64.b64decode(line.removeprefix("::sandbox-result::")))["commands"]
+    return {**result, "said": ran.stderr}
+
+
+def test_a_client_that_lingers_after_its_answer_is_ended_and_its_answer_stands() -> None:
+    """21 December: a reviewer gave its verdict, then its client sat for half an hour on a
+    test suite it had left running in the background."""
+    from engineering_control.sandbox import deliver
+
+    ended = _answering(True, 25, {"seconds": 1})
+    assert ended["answered"] == {"seconds": 1} and not ended["timed_out"]
+    assert ended["seconds"] < 10 and "silent" not in ended
+    assert "gave its answer and was still running 1 seconds later" in ended["said"]
+    assert deliver.agent_answer("claude", [ended]) == {"decision": "APPROVE"}
+    # A client that ends by itself is let be; one that printed no answer is not ended.
+    done = _answering(True, 0.2, {"seconds": 2})
+    assert "answered" not in done and done["exit_code"] == 0
+    waiting = _answering(False, 3, {"seconds": 1})
+    assert "answered" not in waiting and waiting["exit_code"] == 0 and waiting["seconds"] >= 3
+    # Claude's agent carries the rule; Codex's prints no such line and does not.
+    claude = deliver.implement_job("claude", 1, "Do the work.", "A change")
+    (agent,) = [c for c in claude["commands"] if c["name"] == "agent"]
+    assert agent["answered"] == {"seconds": deliver.AGENT_ANSWERED_SECONDS}
+    chatgpt = deliver.implement_job("chatgpt", 1, "Do the work.", "A change")
+    assert all("answered" not in c for c in chatgpt["commands"])

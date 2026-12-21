@@ -732,6 +732,12 @@ def job(entries: list[dict[str, Any]]) -> dict[str, Any]:
     ]
     for number, entry in enumerate(entries, start=1):
         settings = {**TOOLS, **(entry.get("env") or {}), "PROVIDED": ROOT, "PROVIDED_BIN": BIN}
+        # What it adds is found by name in its own commands too, not only from the next
+        # step on: on 21 December a step's own check ran the image's python3, not the one
+        # it had just put in $PROVIDED_BIN, and failed.
+        folders = [str(folder) for folder in entry.get("path") or []]
+        if folders:
+            settings["PATH"] = ":".join([*folders, IMAGE_PATH])
         for index, argv in enumerate(entry.get("commands") or [], start=1):
             commands.append(
                 {
@@ -789,6 +795,21 @@ def environment(data: Any) -> dict[str, str]:
 LOGIN_FILES: Final = (".bash_profile", ".profile")
 
 
+def _folders(path: str) -> list[str]:
+    return [folder for folder in path.removesuffix(IMAGE_PATH).split(":") if folder]
+
+
+def _with(given: dict[str, str], own: dict[str, str]) -> dict[str, str]:
+    """A command's settings over what the run was given: its own stand, and a search path
+    of its own goes first without hiding the folders given before."""
+    merged = {**given, **own}
+    if "PATH" in own and "PATH" in given and own["PATH"].endswith(IMAGE_PATH):
+        first = _folders(own["PATH"])
+        first += [folder for folder in _folders(given["PATH"]) if folder not in first]
+        merged["PATH"] = ":".join([*first, IMAGE_PATH])
+    return merged
+
+
 def equip(job_: dict[str, Any], data: Any) -> dict[str, Any]:
     """The job of a step with what the run was given: a command's own settings stand.
 
@@ -802,7 +823,7 @@ def equip(job_: dict[str, Any], data: Any) -> dict[str, Any]:
     equipped = {
         **job_,
         "commands": [
-            {**command, "env": {**given, **(command.get("env") or {})}}
+            {**command, "env": _with(given, command.get("env") or {})}
             for command in job_.get("commands") or []
         ],
     }

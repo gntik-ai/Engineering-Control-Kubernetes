@@ -32,6 +32,8 @@ from engineering_control.sandbox.workbench import leftovers_source
 
 # How long an agent's client may print nothing, with nothing it started under way.
 AGENT_QUIET_SECONDS: Final = 480
+# How long Claude's client may go on after its closing answer before it is ended.
+AGENT_ANSWERED_SECONDS: Final = 60
 REPO: Final = f"{WORKSPACE}/repo"
 RUN_DIR: Final = f"{WORKSPACE}/.run"
 CACHE: Final = f"{WORKSPACE}/.cache"
@@ -810,6 +812,9 @@ def _agent(provider: str, generation: int, prompt: str, schema: dict[str, Any]) 
                 # An agent that ends badly does not end the step: what it changed is still
                 # committed and what it answered, if anything, is still read.
                 "allow_failure": True,
+                # Its answer given, a client may stay to wait on a command it left running
+                # in the background: on 21 December a reviewer sat half an hour so.
+                "answered": {"seconds": AGENT_ANSWERED_SECONDS},
             }
         ]
         files: list[dict[str, str]] = []
