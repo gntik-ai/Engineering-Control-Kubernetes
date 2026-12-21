@@ -212,6 +212,30 @@ def test_kubectl_is_something_the_platform_adds_checked_against_its_release() ->
     assert keys(said="kubectl get pods answered Forbidden") == []
 
 
+def test_helm_is_something_the_platform_adds_checked_against_its_release() -> None:
+    helm = provide.CATALOGUE["helm"]
+    assert helm.path == ("/workspace/.provided/helm/bin",) and helm.programs == ("helm",)
+    (script,) = helm.commands
+    assert f"https://get.helm.sh/helm-{provide.HELM_VERSION}-linux-$arch.tar.gz" in script[2]
+    # The archive is checked before anything of it is unpacked.
+    checked = script[2].index("sha256sum --check --status")
+    assert checked < script[2].index("tar -xzf")
+    assert all(len(sum_) == 64 for sum_ in provide._HELM_SUMS.values())
+    assert "get.helm.sh" in provide.HOSTS
+    assert set(provide.HOSTS) <= set(Settings.model_fields["sandbox_egress_hosts"].default)
+
+    def keys(**given: str) -> list[str]:
+        return [lack["key"] for lack in provide.lacks(**given)]
+
+    assert keys(shown="bash: line 1: helm: command not found") == ["helm"]
+    # How a repair round of a chart project said it, word for word.
+    assert "helm" in keys(
+        said="17 alpha tests passed, but render verification remains blocked: Helm and "
+        "PyYAML are unavailable, and the proxy rejected the Helm download."
+    )
+    assert keys(said="helm template rendered the chart with two warnings") == []
+
+
 def test_the_administrator_names_the_namespace_of_those_the_installation_offers(
     world: Any,  # noqa: F811
 ) -> None:

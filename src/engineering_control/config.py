@@ -112,6 +112,8 @@ class Settings(BaseSettings):
         # Where kubectl comes from, when a run is given it.
         "dl.k8s.io",
         "cdn.dl.k8s.io",
+        # Where Helm comes from, when a run is given it.
+        "get.helm.sh",
     )
     # The supervisor's tools: the listener of the service that serves them, and where the
     # launcher tells a turn of the supervisor to find it.

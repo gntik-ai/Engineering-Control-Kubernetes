@@ -490,7 +490,7 @@ holds the two subscriptions' hosts (`api.anthropic.com`; `chatgpt.com`, `auth.op
 module registries. It also holds the two hosts Playwright fetches its browsers from
 (`cdn.playwright.dev`, `playwright.download.prss.microsoft.com`), for the step that adds
 a project's browser to a run ("Add to the sandbox"), and `static.rust-lang.org`, where
-the same step fetches rustup and the Rust toolchain for a project written in Rust. For Go that is three hosts: the module proxy, the checksum database,
+the same step fetches rustup and the Rust toolchain for a project written in Rust. `get.helm.sh` is where the same step fetches Helm, for a project whose charts are rendered and linted with it; the archive is checked against its release's sum. For Go that is three hosts: the module proxy, the checksum database,
 and `storage.googleapis.com`, where the module proxy sends a request for a large module
 (without it `go mod download` fails with "Proxy Authentication Required" on such a
 module, as `musematic`'s did). It is a host anything can be stored on, like GitHub's;

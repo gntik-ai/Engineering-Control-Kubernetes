@@ -241,6 +241,36 @@ _KUBECTL_FETCH: Final = (
     "fi\n"
 )
 
+# Helm, onto the run's volume: the archive of a Helm 4 release, checked against the sum
+# that release publishes before anything of it is used, and its one program taken out. A
+# chart is rendered and linted with it here as its project's checks render it.
+_HELM: Final = f"{ROOT}/helm"
+HELM_VERSION: Final = "v4.1.4"
+_HELM_SUMS: Final = {
+    "amd64": "70b2c30a19da4db264dfd68c8a3664e05093a361cefd89572ffb36f8abfa3d09",
+    "arm64": "13d03672be289045d2ff00e4e345d61de1c6f21c1257a45955a30e8ae036d8f1",
+}
+_HELM_FETCH: Final = (
+    "set -eu\n"
+    'case "$(uname -m)" in\n'
+    f"  x86_64) arch=amd64; sum={_HELM_SUMS['amd64']} ;;\n"
+    f"  aarch64) arch=arm64; sum={_HELM_SUMS['arm64']} ;;\n"
+    '  *) echo "Helm is not fetched for $(uname -m)." >&2; exit 3 ;;\n'
+    "esac\n"
+    f"mkdir -p {_HELM}/bin\n"
+    f"if [ ! -x {_HELM}/bin/helm ]; then\n"
+    f"  archive={_HELM}/helm.tar.gz.part\n"
+    "  curl --proto '=https' --tlsv1.2 --silent --show-error --fail --location "
+    '--output "$archive" '
+    f'"https://get.helm.sh/helm-{HELM_VERSION}-linux-$arch.tar.gz"\n'
+    '  echo "$sum  $archive" | sha256sum --check --status\n'
+    f'  tar -xzf "$archive" -C {_HELM} "linux-$arch/helm"\n'
+    f'  mv "{_HELM}/linux-$arch/helm" {_HELM}/bin/helm\n'
+    f'  rm -rf "$archive" "{_HELM}/linux-$arch"\n'
+    "fi\n"
+    f"{_HELM}/bin/helm version\n"
+)
+
 # What a step's /tmp may hold once a run was given more room: a build that keeps its
 # target folder there (Rust's is several gigabytes) passes what a step has otherwise.
 ROOMY: Final = "12Gi"
@@ -415,6 +445,28 @@ CATALOGUE: Final[dict[str, Provision]] = {
             programs=("kubectl",),
         ),
         Provision(
+            "helm",
+            "Helm",
+            f"Helm {HELM_VERSION}, checked against the sum of its release.",
+            f"Added to this sandbox for this run: Helm {HELM_VERSION}. Charts can be "
+            "rendered (helm template), linted and their dependencies built here; do not "
+            "report Helm as missing without having run it.",
+            commands=(("bash", "-c", _HELM_FETCH),),
+            path=(f"{_HELM}/bin",),
+            signs=(
+                r"No such file or directory: '(helm)'",
+                r"\bhelm: (command )?not found",
+                r"/usr/bin/env: ['‘]?helm['’]?: No such file or directory",
+                r"failed to (run|spawn|execute) `?helm`?[^\n]{0,80}No such file or directory",
+            ),
+            said=(
+                r"\bhelm\b[^.;\n]{0,60}\b(unavailable|not available|not installed|"
+                r"not found|is missing)",
+                r"\b(no|without) (installed )?helm\b",
+            ),
+            programs=("helm",),
+        ),
+        Provision(
             "tmp-room",
             "More room for temporary files",
             f"Every later step's /tmp may hold {ROOMY} instead of {TMP}, where the cluster "
@@ -440,6 +492,7 @@ HOSTS: Final = (
     "static.rust-lang.org",
     "dl.k8s.io",
     "cdn.dl.k8s.io",
+    "get.helm.sh",
 )
 
 
