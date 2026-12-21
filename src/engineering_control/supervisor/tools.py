@@ -1482,8 +1482,9 @@ class Toolbox:
                 if not _words(item.get("reason")):
                     raise ProjectInvalid("Each item needs a reason")
                 section = item.get("section")
-                if section == "issues":
-                    brief = item.get("delivery")
+                brief = item.get("delivery")
+                # An issue needs its brief; any other item that has one keeps it, whole.
+                if section == "issues" or brief is not None:
                     delivery_brief(brief if isinstance(brief, dict) else {})
                 if item.get("type") not in (None, "bug", "enhancement"):
                     raise ProjectInvalid("An issue is a bug or an enhancement")
@@ -2157,6 +2158,11 @@ class Toolbox:
                     title=str(item["title"]),
                     section=item.get("section") or None,
                     reason=str(item["reason"]),
+                    description=(
+                        delivery_brief(item["delivery"])
+                        if isinstance(item.get("delivery"), dict)
+                        else None
+                    ),
                 )
                 if made is None:
                     repeated.append(_words(item["title"], 120))

@@ -638,11 +638,18 @@ class BacklogItems:
             return {**serialize(item, record, found), "project_id": str(record.id)}
 
     def propose(
-        self, project: str, *, title: str, section: str | None, reason: str
+        self,
+        project: str,
+        *,
+        title: str,
+        section: str | None,
+        reason: str,
+        description: str | None = None,
     ) -> dict[str, Any] | None:
         """An item the supervisor proposes. It waits, as proposed, for the administrator to
         accept, edit or reject it. None when the project already has an open item of that
-        title: proposing it again would only repeat it."""
+        title: proposing it again would only repeat it. A ``description`` (the delivery
+        brief the supervisor wrote for it) is what its run is asked to deliver."""
         clean = clean_title(title)
         with self.sessions() as session:
             record = self._project(session, project)
@@ -662,6 +669,7 @@ class BacklogItems:
                 project_id=record.id,
                 section_id=found.id if found else None,
                 title=clean,
+                description=description or None,
                 source="manual",
                 state="proposed",
                 proposed_by="supervisor",

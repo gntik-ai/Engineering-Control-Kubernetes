@@ -356,3 +356,29 @@ def test_an_issue_the_supervisor_proposes_keeps_its_type_once_approved(world: An
         )
         untyped = db.get(BacklogItem, ids[plain["title"]])
         assert untyped.execution_type is None and not untyped.type_confirmed
+
+
+def test_an_item_of_another_section_keeps_the_delivery_brief_it_was_proposed_with(
+    world: Any,
+) -> None:
+    """Only the issues section needs a brief, but an item proposed in another section with
+    one is delivered from it: it is its description, not dropped."""
+    turn = post(world)
+    item: dict[str, Any] = {
+        "title": "Prepare the flows proof's fixtures in the seed",
+        "section": "enhancement",
+        "reason": "The chart item stopped for want of them.",
+        "delivery": {key: f"Specific {key} for the flows fixtures" for key in BRIEF},
+    }
+    assert not call(world, turn, "propose_items", {"project": PROJECT, "items": [item]}).error
+    with world.sessions() as db:
+        row = db.scalar(select(BacklogItem).where(BacklogItem.title == item["title"]))
+        assert row.state == "proposed" and "## Post-deployment verification" in row.description
+    # A brief that is not one is refused there too, as for an issue.
+    wrong = {**item, "title": "Another", "delivery": {"summary": "x"}}
+    assert call(world, turn, "propose_items", {"project": PROJECT, "items": [wrong]}).error
+    plain = {"title": "No brief here", "section": "enhancement", "reason": "x"}
+    assert not call(world, turn, "propose_items", {"project": PROJECT, "items": [plain]}).error
+    with world.sessions() as db:
+        row = db.scalar(select(BacklogItem).where(BacklogItem.title == "No brief here"))
+        assert row.description is None

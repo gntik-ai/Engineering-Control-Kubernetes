@@ -416,7 +416,8 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "by you, for the administrator to accept, edit or reject. Give each a section when "
         "one fits (read the project first) and always a reason."
         " For technical issues use section issues, include the full delivery brief and say "
-        "whether it is a bug or an enhancement (type).",
+        "whether it is a bug or an enhancement (type). An item of another section that is "
+        "to be delivered keeps its delivery brief too, as its description.",
         _schema(
             {
                 "project": _PROJECT,
