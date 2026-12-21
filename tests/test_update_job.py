@@ -188,7 +188,7 @@ def test_what_was_written_while_resolving_is_scanned_for_secrets(
     tools.mkdir()
     (tools / "gitleaks").write_text('#!/bin/sh\nfor word in "$@"; do echo "$word"; done\n')
     (tools / "gitleaks").chmod(0o755)
-    command = deliver.secrets_job(onto, whole=True)["commands"][0]
+    command = deliver.secrets_job(onto)["commands"][0]
     done = subprocess.run(  # noqa: S603 - the job's own script
         command["argv"],
         cwd=world.repo,
@@ -210,8 +210,6 @@ def test_what_was_written_while_resolving_is_scanned_for_secrets(
     assert "written-while-resolving" in shown and "value = 5" in shown
     # And nothing of the branch's own: its files are not the change's.
     assert "docs/3.md" not in shown
-    # A change that holds no merge is scanned as ever.
-    assert deliver.secrets_job(onto)["commands"][0]["argv"][0] == "gitleaks"
 
 
 def test_history_is_fetched_further_back_until_the_two_meet(world: World) -> None:
@@ -245,3 +243,55 @@ def test_what_the_sandbox_did_not_say_is_not_read() -> None:
     assert deliver.update_read([{"name": "update", "exit_code": 2, "stdout": ""}]) is None
     said = {"name": "update", "exit_code": 0, "stdout": "state clean\nonto nothing\n"}
     assert deliver.update_read([said]) is None
+
+
+def test_the_scan_reads_what_is_published_and_not_what_was_taken_out_on_the_way(
+    tmp_path: Path,
+) -> None:
+    """The change is published as one commit of its files as they are left: a file
+    written and taken out again in a later commit never leaves the sandbox, and the scan
+    does not stop the change for it. What stays is read."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", **deliver.IDENTITY}
+
+    def run(*arguments: str) -> str:
+        return subprocess.run(  # noqa: S603 - fixed git commands on a test checkout
+            ["git", *arguments],  # noqa: S607
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    run("init", "--quiet")
+    (repo / "README.md").write_text("base\n")
+    run("add", "-A")
+    run("commit", "--quiet", "-m", "base")
+    base = run("rev-parse", "HEAD")
+    (repo / "copied").mkdir()
+    (repo / "copied" / "taken-out.txt").write_text("written-then-taken-out\n")
+    (repo / "kept.txt").write_text("stays-in-the-change\n")
+    run("add", "-A")
+    run("commit", "--quiet", "-m", "with a copy")
+    run("rm", "--quiet", "-r", "copied")
+    run("commit", "--quiet", "-m", "without the copy")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "gitleaks").write_text('#!/bin/sh\nfor word in "$@"; do echo "$word"; done\n')
+    (tools / "gitleaks").chmod(0o755)
+    command = deliver.secrets_job(base)["commands"][0]
+    done = subprocess.run(  # noqa: S603 - the job's own script
+        command["argv"],
+        cwd=repo,
+        env={**env, **command["env"], "PATH": f"{tools}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    asked = done.stdout.split()
+    shown = run("log", "-p", asked[asked.index("--log-opts") + 1])
+    assert "stays-in-the-change" in shown
+    assert "written-then-taken-out" not in shown

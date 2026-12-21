@@ -655,8 +655,8 @@ async def test_an_issue_is_delivered_and_published_only_after_the_decision(world
     assert pod["metadata"]["labels"]["engineering-control/egress"] == "none"
     assert "engineering-control/account" not in pod["metadata"]["labels"]
     (scan,) = world.job()["commands"]
-    assert scan["name"] == "secrets" and scan["argv"][0] == "gitleaks"
-    assert f"{BASE}..HEAD" in scan["argv"]
+    assert scan["name"] == "secrets" and "gitleaks git" in scan["argv"][-1]
+    assert scan["env"]["BASE"] == BASE
     world.fake.finish(_verified())
     await world.launcher.tick()
     scanned = next(s for s in world.run(run["id"])["steps"] if s["name"] == "scan")

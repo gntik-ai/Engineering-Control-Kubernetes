@@ -906,16 +906,14 @@ class RunTests:
 
 
 class ScanSecrets:
-    """Scan what the change added for anything that looks like a credential. One found
+    """Scan what the change publishes for anything that looks like a credential. One found
     ends the run: there is no way on from it."""
 
     async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
         return Plan(
-            # A pull request being brought up to date holds a merge: what an agent wrote
-            # while resolving it is scanned with the rest.
-            deliver.secrets_job(
-                ctx.data["base_sha"], whole=isinstance(ctx.data.get("update"), dict)
-            ),
+            # What is published, as one: a merge's resolution included, a file written
+            # and taken out again on the way not.
+            deliver.secrets_job(ctx.data["base_sha"]),
             egress="none",
             workspace=True,
             deadline_seconds=900,

@@ -732,10 +732,12 @@ def tests_job(commands: tuple[Command, ...], *, after: bool = False) -> dict[str
     return _with_leftovers(_around_tests(listed, after=after) or [dict(_NOTHING)])
 
 
-# A merge is not shown by the log the scan reads: what was written while two sides were
-# brought together would pass unread. So where the checkout holds a merge of the branch,
-# what is scanned is everything it changes on top of that branch, as one commit that
-# exists for the scan alone.
+# What is published is one commit of the files as the change leaves them on top of its
+# base (sandbox-bundle), never the commits made on the way. So what is scanned is that:
+# everything the checkout changes on top of the base, as one commit that exists for the
+# scan alone. A file written and taken out again on the way is not published and is not
+# read; what a merge brought in while two sides were brought together, which the log of
+# the commits would not show, is.
 _SECRETS_OF_THE_WHOLE: Final = (
     'WHOLE=$(git commit-tree "HEAD^{tree}" -p "$BASE" -m "What the change holds") || exit 2; '
     "exec gitleaks git --no-banner --redact=100 --exit-code 23 "
@@ -743,40 +745,21 @@ _SECRETS_OF_THE_WHOLE: Final = (
 )
 
 
-def _secrets(base_sha: str, *, whole: bool = False) -> dict[str, Any]:
-    """The scan of what a change added for anything that looks like a credential. With
-    ``whole``, of everything the checkout changes on top of ``base_sha`` at once, a
-    merge included."""
-    if whole:
-        return {
-            "name": "secrets",
-            "argv": ["bash", "-uc", _SECRETS_OF_THE_WHOLE],
-            "cwd": REPO,
-            "env": {**IDENTITY, "BASE": base_sha},
-            "timeout": 600,
-            "allow_failure": True,
-        }
+def _secrets(base_sha: str) -> dict[str, Any]:
+    """The scan of what the change publishes for anything that looks like a credential:
+    everything the checkout changes on top of ``base_sha`` at once, a merge included."""
     return {
         "name": "secrets",
-        "argv": [
-            "gitleaks",
-            "git",
-            "--no-banner",
-            "--redact=100",
-            "--exit-code",
-            "23",
-            "--log-opts",
-            f"{base_sha}..HEAD",
-            ".",
-        ],
+        "argv": ["bash", "-uc", _SECRETS_OF_THE_WHOLE],
         "cwd": REPO,
+        "env": {**IDENTITY, "BASE": base_sha},
         "timeout": 600,
         "allow_failure": True,
     }
 
 
-def secrets_job(base_sha: str, *, whole: bool = False) -> dict[str, Any]:
-    return {"commands": [_secrets(base_sha, whole=whole)]}
+def secrets_job(base_sha: str) -> dict[str, Any]:
+    return {"commands": [_secrets(base_sha)]}
 
 
 def _agent(provider: str, generation: int, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
