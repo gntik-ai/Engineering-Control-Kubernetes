@@ -675,6 +675,33 @@ async def test_a_version_the_other_writer_finished_meanwhile_is_waited_for(world
 
 
 @pytest.mark.asyncio
+async def test_a_version_something_else_wrote_whole_before_the_platform_is_waited_for(
+    world: Any,
+) -> None:
+    # Read on live on 21 December: Argo CD Image Updater wrote the build's one version to
+    # the file two minutes before the platform came to it, while Argo CD still showed the
+    # one before. The run ended "nothing was written" although the file was right.
+    fake = await _releasing(world)
+    hub = world.hub
+    hub.files[f"{CHARTS}:{FILE}"] = VALUES.replace(BEFORE, AFTER)
+    fake.would = BEFORE
+    hub.workflow_runs = [_built("completed", "success")]
+    run = await _merged(world, _bug_flow())
+    waits = world.run(run["id"])
+    assert waits["state"] == "running" and _deployment(world, run)["stands"] == "pinning"
+    assert (
+        f"fffffff is built. {WHERE} names {AFTER} already, written there by something "
+        f"else; shop-staging would still install {BEFORE}: Argo CD has not read it yet."
+    ) in waits["detail"]
+    assert hub.file_writes == []
+    # Argo CD reads it: staging is synchronized as after any writing.
+    fake.would = AFTER
+    await world.launcher.tick()
+    assert world.run(run["id"])["data"]["deployment"]["stands"] == "syncing"
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
 async def test_a_version_argo_cd_never_reads_is_said_and_not_written_twice(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

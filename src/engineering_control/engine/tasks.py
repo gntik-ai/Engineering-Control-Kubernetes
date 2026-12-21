@@ -3271,6 +3271,16 @@ class Deployed:
                     "there; it is read again.",
                     "pinning",
                 )
+            if now - since < self.PIN_SECONDS and await self._names(github, release, tag):
+                # Something else (Argo CD Image Updater, a workflow of the project) wrote
+                # the build's own version there before the platform came to it: what is
+                # left is for Argo CD to read it.
+                return waiting(
+                    f"{commit[:7]} is built. {file} names {tag} already, written there by "
+                    f"something else; {name} would still install {old}: Argo CD has not "
+                    "read it yet.",
+                    "pinning",
+                )
             return stopped(
                 "not_pinned",
                 f"{commit[:7]} is built and holds the merge. {file} does not name {old}, "
@@ -3289,6 +3299,21 @@ class Deployed:
             f"{places} place{'s' if places != 1 else ''} ({made[:8]}).",
             "pinning",
         )
+
+    @staticmethod
+    async def _names(github: GitHubApp, release: dict[str, Any], tag: str) -> bool:
+        """Whether the file that deploys staging names a version now; not where GitHub
+        could not be asked."""
+        try:
+            holds, _change = await github.file_names(
+                str(release.get("repository")),
+                branch=str(release.get("branch")),
+                path=str(release.get("file")),
+                text=tag,
+            )
+        except GitHubAppError:
+            return False
+        return holds
 
     async def _replaced(
         self,
