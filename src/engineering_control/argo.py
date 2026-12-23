@@ -160,6 +160,11 @@ class ArgoCD:
         manifests = found.get("manifests") if isinstance(found, dict) else None
         return images_of(manifests if isinstance(manifests, list) else [])
 
+    async def tree(self, name: str) -> dict[str, Any]:
+        """Every part of the application that lives in the cluster, with its pods."""
+        found = await self._ask("GET", name, "/resource-tree")
+        return found if isinstance(found, dict) else {}
+
     async def sync(self, name: str) -> None:
         """Ask Argo CD to synchronize the application to what its repository says.
         Nothing is pruned or forced; how it synchronizes stays as the application says."""
@@ -190,6 +195,21 @@ def images_of(manifests: list[Any]) -> list[str]:
                 continue
         walk(manifest)
     return sorted(found)
+
+
+def of_jobs(tree: dict[str, Any]) -> set[str]:
+    """The images that only pods of Jobs carry. A Job does one thing and ends, and its
+    pod stays with the version it ran: on 23 December the pod of a proof that had ended
+    kept a staging "changing over" for good, and nothing merged after it was built."""
+    jobs: set[str] = set()
+    others: set[str] = set()
+    for node in tree.get("nodes") or []:
+        if not isinstance(node, dict) or node.get("kind") != "Pod":
+            continue
+        parents = node.get("parentRefs") or []
+        owned = any(isinstance(ref, dict) and ref.get("kind") == "Job" for ref in parents)
+        (jobs if owned else others).update(str(image) for image in node.get("images") or [])
+    return jobs - others
 
 
 def own_tags(images: list[str], repository: str | None) -> list[str]:
@@ -223,10 +243,15 @@ def _part(part: dict[str, Any]) -> str:
     return " ".join(f"{part.get('kind')}/{part.get('name')}: {said}".split())[:300]
 
 
-def installed(application: dict[str, Any], repository: str | None = None) -> dict[str, Any]:
+def installed(
+    application: dict[str, Any],
+    repository: str | None = None,
+    tree: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """What an application of Argo CD says is installed. ``repository`` is the project's
     own (``owner/name``): images of its owner are the project's, and their tag is the
-    version that runs."""
+    version that runs. With its ``tree``, what only a Job carries is left out: no Job is
+    what an environment runs."""
     spec = application.get("spec") or {}
     status = application.get("status") or {}
     sources = spec.get("sources") or ([spec["source"]] if spec.get("source") else [])
@@ -234,7 +259,8 @@ def installed(application: dict[str, Any], repository: str | None = None) -> dic
     revisions = sync.get("revisions") or ([sync["revision"]] if sync.get("revision") else [])
     operation = status.get("operationState") or {}
     summary = status.get("summary") or {}
-    images = sorted({str(image) for image in summary.get("images") or [] if image})
+    ended = of_jobs(tree or {})
+    images = sorted({str(i) for i in summary.get("images") or [] if i and str(i) not in ended})
     owner = (repository or "").split("/", 1)[0].lower()
     own = [image for image in images if owner and f"/{owner}/" in f"/{image.lower()}"]
     tags = own_tags(images, repository)

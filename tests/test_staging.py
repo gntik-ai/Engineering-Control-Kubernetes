@@ -77,6 +77,8 @@ class Argo:
         self.expired = False
         self.calls: list[str] = []
         self.tokens = 0
+        self.more: list[str] = []
+        self.pods: list[dict[str, Any]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(f"{request.method} {request.url.path}")
@@ -90,9 +92,13 @@ class Argo:
         if request.headers["Authorization"] != f"Bearer session-{self.tokens}" or self.expired:
             self.expired = False
             return httpx.Response(401, json={"error": "token is expired"})
+        if self.pods and request.url.path == "/api/v1/applications/shop-staging/resource-tree":
+            return httpx.Response(200, json={"nodes": self.pods})
         if self.gone or request.url.path != "/api/v1/applications/shop-staging":
             return httpx.Response(403, json={"error": "permission denied"})
-        return httpx.Response(200, json=application(self.owner, self.tag))
+        answer = application(self.owner, self.tag)
+        answer["status"]["summary"]["images"] += self.more
+        return httpx.Response(200, json=answer)
 
 
 def ready(tmp_path: Path) -> tuple[Any, Any, Argo]:
@@ -147,6 +153,40 @@ def test_what_argo_cd_says_is_read_into_what_is_installed() -> None:
     assert other["version"] is None and other["tags"] == ["1.4.0", "sha-eabbbb0"]
     assert argo.installed(application("example", "v2"), "example/shop")["commit"] is None
     assert argo.installed({"spec": {}}, None)["images"] == []
+
+
+def test_the_version_an_ended_job_ran_is_not_what_staging_runs(tmp_path: Path) -> None:
+    client, repo, fake = ready(tmp_path)
+    assert connect(client).status_code == 200
+    token = client.get("/api/dashboard/session").json()["csrf_token"]
+    named = client.post(
+        f"/api/dashboard/projects/{P}/staging",
+        json={"csrf_token": token, "application": "shop-staging"},
+    )
+    assert named.status_code == 200, named.text
+    api, old = (
+        f"ghcr.io/{fake.owner}/shop-api:sha-eabbbb0",
+        f"ghcr.io/{fake.owner}/proof:sha-0ddba11",
+    )
+
+    def pod(owner: str, *images: str) -> dict[str, Any]:
+        return {"kind": "Pod", "parentRefs": [{"kind": owner, "name": "x"}], "images": [*images]}
+
+    # A proof that ended left its pod, with the version it ran.
+    fake.more = [old]
+    fake.pods = [pod("ReplicaSet", api), pod("Job", old), {"kind": "Service"}]
+    found = asyncio.run(repo.staging.read(P))
+    assert (found["version"], found["commit"]) == ("sha-eabbbb0", "eabbbb0")
+    assert old not in found["images"]
+    # A service that carries it too is changing over, and so is what the tree cannot tell.
+    fake.pods[0]["images"].append(old)
+    assert asyncio.run(repo.staging.read(P))["tags"] == ["sha-0ddba11", "sha-eabbbb0"]
+    fake.pods = []
+    assert asyncio.run(repo.staging.read(P))["tags"] == ["sha-0ddba11", "sha-eabbbb0"]
+    # With one version nothing more is asked.
+    fake.more, fake.calls = [], []
+    assert asyncio.run(repo.staging.read(P))["version"] == "sha-eabbbb0"
+    assert not [call for call in fake.calls if call.endswith("/resource-tree")]
 
 
 def test_the_sign_in_is_sealed_and_staging_is_read_not_typed(tmp_path: Path) -> None:

@@ -170,7 +170,7 @@ Done when: for the first project, the console shows what is installed on staging
 **Set on live on the administrator's word (1 December 2026), and read back.**
 
 - Argo CD is connected at `https://argocd.musematic.ai` with the account they named; the password is sealed in the database.
-- Falcone's staging is the application `falcone-staging`. Read from it: the project's own images (control plane, its executor, the web console, the workflow worker) at `sha-eabbbb0`, which names commit `eabbbb0` of `gntik-ai/falcone`; deployed from `gntik-ai/falcone-charts`, `charts/in-falcone`, at `a7f1d7b1`, into `in-falcone-staging`; synchronized 20 November, Synced and Healthy; 20 images run in all; Argo CD synchronizes it when it is told to.
+- Falcone's staging is the application `falcone-staging`. Read from it: the project's own images (control plane, its executor, the web console, the workflow worker) at `sha-eabbbb0`, which names commit `eabbbb0` of `gntik-ai/falcone`; deployed from `gntik-ai/falcone-charts`, `charts/in-falcone`, at `a7f1d7b1`, into `in-falcone-staging`; synchronized 20 November, Synced and Healthy; 20 images run in all; Argo CD synchronizes it when it is told to. What only a Job's pod carries is left out of the version that runs: such a pod stays, with its version, after the Job ended.
 - Falcone's application is `https://baas.musematic.ai/` with the hosts `api.`, `iam.` and `realtime.baas.musematic.ai`, taken from what Argo CD names. All four have a public address, which is what the sandboxes' proxy opens tunnels to. The test user they gave is stored as the application's test identity, in the cluster.
 
 **Q2, second part, as built (1 December 2026): whether the bug shows on staging.**

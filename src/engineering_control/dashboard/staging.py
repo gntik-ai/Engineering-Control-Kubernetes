@@ -414,9 +414,15 @@ class Staging:
         found: dict[str, Any] | None = None
         try:
             client = self._client()
-            found = argo.installed(
-                await client.application(application, refresh=target), repository
-            )
+            answered = await client.application(application, refresh=target)
+            found = argo.installed(answered, repository)
+            if len(found["tags"]) > 1:
+                # Several versions: some may be a Job's that ended, which runs nothing.
+                try:
+                    tree = await client.tree(application)
+                except ArgoError:
+                    tree = {}
+                found = argo.installed(answered, repository, tree)
             if target:
                 tags = argo.own_tags(await client.target(application), repository)
                 found["target"] = {"tags": tags, "commit": argo.commit_of(tags)}
