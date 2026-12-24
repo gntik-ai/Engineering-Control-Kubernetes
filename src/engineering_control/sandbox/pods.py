@@ -488,10 +488,14 @@ def bench_pod(
 
 def job_environment(job: dict[str, Any]) -> list[dict[str, str]]:
     """The variables that give the runner its job: the job itself while it fits in one,
-    else the job compressed, in parts that each fit, and how many parts there are."""
+    else the job compressed, in parts that each fit, and how many parts there are.
+
+    The cluster reads `$(NAME)` in a variable as another variable and `$$` as one `$`.
+    A job holds text of every kind (a prompt, a script), so each `$` is written twice and
+    the step is given the text as it was written."""
     written = json.dumps(job, separators=(",", ":"), sort_keys=True)
     if len(written.encode()) <= JOB_PART:
-        return [{"name": "SANDBOX_JOB", "value": written}]
+        return [{"name": "SANDBOX_JOB", "value": written.replace("$", "$$")}]
     packed = base64.b64encode(gzip.compress(written.encode(), mtime=0)).decode()
     parts = [packed[at : at + JOB_PART] for at in range(0, len(packed), JOB_PART)]
     return [

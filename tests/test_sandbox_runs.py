@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -793,3 +794,16 @@ def test_a_job_too_long_for_one_variable_is_given_in_parts_the_runner_joins(
     assert runner.read_job() == job
     # A short job stays as it always was.
     assert [v["name"] for v in pods.job_environment({"commands": []})] == ["SANDBOX_JOB"]
+
+
+def test_a_job_reaches_its_step_with_its_dollar_signs_as_they_were_written() -> None:
+    """The cluster makes one `$` of `$$` and puts a variable for `$(NAME)`; on 24 December
+    the supervisor's own text about a flow's `$${` lost a sign that way."""
+
+    def as_the_cluster_reads_it(value: str) -> str:
+        return re.sub(r"\$(\$|\(HOME\))", lambda m: "$" if m[1] == "$" else "/root", value)
+
+    text = "write $${ for ${, echo $$ and $(HOME), and $$(HOME) costs $5"
+    job = {"commands": [{"name": "agent", "argv": ["codex"], "stdin": text}]}
+    [given] = pods.job_environment(job)
+    assert json.loads(as_the_cluster_reads_it(given["value"])) == job
