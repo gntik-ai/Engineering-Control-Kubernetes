@@ -177,12 +177,16 @@ def test_a_heavy_call_waits_its_turn_and_a_light_one_does_not(
     try:
         working: list[int] = []
         now = 0
+        at_work, let_go = threading.Event(), threading.Event()
 
         def slow(self: Any, name: str, *, fresh: bool = True) -> dict[str, Any]:
             nonlocal now
             now += 1
             working.append(now)
-            time.sleep(0.4)
+            at_work.set()
+            # At work until the light call was answered, however busy the machine is.
+            assert let_go.wait(30)
+            time.sleep(0.2)
             now -= 1
             return {"project": name, "rows": [], "counts": {}, "planned": False, "lately": {}}
 
@@ -193,18 +197,20 @@ def test_a_heavy_call_waits_its_turn_and_a_light_one_does_not(
             threading.Thread(target=lambda: results.append(client.get(heavy).status_code))
             for _ in range(3)
         ]
-        started = time.monotonic()
         for caller in callers:
             caller.start()
-        time.sleep(0.1)
-        # A light call meanwhile is answered at once.
-        light = time.monotonic()
-        assert client.get("/api/dashboard/projects/falcone/bugs/numbers").status_code == 200
-        assert time.monotonic() - light < 0.4
+        assert at_work.wait(30)
+        # A light call meanwhile is answered, while the first heavy one is at work and
+        # the others wait.
+        try:
+            assert client.get("/api/dashboard/projects/falcone/bugs/numbers").status_code == 200
+            assert results == [] and working == [1]
+        finally:
+            let_go.set()
         for caller in callers:
             caller.join()
         assert results == [200, 200, 200]
         # One at a time: never two side by side, and the three took their turns.
-        assert max(working) == 1 and time.monotonic() - started >= 1.1
+        assert working == [1, 1, 1]
     finally:
         client.close()
