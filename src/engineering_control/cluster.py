@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import re
 import ssl
+import time
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,10 @@ from engineering_control.secret_files import read_mounted_secret
 
 LOG = structlog.get_logger(__name__)
 REQUEST_SECONDS = 10.0
+# How long a volume that was there is taken to be there still: longer than the cluster needs
+# to correct what it counts against a quota (five minutes), and short enough that one that
+# was deleted by hand is made again.
+CLAIM_SECONDS = 600.0
 # A DNS label, as Kubernetes wants for a namespace and for the names used here.
 NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 MAX_TOKEN_BYTES = 8192
@@ -55,6 +60,8 @@ class Cluster:
             raise ValueError("the sandbox namespace is not a valid name")
         self.namespace = namespace
         self._token_file = token_file
+        # The volumes known to be there: the platform may create and delete one, not read it.
+        self._claims: dict[str, float] = {}
         verify: ssl.SSLContext | bool = True
         if transport is None:
             if ca_file is None:
@@ -217,9 +224,19 @@ class Cluster:
         return response.text
 
     async def create_claim(self, manifest: dict[str, Any]) -> None:
+        """The volume, made unless it is there. The cluster counts a volume against the
+        namespace's quota before it finds that the name is taken, and corrects the count
+        only every few minutes: asked again at every attempt to start a step, nine volumes
+        were counted as forty on 24 December, and no step could start."""
+        name = str(manifest["metadata"]["name"])
+        seen = self._claims.get(name)
+        if seen is not None and time.monotonic() - seen < CLAIM_SECONDS:
+            return
         await self._create("persistentvolumeclaims", "the volume", manifest)
+        self._claims[name] = time.monotonic()
 
     async def delete_claim(self, name: str) -> None:
+        self._claims.pop(name, None)
         await self._delete("persistentvolumeclaims", "the volume", name, 0)
 
 

@@ -807,3 +807,40 @@ def test_a_job_reaches_its_step_with_its_dollar_signs_as_they_were_written() -> 
     job = {"commands": [{"name": "agent", "argv": ["codex"], "stdin": text}]}
     [given] = pods.job_environment(job)
     assert json.loads(as_the_cluster_reads_it(given["value"])) == job
+
+
+@pytest.mark.asyncio
+async def test_a_volume_that_is_there_is_not_asked_for_again_at_every_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On 24 December nine volumes were counted as forty: the cluster counts a request
+    against the quota before it sees that the name is taken."""
+    asked: list[str] = []
+
+    def cluster_api(request: httpx.Request) -> httpx.Response:
+        asked.append(request.method)
+        status = {"POST": 409 if asked.count("POST") > 1 else 201}.get(request.method, 200)
+        return httpx.Response(status, json={})
+
+    token = tmp_path / "token"
+    token.write_text("cluster-identity-" + "t" * 40)
+    token.chmod(0o600)
+    cluster = Cluster(
+        server="https://kubernetes.default.svc",
+        namespace=NAMESPACE,
+        token_file=token,
+        ca_file=None,
+        transport=httpx.MockTransport(cluster_api),
+    )
+    volume = pods.claim("run-one", namespace=NAMESPACE, gibibytes=10, labels={})
+    for _ in range(40):
+        await cluster.create_claim(volume)
+    assert asked == ["POST"]
+    # One that was let go is made again, and so is one that has not been asked for in a while.
+    await cluster.delete_claim("run-one")
+    await cluster.create_claim(volume)
+    assert asked == ["POST", "DELETE", "POST"]
+    monkeypatch.setattr("engineering_control.cluster.CLAIM_SECONDS", 0.0)
+    await cluster.create_claim(volume)
+    assert asked[-1] == "POST" and len(asked) == 4
+    await cluster.aclose()
