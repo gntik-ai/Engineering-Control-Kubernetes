@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -984,7 +984,13 @@ def _ordered(db: Session, line: list[ModelCall], account: ProviderAccount) -> li
     return [*back, *front, *by_class]
 
 
-def first_in_line(db: Session, step: SandboxStep, account: ProviderAccount, accepts: Any) -> bool:
+def first_in_line(
+    db: Session,
+    step: SandboxStep,
+    account: ProviderAccount,
+    accepts: Any,
+    aside: Collection[UUID] = (),
+) -> bool:
     """Whether an account that has room goes to this step's call: whether it is the
     call whose turn it is (see ``_ordered``), among those that wait and would take the
     account. ``accepts`` says of another step whether it would. A call nobody asks for
@@ -992,7 +998,8 @@ def first_in_line(db: Session, step: SandboxStep, account: ProviderAccount, acce
     model has a lane of its own that is full, which waits for that lane and keeps
     nobody else from the account, nor one whose model the account refuses for a while
     (17 December: calls that would have been answered waited behind reviews held for a
-    model the subscription refused until the next day)."""
+    model the subscription refused until the next day), nor one of the steps ``aside``,
+    whose sandbox the cluster has no room for now."""
     mine = db.scalar(
         select(ModelCall).where(ModelCall.step_id == step.id, ModelCall.state == "waiting")
     )
@@ -1023,7 +1030,7 @@ def first_in_line(db: Session, step: SandboxStep, account: ProviderAccount, acce
                 SandboxStep.state == "pending",
             )
         ).all()
-        if accepts(other) and not full(ticket)
+        if other.id not in aside and accepts(other) and not full(ticket)
     ]
     order = _ordered(db, line, account)
     return bool(order) and order[0].id == mine.id

@@ -19,9 +19,10 @@ from engineering_control.cluster import Cluster
 from engineering_control.dashboard.accounts import Accounts
 from engineering_control.dashboard.project_records import ProjectConflict, ProjectInvalid
 from engineering_control.db.base import Base
-from engineering_control.db.models import ProviderAccount, SandboxStep
+from engineering_control.db.models import ProviderAccount, SandboxRun, SandboxStep
 from engineering_control.models import calls
 from engineering_control.sandbox import deliver, pods, steps
+from engineering_control.sandbox.flows import Plan
 from engineering_control.sandbox.launcher import Launcher, pod_progress
 from engineering_control.sandbox.runs import Runs
 
@@ -51,6 +52,10 @@ def _command(**fields: Any) -> dict[str, Any]:
     }
 
 
+def _processors(pod: dict[str, Any]) -> int:
+    return int(pod["spec"]["containers"][0]["resources"]["limits"]["cpu"])
+
+
 class FakeCluster:
     """Pods and volume claims of the sandbox namespace, as the launcher sees them."""
 
@@ -60,6 +65,7 @@ class FakeCluster:
         self.claims: dict[str, dict[str, Any]] = {}
         self.deleted: list[str] = []
         self.refuse: int | None = None
+        self.processors: int | None = None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if self.refuse is not None:
@@ -72,6 +78,12 @@ class FakeCluster:
             name = body["metadata"]["name"]
             if name in store:
                 return httpx.Response(409, json={})
+            if kind == "pods" and self.processors is not None:
+                asked = [_processors(pod) for pod in (*self.pods.values(), body)]
+                if sum(asked) > self.processors:
+                    said = f'pods "{name}" is forbidden: exceeded quota: sandboxes, requested: '
+                    said += f"limits.cpu={asked[-1]}, limited: limits.cpu={self.processors}"
+                    return httpx.Response(403, json={"message": said})
             store[name] = {**body, "status": {"phase": "Pending"}}
             return httpx.Response(201, json={})
         if rest.endswith("/log"):
@@ -636,6 +648,93 @@ async def test_no_more_steps_run_at_once_than_the_launcher_allows(world: Any) ->
     await world.launcher.tick()
     assert world.runs.get(UUID(runs[2]["id"]))["state"] == "running"
     assert len(world.fake.pods) == 2
+
+
+class Sized:
+    """A flow whose steps need as many processors as their input says."""
+
+    async def plan(self, item: Any, lease: Any) -> Plan:
+        return Plan({"commands": []}, cpu=item.input["cpu"])
+
+
+def _sized(world: Any, cpu: str, account: UUID | None = None) -> UUID:
+    with world.sessions.begin() as session:
+        run = SandboxRun(kind="sized", state="running", title=cpu, cancel_requested=False, data={})
+        session.add(run)
+        session.flush()
+        step = SandboxStep(
+            run_id=run.id,
+            position=1,
+            name="agent",
+            state="pending",
+            provider="chatgpt",
+            account_id=account,
+            attempt=0,
+            input={"cpu": cpu},
+        )
+        session.add(step)
+        session.flush()
+        return step.id
+
+
+def _step(world: Any, step_id: UUID) -> SandboxStep:
+    with world.sessions() as session:
+        found = session.get(SandboxStep, step_id)
+        assert found is not None
+        return found
+
+
+@pytest.mark.asyncio
+async def test_a_step_the_cluster_has_no_room_for_lets_a_smaller_one_pass(world: Any) -> None:
+    world.launcher.flows["sized"] = Sized()
+    world.account("Codex one", "chatgpt", max_concurrent=1)
+    world.fake.processors = 3
+    large, small, later = (_sized(world, cpu) for cpu in ("4", "2", "2"))
+    await world.launcher.tick()
+    # The large one does not fit: it says so and holds no account, and the small one works.
+    assert "exceeded quota" in (_step(world, large).detail or "")
+    await world.launcher.tick()
+    assert _step(world, large).state == "pending" and _step(world, large).account_id is None
+    assert _step(world, small).state == "running"
+    assert _step(world, later).state == "pending", "the account takes one at a time"
+    # As soon as there is room the large one starts, before a small one that came later.
+    world.fake.processors = 4
+    world.fake.pods.clear()
+    world.runs.step_finished(small, state="succeeded", outcome="ok", detail=None)
+    await world.launcher.tick()
+    assert _step(world, large).state == "running"
+    assert _step(world, later).state == "pending"
+
+
+@pytest.mark.asyncio
+async def test_small_steps_do_not_hold_a_large_one_up_for_ever(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.launcher.flows["sized"] = Sized()
+    world.account("Codex one", "chatgpt", max_concurrent=1)
+    world.fake.processors = 3
+    large = _sized(world, "4")
+    await world.launcher.tick()
+    monkeypatch.setattr("engineering_control.sandbox.runs.ROOM_PATIENCE", timedelta(0))
+    small = _sized(world, "2")
+    for _ in range(3):
+        await world.launcher.tick()
+    # It has waited long enough: it keeps the account, and starts when there is room.
+    assert _step(world, large).account_id is not None
+    assert _step(world, small).state == "pending" and not world.fake.pods
+    world.fake.processors = 4
+    await world.launcher.tick()
+    assert _step(world, large).state == "running"
+
+
+@pytest.mark.asyncio
+async def test_a_step_that_names_its_account_still_does_when_it_does_not_fit(world: Any) -> None:
+    world.launcher.flows["sized"] = Sized()
+    account = world.account("Codex one", "chatgpt")
+    world.fake.processors = 1
+    named = _sized(world, "2", account)
+    await world.launcher.tick()
+    assert _step(world, named).state == "pending" and _step(world, named).account_id == account
 
 
 def test_an_account_is_leased_only_while_it_is_free_signed_in_and_not_paused(world: Any) -> None:

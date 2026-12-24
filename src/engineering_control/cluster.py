@@ -46,6 +46,10 @@ class ClusterError(RuntimeError):
     """Something the administrator can read; never a token or a response body."""
 
 
+class NoRoom(ClusterError):
+    """The namespace's quota has no room for the sandbox now; a smaller one may fit."""
+
+
 class Cluster:
     def __init__(
         self,
@@ -170,7 +174,9 @@ class Cluster:
         response = await self._request("POST", self._path(kind), manifest)
         # 409: it is already there, which is what a repeated attempt wants.
         if response.status_code not in (200, 201, 202, 409):
-            raise ClusterError(_refusal(f"create {what}", response.status_code, response))
+            said = _refusal(f"create {what}", response.status_code, response)
+            full = response.status_code == 403 and "exceeded quota" in said
+            raise NoRoom(said) if full else ClusterError(said)
 
     async def _read(self, kind: str, what: str, name: str) -> dict[str, Any] | None:
         _valid(name)

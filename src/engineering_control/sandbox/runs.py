@@ -102,6 +102,9 @@ NOT_TAKEN_UP: Final = {
 # its pull request, and how often it takes the run up by itself before it asks.
 LEFT_LOOKED_FOR: Final = timedelta(days=14)
 LEFT_TIMES: Final = 2
+# How long a step the cluster has no room for lets smaller ones pass, before it keeps the
+# account it is given until it starts.
+ROOM_PATIENCE: Final = timedelta(minutes=10)
 # What a step's input holds of how the step went: not what the step is given again.
 OF_ITS_GOING: Final = ("went", "prompt", "model", "notes", "chose")
 # The most closed bugs one measurement of the reading of a fix is made on: each is two
@@ -469,6 +472,8 @@ def _note_row(note: RunAmendment) -> dict[str, Any]:
 class Runs:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self.sessions = sessions
+        # Steps the cluster has no room for, and since when. Kept by the launcher alone.
+        self._no_room: dict[UUID, datetime] = {}
 
     # --- the console ---------------------------------------------------------------------
 
@@ -1730,6 +1735,7 @@ class Runs:
                         found.provider in _accounts_of(other)
                         and other.account_id in (None, found.id)
                     ),
+                    self._aside(now),
                 ):
                     continue
                 # Its turn: its call takes what it holds of the project's review tokens
@@ -1770,6 +1776,32 @@ class Runs:
             # Said after what is short was written with the project's tokens.
             raise LeaseHeld(held_back)
         return None
+
+    def _aside(self, now: datetime) -> set[UUID]:
+        """The steps that let others pass: the cluster has no room for them, and not
+        for longer than they put up with."""
+        return {step for step, since in self._no_room.items() if now - since < ROOM_PATIENCE}
+
+    def no_room(self, step_id: UUID, *, named: bool) -> None:
+        """The step was given an account and the cluster has no room for its sandbox. It
+        gives the account back, so that a smaller step can work meanwhile, and tries
+        again at every pass. After ``ROOM_PATIENCE`` it keeps the account until it
+        starts: small steps, one after the other, do not hold a large one up for ever.
+        ``named``: the step named its account before it was given it, and still does.
+
+        24 December: a task that needs four processors waited with a lane of the
+        subscription, two processors stood free, and three reviews that would have
+        fitted waited behind it for half an hour."""
+        now = datetime.now(UTC)
+        if now - self._no_room.setdefault(step_id, now) >= ROOM_PATIENCE:
+            return
+        with self.sessions.begin() as session:
+            step = session.get(SandboxStep, step_id)
+            if step is None or step.state != "pending":
+                return
+            calls.quietly(session, calls.step_back, step)
+            if not named:
+                step.account_id = None
 
     def line_emptied(self) -> bool:
         """Whether the line of calls is being emptied: no step is given an account."""
@@ -1813,6 +1845,7 @@ class Runs:
             if step is None:
                 return
             first = step.started_at is None
+            self._no_room.pop(step_id, None)
             step.state = "running"
             step.pod_name = pod_name
             step.attempt += 1

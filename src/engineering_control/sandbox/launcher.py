@@ -27,7 +27,7 @@ import structlog
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from engineering_control.cluster import Cluster, ClusterError
+from engineering_control.cluster import Cluster, ClusterError, NoRoom
 from engineering_control.config import Settings, get_settings
 from engineering_control.dashboard.backlog_items import BacklogItems
 from engineering_control.dashboard.project_records import (
@@ -1011,7 +1011,14 @@ class Launcher:
             tmp=provide.room(item.run_data),
             cluster=await self._cluster(item, plan),
         )
-        await self.cluster.create_pod(manifest)
+        try:
+            await self.cluster.create_pod(manifest)
+        except NoRoom:
+            if lease is not None:
+                await asyncio.to_thread(
+                    self.runs.no_room, item.step_id, named=item.account_id is not None
+                )
+            raise
         await asyncio.to_thread(self.runs.step_started, item.step_id, manifest["metadata"]["name"])
         self._running += 1
         LOG.info("sandbox_started", run=str(item.run_id), step=item.name)
