@@ -2868,10 +2868,19 @@ class Deployed:
         if live:
             if health != "Degraded":
                 kept.pop("degraded", None)
-            if health == "Healthy" and sync == "Synced" and not busy:
+            # What only waits to be removed keeps nothing of the merge from running, and
+            # whether it is removed is the administrator's.
+            left = len(read.get("left_over") or [])
+            if health == "Healthy" and (sync == "Synced" or left) and not busy:
                 said = (
-                    f"{name} runs {read.get('version')}, which holds pull request "
-                    f"#{number}. It is synchronized and healthy."
+                    f"{name} runs {read.get('version')}, which holds pull request #{number}. "
+                    + (
+                        "Everything it installs is synchronized and healthy; Argo CD says "
+                        f"{sync} for {left} {'part' if left == 1 else 'parts'} that only "
+                        f"{'waits' if left == 1 else 'wait'} to be removed."
+                        if left
+                        else "It is synchronized and healthy."
+                    )
                 )
                 done = {
                     **kept,

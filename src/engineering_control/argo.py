@@ -243,6 +243,23 @@ def _part(part: dict[str, Any]) -> str:
     return " ".join(f"{part.get('kind')}/{part.get('name')}: {said}".split())[:300]
 
 
+def left_over(status: dict[str, Any]) -> list[str]:
+    """The parts that only wait to be removed, where nothing else keeps an application
+    from being synchronized: they are in the cluster and what deploys it names them no
+    longer. Argo CD says "OutOfSync" for as long as they are there, although everything
+    it would install is installed. None where any part differs from what is wanted."""
+    if (status.get("sync") or {}).get("status") != "OutOfSync":
+        return []
+    out = [
+        part
+        for part in status.get("resources") or []
+        if isinstance(part, dict) and part.get("status") == "OutOfSync"
+    ]
+    if any(part.get("requiresPruning") is not True for part in out):
+        return []
+    return [f"{part.get('kind')}/{part.get('name')}" for part in out]
+
+
 def installed(
     application: dict[str, Any],
     repository: str | None = None,
@@ -290,6 +307,8 @@ def installed(
         # The commit of what deploys it that the cluster is synchronized to.
         "revision": str(revisions[0]) if revisions else None,
         "sync": str(sync.get("status") or "Unknown"),
+        # The parts that only wait to be removed, where they alone keep it OutOfSync.
+        "left_over": left_over(status),
         "health": str((status.get("health") or {}).get("status") or "Unknown"),
         "synced_at": operation.get("finishedAt"),
         # A synchronization under way, or how the last one ended: Running, Succeeded,

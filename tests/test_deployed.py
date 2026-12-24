@@ -725,6 +725,60 @@ async def test_argo_cd_that_synchronizes_by_itself_is_waited_for_and_one_that_re
 
 
 @pytest.mark.asyncio
+async def test_what_only_waits_to_be_removed_does_not_keep_a_merge_from_being_deployed(
+    world: Any,
+) -> None:
+    fake = await _staged(world)
+    # Staging keeps what what deploys it names no longer: Argo CD says OutOfSync for it.
+    kept = {"kind": "ConfigMap", "status": "OutOfSync", "requiresPruning": True}
+    changed = {"kind": "Deployment", "name": "shop-api", "status": "OutOfSync"}
+    fake.runs = fake.would = AFTER
+    fake.sync = "OutOfSync"
+    fake.parts = [{**kept, "name": "proof-1"}, {**kept, "name": "proof-2"}, changed]
+    run = await _merged(world)
+    # A part that differs from what is wanted: it is waited for.
+    assert (run["state"], run["data"]["deployment"]["stands"]) == ("running", "not_healthy")
+    assert run["detail"].endswith("which holds the merge; it is OutOfSync and Healthy.")
+    # Only what waits to be removed is left: the merge is deployed, and it is said.
+    fake.parts = [{**kept, "name": "proof-1"}, {**kept, "name": "proof-2"}]
+    await world.launcher.tick()
+    done = world.run(run["id"])
+    assert done["data"]["deployment"]["result"] == "deployed"
+    assert done["data"]["deployment"]["said"] == (
+        "shop-staging runs sha-fffffff, which holds pull request #77. Everything it installs "
+        "is synchronized and healthy; Argo CD says OutOfSync for 2 parts that only wait to be "
+        "removed."
+    )
+    assert fake.synced == [], "nothing is synchronized or removed for it"
+    await world.github.aclose()
+
+
+@pytest.mark.parametrize(
+    ("sync", "parts", "expected"),
+    [
+        ("OutOfSync", [], []),
+        ("OutOfSync", [{"status": "OutOfSync"}], []),
+        ("OutOfSync", [{"status": "OutOfSync", "requiresPruning": True}], ["Job/a"]),
+        # A hook has no status of its own, and a part that is synchronized is no matter.
+        (
+            "OutOfSync",
+            [
+                {"status": "OutOfSync", "requiresPruning": True},
+                {"requiresPruning": True},
+                {"status": "Synced"},
+            ],
+            ["Job/a"],
+        ),
+        ("Unknown", [{"status": "OutOfSync", "requiresPruning": True}], []),
+        ("Synced", [], []),
+    ],
+)
+def test_what_is_left_over(sync: str, parts: list[dict[str, Any]], expected: list[str]) -> None:
+    named = [{"kind": "Job", "name": "a", **part} for part in parts]
+    assert argo.left_over({"sync": {"status": sync}, "resources": named}) == expected
+
+
+@pytest.mark.asyncio
 async def test_a_project_with_no_staging_ends_at_the_merge_as_before(world: Any) -> None:
     run = await _merged(world)
     assert (run["state"], run["outcome"]) == ("succeeded", "merged")
