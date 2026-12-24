@@ -949,7 +949,7 @@ function TakeUp({
   );
 }
 
-/** What whoever follows the run added, said and did; the pause; and a note for the next step. */
+/** What whoever follows the run added, said and did; the pause; and a note for a step to come. */
 function Followed({ id, followed, running, reload }: { id: string; followed: RunFollowed; running: boolean; reload: () => void }) {
   const [pending, setPending] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -957,6 +957,7 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
   const [why, setWhy] = useState('');
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState('');
+  const [noteFor, setNoteFor] = useState('');
   const [changing, setChanging] = useState(false);
   const { paused, notes, said, actions, rounds } = followed;
   const made = followed.made ?? [];
@@ -975,6 +976,8 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
       .finally(() => setPending(null));
   };
   const waiting = notes.filter((entry) => entry.told_to === null && !entry.taken_back);
+  // The steps that are told something: only they can be given a note.
+  const told = (followed.tasks ?? []).filter((entry) => 'instruction' in entry.settings || 'models' in entry.settings);
   return (
     <section className="grid gap-2 rounded-lg border border-border p-3" id="run-followed">
       <div className="flex flex-wrap items-center gap-2">
@@ -1002,7 +1005,7 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
           ) : null}
           {running ? (
             <Button size="sm" variant="secondary" disabled={pending !== null} onClick={() => setNoting(!noting)}>
-              Add a note for the next step
+              Add a note for a step
             </Button>
           ) : null}
           {running && followed.tasks?.length ? (
@@ -1049,11 +1052,26 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
       ) : null}
       {noting ? (
         <Field>
-          <FieldLabel required>A note for the step that begins next</FieldLabel>
-          <Textarea value={note} onValueChange={setNote} rows={3} maxRows={8} maxLength={1200} />
+          {told.length ? (
+            <>
+              <FieldLabel>For which step</FieldLabel>
+              <SimpleSelect
+                aria-label="For which step"
+                items={[
+                  { value: '', label: 'The step that begins next' },
+                  ...told.map((entry) => ({ value: entry.id, label: `${entry.id} (${entry.title})` })),
+                ]}
+                value={noteFor}
+                onValueChange={(next) => setNoteFor(next ?? '')}
+              />
+            </>
+          ) : null}
+          <FieldLabel required>The note</FieldLabel>
+          <Textarea aria-label="The note" value={note} onValueChange={setNote} rows={3} maxRows={8} maxLength={1200} />
           <p className="text-[12px] text-muted-foreground">
-            It is added to what that step is told, once. It takes nothing of the step&rsquo;s instruction away, and it can be
-            taken back until a step was told it.
+            {note.length.toLocaleString('en')} of 1,200 characters. It is added to what that step is told, once. It takes
+            nothing of the step&rsquo;s instruction away, and it can be taken back until a step was told it. A run taken up at
+            its review begins with the review: a note for whoever corrects the change is for the step implement.
           </p>
           <div>
             <Button
@@ -1061,9 +1079,10 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
               loading={pending === 'note'}
               disabled={pending !== null || note.trim().length < 8}
               onClick={() =>
-                send('note', `runs/${id}/notes`, { text: note.trim() }, () => {
+                send('note', `runs/${id}/notes`, { text: note.trim(), ...(noteFor ? { step: noteFor } : {}) }, () => {
                   setNoting(false);
                   setNote('');
+                  setNoteFor('');
                 })
               }
             >
