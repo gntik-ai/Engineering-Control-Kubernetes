@@ -191,7 +191,8 @@ async def test_the_time_a_run_is_held_between_its_steps_is_not_time_under_way(
 
     # Under way for twelve hours. It was paused eleven hours ago, while a step was at
     # work: the step went on for another hour, and that hour counts. The ten hours
-    # after it do not, nor does what is still to come of the pause.
+    # after it do not, nor does what is still to come of the pause; nor does the half
+    # hour the step waited for its turn before it began.
     with world.sessions.begin() as session:
         run = session.get(SandboxRun, run_id)
         run.started_at = datetime.now(UTC) - timedelta(hours=12)
@@ -201,21 +202,67 @@ async def test_the_time_a_run_is_held_between_its_steps_is_not_time_under_way(
     newest("began", minutes=11 * 60 + 30)
     world.runs.pause(run_id, why="It waits for another change.", by="administrator")
     newest("paused", hours=11)
-    assert world.runs.minutes_running(run_id) in (719, 720)
+    assert world.runs.minutes_running(run_id) in (689, 690)
     with world.sessions.begin() as session:
         session.add(RunEvent(run_id=run_id, kind="ended", step="implement", position=2))
     newest("ended", hours=10)
-    assert world.runs.minutes_running(run_id) in (119, 120)
+    assert world.runs.minutes_running(run_id) in (89, 90)
     # Let go on an hour ago: that hour counts again, and the pause stays out.
     world.runs.resume(run_id, by="administrator")
     newest("went_on", hours=1)
-    assert world.runs.minutes_running(run_id) in (179, 180)
+    assert world.runs.minutes_running(run_id) in (149, 150)
     # A pause while its pull request's checks run is left out once, not twice.
     world.runs.run_progress(run_id, outcome="checking", detail="2 of 4 checks are running.")
     newest("progress", minutes=40)
     world.runs.pause(run_id, why="It waits for another change.", by="administrator")
     newest("paused", minutes=20)
-    assert world.runs.minutes_running(run_id) in (139, 140)
+    assert world.runs.minutes_running(run_id) in (109, 110)
+
+
+@pytest.mark.asyncio
+async def test_the_time_the_next_step_waits_for_its_turn_is_not_time_under_way(
+    world: Any,  # noqa: F811
+) -> None:
+    from engineering_control.db.models import RunEvent
+
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run_id = UUID(world.runs.start_delivery(world.item_id, toolchain=world.toolchain)["id"])
+    await world.step("prepare", _prepared())
+    with world.sessions.begin() as session:
+        for event in session.scalars(select(RunEvent).where(RunEvent.run_id == run_id)):
+            session.delete(event)
+
+    def happened(kind: str, **ago: int) -> None:
+        with world.sessions.begin() as session:
+            at = datetime.now(UTC) - timedelta(**ago)
+            session.add(RunEvent(run_id=run_id, kind=kind, step="s", position=1, created_at=at))
+
+    # Its first step took an hour, ten hours ago. The next has waited since: for an
+    # account, for a sandbox, for room in the cluster. One hour counts.
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.started_at = datetime.now(UTC) - timedelta(hours=10)
+    happened("began", hours=10)
+    happened("ended", hours=9)
+    assert world.run(str(run_id))["state"] == "running"
+    assert world.runs.minutes_running(run_id) in (59, 60)
+    # It began an hour ago: the wait stays out and the hour counts.
+    happened("began", hours=1)
+    assert world.runs.minutes_running(run_id) in (119, 120)
+    # A task of the platform's own that comes between two steps is not a wait for a turn.
+    happened("ended", minutes=50)
+    happened("decided", minutes=30)
+    happened("began", minutes=20)
+    assert world.runs.minutes_running(run_id) in (119, 120)
+    # Nor is the wait left out twice when the run is held during it.
+    happened("ended", minutes=15)
+    happened("paused", minutes=10)
+    happened("went_on", minutes=5)
+    assert world.runs.minutes_running(run_id) in (114, 115)
+    # From where it is taken up again, its step waits for its turn as well.
+    happened("taken_up", minutes=4)
+    assert world.runs.minutes_running(run_id) in (110, 111)
 
 
 # --- a run that failed is taken up again ---------------------------------------------------

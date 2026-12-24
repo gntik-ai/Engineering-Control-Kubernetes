@@ -3445,8 +3445,9 @@ class Runs:
         """How long the run has been under way, in whole minutes. The time it waited for
         a batch at a provider is left out: the run did nothing then, and a batch may
         take hours. So is the time it lay failed, the time it waited for the
-        administrator, the time it was held between its steps, and the time it waited
-        for GitHub or Argo CD at a task of the platform's own."""
+        administrator, the time it was held between its steps, the time its next step
+        waited for its turn, and the time it waited for GitHub or Argo CD at a task of
+        the platform's own."""
         with self.sessions() as session:
             run = session.get(SandboxRun, run_id)
             return self._minutes(session, run, datetime.now(UTC)) if run is not None else 0
@@ -3476,8 +3477,14 @@ class Runs:
         # Nor the time it was held: from the end of the step that was under way when it
         # was paused until it was let go on. What one of the waits above leaves out
         # already is not left out twice.
+        # Nor the time its next step waited for its turn: for an account, for a sandbox or
+        # for room in the cluster. It is as long as the work of others makes it (24
+        # December: twelve runs shared four sandboxes, and one ended over its 480
+        # minutes that had waited for most of them). It goes from the end of a step, or
+        # from where the run was taken up, until the next step begins.
         asked: datetime | None = None
         outside: datetime | None = None
+        turn: datetime | None = None
         held = under_way = False
         since = _aware(run.started_at)
         for kind, facts, at in session.execute(
@@ -3503,14 +3510,20 @@ class Runs:
             if held and not under_way and asked is None and outside is None:
                 waited += max(0.0, (_aware(at) - since).total_seconds())
             since = max(since, _aware(at))
+            if kind == "began" and turn is not None:
+                waited += max(0.0, (_aware(at) - turn).total_seconds())
+            turn = None
             if kind in ("paused", "went_on"):
                 held = kind == "paused"
                 continue
             if kind == "ended":
                 under_way = False
+                if not held and outside is None and asked is None:
+                    turn = _aware(at)
                 continue
             if kind == "taken_up":
                 held, under_way = bool((facts or {}).get("held")), False
+                turn = None if held else _aware(at)
             elif kind in ("began", "finished"):
                 under_way = kind == "began"
             if kind == "progress":
@@ -3530,6 +3543,16 @@ class Runs:
             waited += max(0.0, (now - outside).total_seconds())
         if held and not under_way and asked is None and outside is None:
             waited += max(0.0, (now - since).total_seconds())
+        if (
+            turn is not None
+            and run.state == "running"
+            and session.scalar(
+                select(func.count())
+                .select_from(SandboxStep)
+                .where(SandboxStep.run_id == run.id, SandboxStep.state == "pending")
+            )
+        ):
+            waited += max(0.0, (now - turn).total_seconds())
         took = (now - _aware(run.started_at)).total_seconds() - waited
         return int(max(0.0, took) // 60)
 
