@@ -3412,8 +3412,8 @@ class Runs:
         """How long the run has been under way, in whole minutes. The time it waited for
         a batch at a provider is left out: the run did nothing then, and a batch may
         take hours. So is the time it lay failed, the time it waited for the
-        administrator, and the time it waited for GitHub or Argo CD at a task of the
-        platform's own."""
+        administrator, the time it was held between its steps, and the time it waited
+        for GitHub or Argo CD at a task of the platform's own."""
         with self.sessions() as session:
             run = session.get(SandboxRun, run_id)
             return self._minutes(session, run, datetime.now(UTC)) if run is not None else 0
@@ -3440,18 +3440,46 @@ class Runs:
         # staging. Each of those waits has a limit of its own, and nothing is at work
         # meanwhile. Such a wait begins where the run says so and ends with whatever
         # happens to the run next.
+        # Nor the time it was held: from the end of the step that was under way when it
+        # was paused until it was let go on. What one of the waits above leaves out
+        # already is not left out twice.
         asked: datetime | None = None
         outside: datetime | None = None
-        for kind, at in session.execute(
-            select(RunEvent.kind, RunEvent.created_at)
+        held = under_way = False
+        since = _aware(run.started_at)
+        for kind, facts, at in session.execute(
+            select(RunEvent.kind, RunEvent.facts, RunEvent.created_at)
             .where(
                 RunEvent.run_id == run.id,
                 RunEvent.kind.in_(
-                    ("waits", "decided", "finished", "progress", "began", "taken_up")
+                    (
+                        "waits",
+                        "decided",
+                        "finished",
+                        "progress",
+                        "began",
+                        "ended",
+                        "taken_up",
+                        "paused",
+                        "went_on",
+                    )
                 ),
             )
             .order_by(RunEvent.created_at, RunEvent.id)
         ):
+            if held and not under_way and asked is None and outside is None:
+                waited += max(0.0, (_aware(at) - since).total_seconds())
+            since = max(since, _aware(at))
+            if kind in ("paused", "went_on"):
+                held = kind == "paused"
+                continue
+            if kind == "ended":
+                under_way = False
+                continue
+            if kind == "taken_up":
+                held, under_way = bool((facts or {}).get("held")), False
+            elif kind in ("began", "finished"):
+                under_way = kind == "began"
             if kind == "progress":
                 outside = outside or _aware(at)
                 continue
@@ -3467,6 +3495,8 @@ class Runs:
             waited += max(0.0, (now - asked).total_seconds())
         if outside is not None and run.state == "running":
             waited += max(0.0, (now - outside).total_seconds())
+        if held and not under_way and asked is None and outside is None:
+            waited += max(0.0, (now - since).total_seconds())
         took = (now - _aware(run.started_at)).total_seconds() - waited
         return int(max(0.0, took) // 60)
 

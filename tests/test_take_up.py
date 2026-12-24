@@ -168,6 +168,56 @@ async def test_the_time_a_run_waits_for_something_outside_is_not_time_under_way(
     assert world.runs.minutes_running(run_id) in (209, 210)
 
 
+@pytest.mark.asyncio
+async def test_the_time_a_run_is_held_between_its_steps_is_not_time_under_way(
+    world: Any,  # noqa: F811
+) -> None:
+    from engineering_control.db.models import RunEvent
+
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run_id = UUID(world.runs.start_delivery(world.item_id, toolchain=world.toolchain)["id"])
+    await world.step("prepare", _prepared())
+
+    def newest(kind: str, **ago: int) -> None:
+        with world.sessions.begin() as session:
+            event = session.scalars(
+                select(RunEvent)
+                .where(RunEvent.run_id == run_id, RunEvent.kind == kind)
+                .order_by(RunEvent.created_at.desc(), RunEvent.id.desc())
+            ).first()
+            assert event is not None
+            event.created_at = datetime.now(UTC) - timedelta(**ago)
+
+    # Under way for twelve hours. It was paused eleven hours ago, while a step was at
+    # work: the step went on for another hour, and that hour counts. The ten hours
+    # after it do not, nor does what is still to come of the pause.
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.started_at = datetime.now(UTC) - timedelta(hours=12)
+        for event in session.scalars(select(RunEvent).where(RunEvent.run_id == run_id)):
+            event.created_at = datetime.now(UTC) - timedelta(hours=12)
+        session.add(RunEvent(run_id=run_id, kind="began", step="implement", position=2))
+    newest("began", minutes=11 * 60 + 30)
+    world.runs.pause(run_id, why="It waits for another change.", by="administrator")
+    newest("paused", hours=11)
+    assert world.runs.minutes_running(run_id) in (719, 720)
+    with world.sessions.begin() as session:
+        session.add(RunEvent(run_id=run_id, kind="ended", step="implement", position=2))
+    newest("ended", hours=10)
+    assert world.runs.minutes_running(run_id) in (119, 120)
+    # Let go on an hour ago: that hour counts again, and the pause stays out.
+    world.runs.resume(run_id, by="administrator")
+    newest("went_on", hours=1)
+    assert world.runs.minutes_running(run_id) in (179, 180)
+    # A pause while its pull request's checks run is left out once, not twice.
+    world.runs.run_progress(run_id, outcome="checking", detail="2 of 4 checks are running.")
+    newest("progress", minutes=40)
+    world.runs.pause(run_id, why="It waits for another change.", by="administrator")
+    newest("paused", minutes=20)
+    assert world.runs.minutes_running(run_id) in (139, 140)
+
+
 # --- a run that failed is taken up again ---------------------------------------------------
 
 
