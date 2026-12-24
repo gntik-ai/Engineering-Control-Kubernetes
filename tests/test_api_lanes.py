@@ -159,8 +159,13 @@ async def test_a_lane_told_to_wait_sends_nothing_until_then_and_goes_on_by_itsel
         return await patiently(asked.models, named("model-a", prompt), run)
 
     async def looked() -> dict[str, Any]:
-        await asyncio.sleep(0.45)
-        (lane,) = calls.listing(asked.sessions)["lanes"][:1]
+        # The refusal comes back after a third of a second, and later on a busy machine:
+        # the page is read until it says so, within the time the lane is closed.
+        for _look in range(60):
+            await asyncio.sleep(0.05)
+            (lane,) = calls.listing(asked.sessions)["lanes"][:1] or ({"closed_until": None},)
+            if lane["closed_until"] is not None:
+                break
         return lane
 
     began = time.monotonic()
