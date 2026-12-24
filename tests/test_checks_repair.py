@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import time
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -14,7 +15,7 @@ import httpx
 import pytest
 
 from engineering_control.dashboard.without_asking import WithoutAsking
-from engineering_control.engine import checks_reading, validate
+from engineering_control.engine import amend, checks_reading, parts, validate
 from engineering_control.engine.builtin import BUILTIN, REPAIR
 from engineering_control.engine.catalogue import REPAIR_ROUNDS, TASKS
 from engineering_control.engine.document import parse
@@ -242,6 +243,35 @@ def test_on_paper_a_run_repairs_as_often_as_its_flow_allows() -> None:
         "text": "GitHub's checks are still red after 3 repairs: the run stops, and the pull "
         "request stays open.",
     }
+
+
+def test_a_run_given_more_rounds_repairs_what_is_red_as_often() -> None:
+    document, wrong, _origin = parts.expand(BUILTIN["deliver-issue"])
+    assert not wrong
+
+    def given(rounds: int, start: Any = document) -> Any:
+        return amend.apply_one(start, amend.ROUNDS, None, {"rounds": rounds})
+
+    def repairs(flow: Any) -> int:
+        return int(flow.node("failed_check").params.get("rounds", REPAIR_ROUNDS))
+
+    assert [repairs(given(rounds)) for rounds in (1, 3, 4, 5)] == [3, 3, 4, 5]
+    assert given(5).budgets["rounds"] == 5 and repairs(document) == 3
+    # What was given is not taken back by fewer, and the flow it came of holds.
+    assert repairs(given(2, given(5))) == 5
+    amend.check(document, given(5))
+    # On paper it is what a run would do.
+    red = simulate(given(5), outcomes={"checks": ["failed"] * 9, "rerun": ["no"] * 9})
+    assert [step["task"] for step in red["steps"]].count("repair") == 5
+    # A flow that repairs nothing is left at that.
+    never = replace(
+        document,
+        nodes=tuple(
+            replace(node, params={"rounds": 0}) if node.id == "failed_check" else node
+            for node in document.nodes
+        ),
+    )
+    assert repairs(given(5, never)) == 0
 
 
 # --- what a failed check said ---------------------------------------------------------------
@@ -677,6 +707,24 @@ async def test_a_run_stops_when_its_repairs_are_used_up_or_nothing_can_be_read(
         "open; nothing is merged."
     )
     assert hub.merged == [] and hub.pushed == []
+
+    # Taken up as it is it ends the same way; given five rounds it goes on to a repair.
+    run_id = UUID(ended["id"])
+    world.runs.take_up(run_id, by="administrator")
+    await world.launcher.tick()
+    assert world.run(ended["id"])["detail"] == ended["detail"]
+    world.runs.take_up(run_id, by="administrator", held=True)
+    world.runs.amend(
+        run_id, kind="rounds", step=None, value={"rounds": 5}, by="administrator", why="One left."
+    )
+    world.runs.resume(run_id, by="administrator")
+    for _pass in range(3):
+        await world.launcher.tick()
+    given = world.run(ended["id"])
+    assert given["state"] == "running" and given["steps"][-1]["name"] == "restore"
+    world.runs.request_cancel(run_id)
+    for _pass in range(2):
+        await world.launcher.tick()
 
     # What another service reports has no job to run again and no log to read.
     hub.check_runs = []

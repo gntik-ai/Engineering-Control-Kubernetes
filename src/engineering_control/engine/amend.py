@@ -19,7 +19,12 @@ from dataclasses import replace
 from typing import Any, Final
 
 from engineering_control.engine import provide, stages, validate
-from engineering_control.engine.catalogue import BUDGETS, TASKS
+from engineering_control.engine.catalogue import (
+    BUDGETS,
+    REPAIR_ROUNDS,
+    REPAIR_ROUNDS_CEILING,
+    TASKS,
+)
 from engineering_control.engine.document import NODE_ID, Document, Node
 
 # The kinds that change the document the run follows.
@@ -73,6 +78,21 @@ def _lead(
     return led, (to or "") if start == away else start
 
 
+def _repairs(node: Node, rounds: int) -> Node:
+    """The task that reads a failed check has a number of its own: how often the run repairs
+    what is red on its pull request. A run that is given more rounds repairs as often too,
+    or it fails again at once on the repairs it had (24 December: falcone #2282, granted
+    five, ended twice on three). Fewer rounds take no repair away, and a flow that repairs
+    nothing is left at that."""
+    if node.task != "github.failed_check":
+        return node
+    has = node.params.get("rounds", REPAIR_ROUNDS)
+    if isinstance(has, bool) or not isinstance(has, int) or has < 1:
+        return node
+    allowed = max(has, min(rounds, REPAIR_ROUNDS_CEILING))
+    return node if allowed == has else replace(node, params={**node.params, "rounds": allowed})
+
+
 def apply_one(document: Document, kind: str, step: str | None, value: dict[str, Any]) -> Document:
     """The document with one amendment made. Says what is wrong with the amendment
     itself; whether the flow that comes of it holds is :func:`broken`'s to say."""
@@ -86,7 +106,11 @@ def apply_one(document: Document, kind: str, step: str | None, value: dict[str, 
             raise Refused(
                 "budget", f"A run has between {limit.low} and {limit.high} rounds, like any flow."
             )
-        return replace(document, budgets={**document.budgets, "rounds": rounds})
+        return replace(
+            document,
+            budgets={**document.budgets, "rounds": rounds},
+            nodes=type(document.nodes)(_repairs(node, rounds) for node in nodes),
+        )
     node = document.node(str(step or ""))
     if node is None:
         raise Refused("task", f"The run's flow has no task {step}.")
