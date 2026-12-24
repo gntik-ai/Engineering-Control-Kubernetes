@@ -14,7 +14,10 @@ import json
 import subprocess
 import sys
 
-MAX_CONTENT = 2 * 1024 * 1024
+# Whole files are sent, so a project that keeps a large generated document (Falcone's API
+# description has 3 MB) sends it again for a change of one line. In base64, with the text of
+# the diff, this stays under the 10 MiB after which a node starts a container's log anew.
+MAX_CONTENT = 6 * 1024 * 1024
 MAX_FILES = 300
 DIFF_TEXT = 200 * 1024
 
@@ -54,7 +57,7 @@ def main():
         content = git(repository, "cat-file", "blob", entry[2], text=False)
         total += len(content)
         if total > MAX_CONTENT:
-            sys.exit("sandbox-bundle: the change holds more content than is published at once (2 MB)")
+            sys.exit("sandbox-bundle: the change holds more content than is published at once (6 MB)")
         files.append({"path": path, "status": status[0], "mode": entry[0],
                       "content": base64.b64encode(content).decode("ascii")})
     numbers = git(repository, "diff", "--no-renames", "--shortstat", base, head).strip()

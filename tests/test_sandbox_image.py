@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from engineering_control.sandbox import deliver
 
 ROOT = Path(__file__).parents[1]
 SANDBOX = ROOT / "images" / "sandbox"
@@ -247,3 +252,40 @@ def test_the_smoke_test_runs_the_image_as_a_run_would() -> None:
     assert "uid=10002" in script
     for tool in ("kubectl", "helm", "argocd", "gh", "ssh"):
         assert re.search(rf"\b{tool}\b", script), tool
+
+
+def test_a_change_to_a_large_generated_file_is_collected_and_a_larger_one_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Falcone's API description alone has 3 MB, and a change of one route writes it anew."""
+
+    def git(*arguments: str) -> str:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        command = ["git", "-C", str(repository), *who, *arguments]
+        ran = subprocess.run(command, check=True, capture_output=True, text=True)  # noqa: S603
+        return ran.stdout.strip()
+
+    def collect(base: str) -> subprocess.CompletedProcess[str]:
+        command = [sys.executable, str(SANDBOX / "sandbox-bundle"), str(repository), base, str(out)]
+        return subprocess.run(command, check=False, capture_output=True, text=True)  # noqa: S603
+
+    repository, out = tmp_path / "repository", tmp_path / "bundle.json"
+    repository.mkdir()
+    large = repository / "openapi.json"
+    line = '    "description": "one line of a generated document \\u00e9",\n'
+    git("init", "--quiet")
+    large.write_text(line * (5_900_000 // len(line)))
+    git("add", ".")
+    git("commit", "--quiet", "--message", "before")
+    base = git("rev-parse", "HEAD")
+    large.write_text("one more line\n" + large.read_text())
+    git("commit", "--quiet", "--all", "--message", "after")
+    collected = collect(base)
+    assert collected.returncode == 0, collected.stderr
+    [allowed] = deliver.bundle_job(base)["artifacts"]
+    assert out.stat().st_size < allowed["max_bytes"] < 10 * 1024 * 1024
+    [file] = json.loads(out.read_text())["files"]
+    assert base64.b64decode(file["content"]) == large.read_bytes()
+    large.write_text(line * (6_400_000 // len(line)))
+    git("commit", "--quiet", "--all", "--message", "too large")
+    assert "more content than is published at once (6 MB)" in collect(base).stderr

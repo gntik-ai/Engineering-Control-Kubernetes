@@ -1067,7 +1067,8 @@ def bundle_job(base_sha: str) -> dict[str, Any]:
                 "timeout": 300,
             }
         ],
-        "artifacts": [{"name": "bundle", "path": BUNDLE, "max_bytes": 3_200_000}],
+        # What sandbox-bundle writes at the most: 6 MB of files in base64, and the diff.
+        "artifacts": [{"name": "bundle", "path": BUNDLE, "max_bytes": 9_500_000}],
     }
 
 
