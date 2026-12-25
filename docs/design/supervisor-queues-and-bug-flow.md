@@ -1856,3 +1856,9 @@ The delivery of falcone #2292 ended "over budget": 519 minutes counted against t
 - **What it had made was deleted at once**, because a run over its budget could not go on in any case.
 
 **A run can be given more time**, like more rounds: "How long the run may take in all" in "Change this run", at most 24 hours, the ceiling every flow has. A run that ended over its time offers "Give it more time" and nothing else; with it, the run can be taken up again where it stopped, and its volume is kept for that like the one of any failed run. The page says how much time the run has had. For the supervisor it is `amend_run` with `time`; more than the flow gives waits for the administrator's word, as with rounds. The ceilings themselves are unchanged.
+
+## A failure in what main brought since is repaired with main merged in (25 December)
+
+GitHub checks a pull request together with the branch it is for as that branch is now. The checkout of a repair is the pull request alone. On falcone-charts #159 a test failed that main had received after the change was made; the agent answered, rightly, that the failing file was not in its checkout, and the run ended.
+
+`github.failed_check` now also reads which files the branch changed since the pull request parted from it (`GitHubApp.moved`, at most the 300 GitHub names). Where the failure names one of them, the run goes by "behind": it merges the branch in through the tasks that bring a pull request in conflict up to date, tested and scanned like any update, and GitHub checks the result. What then still fails is repaired in a checkout that has those files. This happens once in a run, counts neither as a repair nor as an update for a conflict, and needs no model where nothing conflicts. A flow that does not lead on from "behind" repairs as before.

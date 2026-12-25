@@ -90,6 +90,27 @@ def files(read: list[dict[str, Any]]) -> list[str]:
     return [*pointed, *(path for path in by_count if path not in pointed)][:FILES_KEPT]
 
 
+def of_the_base(read: list[dict[str, Any]], moved: list[str]) -> list[str]:
+    """The files the failures name that the branch changed since the pull request parted
+    from it. GitHub checks both together, so such a file is not in the pull request's own
+    checkout, or not as the check had it."""
+    return [
+        path
+        for path in moved
+        if not path.startswith(".github")
+        and any(
+            path == str(annotation.get("path") or "")
+            for entry in read
+            for annotation in entry.get("annotations") or []
+        )
+        or any(
+            re.search(rf"(?:^|[\s'\"`(\[/]){re.escape(path)}(?![\w-])", str(entry.get("log") or ""))
+            for entry in read
+            if "/" in path
+        )
+    ]
+
+
 def told(
     number: int,
     read: list[dict[str, Any]],

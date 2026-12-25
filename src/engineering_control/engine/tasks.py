@@ -2182,9 +2182,10 @@ class FailedCheck:
             )
         base = str(data.get("base_branch") or "")
         also: set[str] = set()
-        base_unread = ""
+        base_unread = onto = ""
         try:
-            on_base = await github.checks(repository, await github.head_of(repository, base))
+            onto = await github.head_of(repository, base)
+            on_base = await github.checks(repository, onto)
             also = set(on_base.failed)
         except GitHubAppError as error:
             base_unread = f"Whether they fail on {base} as well could not be read: {error}."
@@ -2213,6 +2214,9 @@ class FailedCheck:
                 entry["annotations"] = []
                 entry["why"] = entry["why"] or str(error)
             read.append(entry)
+        behind = await self._of_the_base(ctx, repository, sha, onto, read)
+        if behind:
+            return self._behind(data, number, sha, onto, base, names, behind)
         named = checks_reading.files(read)
         left = [str(job.get("name")) for job in jobs if str(job.get("name")) not in names]
         note = checks_reading.told(
@@ -2246,6 +2250,56 @@ class FailedCheck:
                         {"sha": sha, "jobs": names, "not_the_changes": not_the_changes},
                     ],
                     "notes": _noted(ctx, note),
+                },
+            ),
+        )
+
+    @staticmethod
+    async def _of_the_base(
+        ctx: Context, repository: str, sha: str, onto: str, read: list[dict[str, Any]]
+    ) -> list[str]:
+        """The files the failures name that the branch has changed since the pull request
+        parted from it, where the flow leads on from that and the run was not brought up
+        to date for it before. An agent could not repair those: its checkout is the pull
+        request alone."""
+        updates = [entry for entry in ctx.data.get("updates") or [] if isinstance(entry, dict)]
+        if (
+            "behind" not in ctx.node.next
+            or not onto
+            or ctx.services.github is None
+            or any(entry.get("for") == "checks" for entry in updates)
+        ):
+            return []
+        try:
+            moved = await ctx.services.github.moved(repository, sha, onto)
+        except GitHubAppError:
+            return []
+        return checks_reading.of_the_base(read, moved)
+
+    @staticmethod
+    def _behind(
+        data: dict[str, Any],
+        number: int,
+        sha: str,
+        onto: str,
+        base: str,
+        names: list[str],
+        files: list[str],
+    ) -> Performed:
+        updates = [entry for entry in data.get("updates") or [] if isinstance(entry, dict)]
+        more = f" and {len(files) - 5} more" if len(files) > 5 else ""
+        return Performed(
+            outcome="behind",
+            end=End(
+                "succeeded",
+                "behind",
+                f"What failed on pull request #{number} ({', '.join(names)}) names files "
+                f"{base} has changed since: {', '.join(files[:5])}{more}. GitHub checks both "
+                f"together, so {base} is merged into the pull request first ({onto[:12]}), "
+                "and what then still fails is repaired.",
+                data={
+                    "conflicts": {"sha": sha, "onto": onto, "files": files[:20]},
+                    "updates": [*updates, {"sha": sha, "onto": onto, "for": "checks"}],
                 },
             ),
         )
@@ -2362,18 +2416,20 @@ class Conflicts:
         base = str(data.get("base_branch") or "")
         stays = f" Pull request #{number} stays open; nothing is merged."
         updates = [entry for entry in data.get("updates") or [] if isinstance(entry, dict)]
+        # The one made for a failed check was no conflict, and is not counted as one.
+        counted = sum(1 for entry in updates if entry.get("for") != "checks")
         try:
             rounds = max(
                 0, min(int(ctx.params.get("rounds", UPDATE_ROUNDS)), UPDATE_ROUNDS_CEILING)
             )
         except (TypeError, ValueError):
             rounds = UPDATE_ROUNDS
-        if len(updates) >= rounds:
+        if counted >= rounds:
             tried = (
-                f" It was brought up to date {len(updates)} "
-                f"time{'s' if len(updates) != 1 else ''}, which is as often as the flow "
+                f" It was brought up to date {counted} "
+                f"time{'s' if counted != 1 else ''}, which is as often as the flow "
                 "allows."
-                if updates
+                if counted
                 else ""
             )
             return Performed(
@@ -2403,7 +2459,7 @@ class Conflicts:
                 "behind",
                 f"Pull request #{number} conflicts with {base}, which has moved on by "
                 f"{commits} since ({onto[:12]}). It is brought up to date: update "
-                f"{len(updates) + 1} of at most {rounds}.",
+                f"{counted + 1} of at most {rounds}.",
                 data={
                     "conflicts": {"sha": sha, "onto": onto, "behind": behind},
                     "updates": [*updates, {"sha": sha, "onto": onto}],

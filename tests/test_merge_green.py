@@ -242,6 +242,8 @@ async def test_a_conflict_waits_for_a_word_where_the_flow_names_no_way_on(world:
     for task in raw["tasks"]:
         if task["id"] in ("checks", "merge"):
             del task["next"]["conflicts"]
+        if task["id"] == "failed_check":
+            del task["next"]["behind"]
     assert validate.problems(parse(raw)) == []
     flows = FlowRecords(world.sessions)
     flows.save_draft("deliver-issue", raw)

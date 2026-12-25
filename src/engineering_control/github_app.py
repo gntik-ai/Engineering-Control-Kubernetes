@@ -1611,6 +1611,31 @@ class GitHubApp:
         except (TypeError, ValueError):
             return 0
 
+    async def moved(self, full_name: str, of: str, commit: str) -> list[str]:
+        """The files ``commit`` changed since ``of`` and it parted: what a branch has that
+        a pull request for it was not made with. GitHub names at most 300."""
+        if not COMMIT.fullmatch(of) or not COMMIT.fullmatch(commit):
+            raise GitHubAppError("That is not a commit")
+        if of == commit:
+            return []
+        token = await self.repository_token(full_name, {"contents": "read"})
+        try:
+            compared = await self._request(
+                "GET",
+                f"/repos/{full_name}/compare/{of}...{commit}",
+                token=token,
+                not_found=f"{full_name} does not have both commits {of[:8]} and {commit[:8]}",
+                params={"per_page": 1},
+            )
+        finally:
+            await self.revoke(token)
+        listed = compared.get("files") if isinstance(compared, dict) else None
+        return [
+            str(entry["filename"])
+            for entry in listed or []
+            if isinstance(entry, dict) and entry.get("filename")
+        ]
+
     async def holds(self, full_name: str, commit: str, within: str) -> bool:
         """Whether ``within`` holds ``commit``: it is that commit, or comes after it on
         the same line of history. Both may be named by their first seven characters or

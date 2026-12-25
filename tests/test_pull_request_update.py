@@ -16,7 +16,7 @@ from engineering_control.engine.builtin import BUILTIN, RESOLVE
 from engineering_control.engine.catalogue import TASKS, UPDATE_ROUNDS
 from engineering_control.engine.document import parse
 from engineering_control.engine.tasks import Checks
-from tests.test_checks_repair import _check, _cloned, _published
+from tests.test_checks_repair import LOG, _check, _cloned, _published
 from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
     BUNDLE,
     REPOSITORY,
@@ -282,6 +282,64 @@ async def test_where_nothing_conflicts_no_agent_is_asked(world: Any) -> None:  #
     done = world.run(run["id"])
     assert (done["state"], done["outcome"]) == ("succeeded", "merged"), done["detail"]
     assert hub.merged == [{"sha": UPDATED, "merge_method": "squash"}]
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_failure_in_what_main_brought_since_merges_main_in_before_a_repair(
+    world: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GitHub checks the pull request together with main as it is now. The checkout of a
+    repair is the pull request alone, and the agent of falcone-charts #159 answered that
+    the failing test was not in it."""
+    monkeypatch.setattr(Checks, "RERUN_SECONDS", 0)
+    hub = world.hub
+    hub.check_runs = [_check("unit tests", "failure", number=31, run=900, job=5)]
+    hub.logs[5] = LOG
+    hub.base_head = MAIN
+    hub.ahead_by = 1
+    hub.moved_files = ["docs/elsewhere.md", "src/session.test.ts"]
+    run = await _published(world)
+    for _ in range(3):
+        if world.run(run["id"])["outcome"] != "checking":
+            break
+        await world.launcher.tick()
+    reading = world.run(run["id"])
+    assert (reading["state"], reading["outcome"]) == ("running", "behind"), reading["detail"]
+    assert reading["detail"] == (
+        "What failed on pull request #77 (unit tests) names files main has changed since: "
+        "src/session.test.ts. GitHub checks both together, so main is merged into the pull "
+        f"request first ({MAIN[:12]}), and what then still fails is repaired."
+    )
+    assert reading["steps"][-1]["name"] == "update"
+    assert "repairs" not in reading["data"], "no repair was made, and none is counted"
+    if not world.fake.pods:
+        await world.launcher.tick()
+    world.fake.finish(_updated("clean"))
+    await world.launcher.tick()
+    for name, log in (
+        ("install_updated", _cloned(SHA)),
+        ("verify_updated", _verified()),
+        ("scan_updated", _verified()),
+        ("collect_updated", _collected()),
+    ):
+        await world.step(name, log)
+    hub.next_commits = [UPDATED]
+    await world.launcher.tick()
+    assert world.run(run["id"])["data"]["pull_request"]["sha"] == UPDATED
+
+    # It still fails: now an agent repairs it, in a checkout that has main's files. Main
+    # is merged in for this once, whatever it brings meanwhile.
+    for _ in range(4):
+        shown = world.run(run["id"])
+        if shown["steps"][-1]["name"] == "restore":
+            break
+        await world.launcher.tick()
+    shown = world.run(run["id"])
+    assert shown["steps"][-1]["name"] == "restore", shown["detail"]
+    assert len(shown["data"]["repairs"]) == 1
+    assert [entry["for"] for entry in shown["data"]["updates"]] == ["checks"]
     await world.github.aclose()
 
 

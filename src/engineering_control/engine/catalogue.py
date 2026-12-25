@@ -1311,14 +1311,15 @@ _TASKS: Final = (
         "Read a failed check",
         "Read what failed on the run's pull request: the failing jobs' logs, cut to the "
         "failure, the files they name, and whether the same checks fail on the branch "
-        "without the change. What is read is left for the agent that repairs. No model "
-        "is asked. When the repairs are used up the run ends and the pull request stays "
-        "open.",
+        "without the change. What is read is left for the agent that repairs. Where the "
+        "failure names a file the branch has changed since, the pull request is first "
+        "brought up to date, once: GitHub checks both together. No model is asked. When "
+        "the repairs are used up the run ends and the pull request stays open.",
         "platform",
         returns=True,
         needs=("pull_request", "checks"),
-        produces=("failed_check",),
-        outcomes=("read",),
+        produces=("failed_check", "conflicts"),
+        outcomes=("read", "behind"),
         params=(
             Param(
                 "rounds",

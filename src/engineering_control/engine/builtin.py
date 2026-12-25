@@ -105,7 +105,11 @@ def _published(*, bug: bool) -> list[dict[str, Any]]:
             "task": "github.rerun",
             "next": {"again": "checks", "no": "failed_check"},
         },
-        {"id": "failed_check", "task": "github.failed_check", "next": {"read": "restore"}},
+        {
+            "id": "failed_check",
+            "task": "github.failed_check",
+            "next": {"read": "restore", "behind": "update"},
+        },
         {
             "id": "restore",
             "task": "workspace.clone",

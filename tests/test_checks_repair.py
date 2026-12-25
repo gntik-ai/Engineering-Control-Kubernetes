@@ -142,7 +142,11 @@ def test_three_tasks_of_the_platforms_own_follow_a_red_check() -> None:
         assert task.prompt is None
     assert (rerun.outcomes, rerun.publishes, rerun.returns) == (("again", "no"), False, False)
     # Reading a failed check is where a run leaves the platform's own tasks for a sandbox.
-    assert (read.outcomes, read.returns, read.produces) == (("read",), True, ("failed_check",))
+    assert (read.outcomes, read.returns, read.produces) == (
+        ("read", "behind"),
+        True,
+        ("failed_check", "conflicts"),
+    )
     assert [(p.name, p.default, p.low, p.high) for p in read.params] == [("rounds", 3, 0, 5)]
     assert "No model is asked" in read.summary
     assert (push.publishes, push.adds) == (True, True)
@@ -177,7 +181,7 @@ def test_the_flows_that_fix_or_deliver_repair_what_is_red_and_others_may() -> No
         }
         assert by_id["checks"].params == {"minutes": 60, "allow_none": True}
         assert by_id["rerun"].next == {"again": "checks", "no": "failed_check"}
-        assert by_id["failed_check"].next == {"read": "restore"}
+        assert by_id["failed_check"].next == {"read": "restore", "behind": "update"}
         assert by_id["restore"].params == {"at": "pull_request"}
         assert by_id["reread"].params == {"other_than": "repair"}
         assert by_id["push"].next == {"ok": "checks"}
@@ -332,6 +336,35 @@ def test_a_log_is_cut_to_its_failure_and_the_files_it_names() -> None:
     theirs = checks_reading.commit_message(77, ["build"], not_the_changes=True, base="main")
     assert theirs.splitlines()[0] == "Repair build: red on main as well"
     assert "fail on main without the change of pull request #77" in theirs
+
+
+def test_a_failure_names_files_the_branch_changed_since() -> None:
+    log = (
+        "not ok 50 - refusals\n"
+        "  location: '/home/runner/work/charts/charts/tests/pools.test.mjs:80:1'\n"
+        "  at render (file:///home/runner/work/charts/charts/tests/fixtures/box.mjs:90:3)\n"
+        "  see tests/other.test.mjs.snap and README.md"
+    )
+    moved = [
+        "tests/pools.test.mjs",
+        "tests/fixtures/box.mjs",
+        "tests/other.test.mjs.sn",
+        "ests/pools.test.mjs",
+        "README.md",
+        "src/session.ts",
+        ".github/workflows/ci.yml",
+        "docs/unnamed.md",
+    ]
+    read = [{"log": log, "annotations": [{"path": ".github/workflows/ci.yml"}]}]
+    # The path of the runner's checkout before a name is no hindrance; part of a name is
+    # not that file, and a bare name is too little to go by unless a check points at it.
+    assert checks_reading.of_the_base(read, moved) == [
+        "tests/pools.test.mjs",
+        "tests/fixtures/box.mjs",
+    ]
+    pointed = [{"log": "", "annotations": [{"path": "README.md"}, {"path": "src/session.ts"}]}]
+    assert checks_reading.of_the_base(pointed, moved) == ["README.md", "src/session.ts"]
+    assert checks_reading.of_the_base(read, []) == []
 
 
 @pytest.mark.asyncio
