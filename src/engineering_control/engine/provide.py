@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from engineering_control.sandbox.deliver import MAX_COMMANDS, REPO, TOOLS, commands_of
-from engineering_control.sandbox.pods import HOME, TMP, WORKSPACE
+from engineering_control.sandbox.pods import HOME, OUT_OF_MEMORY, TMP, WORKSPACE
 
 # Where what is added lives: on the run's volume, so that every later step finds it.
 ROOT: Final = f"{WORKSPACE}/.provided"
@@ -118,6 +118,10 @@ class Provision:
     first: bool = False
     # How much the /tmp of every later step may hold, where that is what it gives.
     tmp: str | None = None
+    # Whether the project keeps it for its next runs.
+    keep: bool = True
+    # Only of use to an agent: a step that runs fixed commands would end the same way.
+    agents_only: bool = False
 
 
 _BROWSERS: Final = f"{ROOT}/ms-playwright"
@@ -481,6 +485,22 @@ CATALOGUE: Final[dict[str, Provision]] = {
             # the step is gone by then, with what it had to say.
             signs=(r"Usage of EmptyDir volume \"tmp\" exceeds the limit",),
         ),
+        Provision(
+            "one-at-a-time",
+            "The instruction to run one heavy command at a time",
+            "The run's agents are told that a step was ended for its memory, and to run one "
+            "heavy command at a time. The sandbox itself is not changed.",
+            "An earlier step of this run was ended by the cluster because it used more memory "
+            "than the sandbox has. What it changed in the checkout is still there: read git "
+            "status and git diff first and go on from there. Run one heavy command at a time "
+            "(a build, a complete test suite, a browser) and none in the background, and do "
+            "not repeat the command that was running then: run the tests of what you change, "
+            "and name what you left out as not run.",
+            signs=(re.escape(OUT_OF_MEMORY),),
+            # Each run may be told once: kept, a first time would count as a second.
+            keep=False,
+            agents_only=True,
+        ),
     )
 }
 
@@ -565,6 +585,11 @@ def needed(toolchain: Any) -> list[dict[str, str]]:
         if shown is not None:
             found.append({"key": provision.key, "title": provision.title, "sign": shown})
     return found
+
+
+def stays(keys: list[str]) -> bool:
+    """Whether the project keeps what is added for its next runs."""
+    return all(CATALOGUE[key].keep for key in keys)
 
 
 def first_of(keys: list[str]) -> list[str]:
@@ -867,7 +892,7 @@ def first_shown(detail: Any, data: Any) -> dict[str, Any] | None:
     found = [lack["key"] for lack in lacks(shown=str(detail or "")) if not has(data, lack["key"])]
     if not found or len(_provided(data)) + len(found) > AT_MOST:
         return None
-    return {"add": ", ".join(found), "keep": True}
+    return {"add": ", ".join(found), "keep": stays(found)}
 
 
 def told(data: Any) -> list[str]:

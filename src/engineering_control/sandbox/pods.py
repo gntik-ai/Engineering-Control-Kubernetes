@@ -249,6 +249,9 @@ def _way_out(sandboxes: Sandboxes, egress: Egress) -> list[dict[str, str]]:
 
 # How much a step's own /tmp may hold: the cluster ends a step that writes more there.
 TMP: Final = "4Gi"
+# How the platform says that a step was ended for its memory. The cluster has no sentence
+# for it, only the word "OOMKilled" on the container.
+OUT_OF_MEMORY: Final = "The step used more memory than its sandbox may"
 
 
 def step_pod(

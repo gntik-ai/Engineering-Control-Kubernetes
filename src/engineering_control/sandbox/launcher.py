@@ -133,6 +133,35 @@ _STUCK: Final = {
 }
 
 
+def _ended(pod: dict[str, Any]) -> str | None:
+    """How the step's own container ended, where the pod says nothing of it. A container
+    that used more memory than it may is killed, and only its own status holds that."""
+    status = pod.get("status") or {}
+    ended: dict[str, Any] = next(
+        (
+            (container.get("state") or {}).get("terminated") or {}
+            for container in status.get("containerStatuses") or []
+            if container.get("name") == pods.STEP
+        ),
+        {},
+    )
+    reason, code = ended.get("reason"), ended.get("exitCode")
+    if reason == "OOMKilled":
+        limit = next(
+            (
+                ((container.get("resources") or {}).get("limits") or {}).get("memory")
+                for container in (pod.get("spec") or {}).get("containers") or []
+                if container.get("name") == pods.STEP
+            ),
+            None,
+        )
+        return f"{pods.OUT_OF_MEMORY}{f' ({limit})' if limit else ''}, and the cluster ended it."
+    if isinstance(code, int) and code != 0:
+        said = f"exit code {code}" + (f" ({reason})" if reason and reason != "Error" else "")
+        return f"The sandbox ended without a result: its process stopped with {said}."
+    return None
+
+
 def pod_progress(pod: dict[str, Any]) -> tuple[str, str | None]:
     """Where a pod is: ``starting``, ``running``, ``succeeded`` or ``failed``, with what
     the cluster says about it when that is worth showing."""
@@ -143,7 +172,7 @@ def pod_progress(pod: dict[str, Any]) -> tuple[str, str | None]:
     if phase == "Failed":
         if status.get("reason") == "DeadlineExceeded":
             return "failed", "The step ran longer than it is allowed to."
-        return "failed", status.get("message") or status.get("reason")
+        return "failed", status.get("message") or status.get("reason") or _ended(pod)
     if phase == "Running":
         return "running", None
     for container in [

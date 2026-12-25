@@ -1022,6 +1022,7 @@ class Review:
                 "toolchain": ctx.toolchain(),
                 "summary": str(ctx.given.get("summary") or ""),
                 "notes": data.get("notes"),
+                "minutes": ctx.minutes(),
             }
         )
         return _reader(ctx, lease, prompt, deliver.CHECKER_SCHEMA)

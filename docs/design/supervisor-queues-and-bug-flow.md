@@ -507,6 +507,7 @@ Done when: in a run of each type, a note, a changed parameter and a skipped step
   | `go` | The Go a `go.mod` asks for, where it is newer than the image's | Fetched by Go itself as a module, before the project is installed; `GOTOOLCHAIN` is `auto` (Q18) |
   | `python312` | `python3` and `python` are the image's Python 3.12, ahead of the system's 3.11 | Two links on the run's volume, put first on the path of every later step (Q18) |
   | `tmp-room` | Every later step's `/tmp` may hold 12Gi instead of 4Gi | Nothing is fetched: the pods of the run's later steps are made with the larger limit. Added when the cluster ended a step because its `/tmp` was full (Q18) |
+  | `one-at-a-time` | The agents' instruction to run one heavy command at a time | Nothing is fetched and the sandbox is not changed. Added once for a run when an agent's step was ended for its memory; the project does not keep it (25 December) |
 
 - **The task "Add to the sandbox"** (`workspace.provide`). A step of its own in the sandbox image, with the run's volume and the network open to the proxy's list. It writes under `/workspace/.provided` and nowhere else, so what it fetches is there for every later step of the run and gone with the run. What it added is kept with the run: the settings every later command gets (under the command's own), the folders put in front of the search path, the services, and a sentence that every later agent is told ("Added to this sandbox for this run: … do not report the browser as missing without having tried to launch it").
 - **A service runs beside the step, in the step's pod.** It is a container of its own that starts before the step and ends with it (a sidecar), unprivileged like the step, with folders of its own to write to and no volume of the run. The step starts when the service answers on its port. Nothing of it outlives the step: every step that needs data makes it.
@@ -1832,3 +1833,17 @@ Now, while the failed run can still be taken up (its volume is kept for about a 
 GitHub reports a job that uses up its `timeout-minutes` as "cancelled", like a job that lost its place to another. The platform reads a cancelled check as not done: it starts the job again after three minutes, at most three times, and repairs nothing. A job that is too slow would therefore have used its whole time limit up to four times before anybody heard of it. The builder's test of falcone-serverless pull request #528 showed the gap: it passed after 57 of its 60 minutes.
 
 The annotation of such a job says "exceeded the maximum execution time". Where a cancelled job of GitHub Actions carries it, the check now counts as failed: its jobs are started again once, as after any failure, and then an agent is given the end of the log and the annotation. Where the annotation is not there or cannot be read, the check counts as cancelled, as before.
+
+## A step ended for its memory says so, and is taken again once (25 December)
+
+Two implementers of falcone were cut off within an hour, each after 16 minutes, and their runs failed with "The sandbox ended without a result". Both were running the complete unit suite, whose last test builds the console three times. When a container uses more memory than it may, the cluster kills it and notes "OOMKilled" on the container alone. The platform read only what the pod says of itself, which is nothing in that case.
+
+- **The reason is read from the step's container** (`launcher._ended`): "The step used more memory than its sandbox may (6Gi), and the cluster ended it." Any other end without a result names the exit code.
+- **An agent's step is taken again once**, by the fixed rule that adds more room for temporary files (`one-at-a-time` in the list). The agent is told what happened, that its changes are still in the checkout, and to run one heavy command at a time. A second end for memory fails the run. A step of fixed commands is not taken again: it would end the same way. The project does not keep the entry, so each run has its one repeat.
+- **Every agent that writes knows the limit beforehand**: the rules name the sandbox's memory and processors. The limit itself is not raised, since the node's quota is set for four steps at once.
+
+That memory was the reason for the two is concluded from where they stopped and from the empty message, not read: their pods were gone. The next one will say it.
+
+## A reviewer knows how long it has (25 December)
+
+The review of falcone-charts #159 waited for complete test suites until its 50 minutes were over, and left no answer. Its instructions named no limit. The reviewer is now told how many minutes it has, to answer within 70% of them, and to run only the test files that cover the change, since the project's test commands run after it in any case.

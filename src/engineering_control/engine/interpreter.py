@@ -480,7 +480,8 @@ class Engine:
     async def ended_by_cluster(self, item: StepWork, said: str) -> Result | None:
         """A step the cluster ended before it gave a result, with what the cluster says
         of it. Where that shows something the platform adds by itself (more room for
-        temporary files, when the step's /tmp was full), it is added and the step is
+        temporary files, when the step's /tmp was full; a word to the agent, when it used
+        more memory than it may), it is added and the step is
         taken again. None otherwise: the step then fails with what the cluster says."""
         try:
             ctx = self._context(item)
@@ -488,7 +489,11 @@ class Engine:
             return None
         if ctx.dry or ctx.node.task == provide.TASK:
             return None
-        found = provide.lacks(shown=said)
+        found = [
+            lack
+            for lack in provide.lacks(shown=said)
+            if ctx.task.account or not provide.CATALOGUE[lack["key"]].agents_only
+        ]
         lacking = [lack for lack in found if not provide.has(item.run_data, lack["key"])]
         if lacking:
             return await self._provide(ctx, Failed("failed", said), lacking)
@@ -557,7 +562,7 @@ class Engine:
                         # The project keeps it: its next runs do not find the lack again.
                         "with": {
                             "add": ", ".join(lack["key"] for lack in lacking),
-                            "keep": True,
+                            "keep": provide.stays([lack["key"] for lack in lacking]),
                         },
                     },
                     by="supervisor",

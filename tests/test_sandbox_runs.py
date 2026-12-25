@@ -443,6 +443,20 @@ def test_how_the_cluster_describes_a_pod_becomes_one_of_four_states() -> None:
         "The step ran longer than it is allowed to.",
     )
     assert pod_progress({"status": {"phase": "Failed", "reason": "Evicted"}})[1] == "Evicted"
+    # A container ended for its memory: the pod says nothing, its container does.
+    killed = {"name": "step", "state": {"terminated": {"reason": "OOMKilled", "exitCode": 137}}}
+    beside = {"name": "service-redis", "state": {"terminated": {"reason": "OOMKilled"}}}
+    status = {"phase": "Failed", "containerStatuses": [beside, killed]}
+    spec = {"containers": [{"name": "step", "resources": {"limits": {"memory": "6Gi"}}}]}
+    assert pod_progress({"spec": spec, "status": status}) == (
+        "failed",
+        "The step used more memory than its sandbox may (6Gi), and the cluster ended it.",
+    )
+    killed["state"] = {"terminated": {"reason": "Error", "exitCode": 2}}
+    assert pod_progress({"status": status})[1] == (
+        "The sandbox ended without a result: its process stopped with exit code 2."
+    )
+    assert pod_progress({"status": {**status, "containerStatuses": [beside]}})[1] is None
     waiting = {"state": {"waiting": {"reason": "ImagePullBackOff"}}}
     assert pod_progress({"status": {"phase": "Pending", "containerStatuses": [waiting]}}) == (
         "starting",

@@ -50,7 +50,8 @@ def keep(
     names that were not kept before. The caller's transaction writes it."""
     entries = _entries(project)
     has = {str(entry.get("key")) for entry in entries}
-    new = [key for key in keys if key in provide.CATALOGUE and key not in has]
+    known = [key for key in keys if key in provide.CATALOGUE and provide.CATALOGUE[key].keep]
+    new = [key for key in known if key not in has]
     written: dict[str, dict[str, Any]] = {}
     if own:
         lines = [str(line) for line in own.get("commands") or []]

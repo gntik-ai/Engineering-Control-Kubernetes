@@ -5,6 +5,7 @@ supervisor installs with commands of its own is its to decide, and the project k
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
@@ -425,4 +426,72 @@ async def test_what_the_project_keeps_is_given_before_a_step_the_supervisor_put_
     names = [step["name"] for step in world.run(run["id"])["steps"]]
     assert names == ["prepare", "install", "provide-1", "provide-postgres", "tests"]
     assert world.job()["commands"][-1]["env"]["PATH"].startswith("/workspace/.provided/kubectl/bin")
+    await world.github.aclose()
+
+
+def _out_of_memory(world: Any) -> None:  # noqa: F811
+    """The cluster kills the step for its memory: the pod itself says nothing of it."""
+    pod = world.fake.only_pod()
+    killed = {"name": "step", "state": {"terminated": {"reason": "OOMKilled", "exitCode": 137}}}
+    pod["status"] = {"phase": "Failed", "containerStatuses": [killed]}
+    world.fake.logs[pod["metadata"]["name"]] = "vite build\n"
+
+
+@pytest.mark.asyncio
+async def test_an_agent_ended_for_its_memory_is_taken_again_once_and_told(
+    world: Any,  # noqa: F811
+) -> None:
+    # On 25 December two makers were ended this way within an hour, and all the run said
+    # was that the sandbox had ended without a result.
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.step("prepare", _prepared())
+    await world.launcher.tick()
+    assert _pod(world) == "implement"
+    _out_of_memory(world)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "provide-1", world.run(run["id"])["detail"]
+    ended = world.run(run["id"])["steps"][-2]
+    assert (ended["name"], ended["outcome"]) == ("implement", "lacks")
+    assert "used more memory than its sandbox may (6Gi)" in ended["detail"]
+    world.fake.finish(ROOM)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "implement"
+    told = json.dumps(world.job())
+    assert "Run one heavy command at a time" in told and "go on from there" in told
+    with world.sessions.begin() as session:
+        project = session.query(ProjectRecord).filter_by(name="falcone-workflow").one()
+        assert not project.sandbox_additions
+    # A second time the run fails, and says what it was.
+    _out_of_memory(world)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    failed = world.run(run["id"])
+    assert failed["state"] == "failed"
+    assert "used more memory than its sandbox may (6Gi)" in failed["detail"]
+    assert "one heavy command at a time had been added" in failed["detail"]
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_step_of_fixed_commands_ended_for_its_memory_is_not_taken_again(
+    world: Any,  # noqa: F811
+) -> None:
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.launcher.tick()
+    world.fake.finish(_prepared())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    assert _pod(world) == "install"
+    _out_of_memory(world)
+    await world.launcher.tick()
+    await world.launcher.tick()
+    failed = world.run(run["id"])
+    assert failed["state"] == "failed"
+    assert "used more memory than its sandbox may" in failed["detail"]
     await world.github.aclose()
