@@ -8,12 +8,13 @@ from __future__ import annotations
 import base64
 import copy
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from engineering_control.engine import validate
 from engineering_control.engine.builtin import BUILTIN, RESOLVE
-from engineering_control.engine.catalogue import TASKS, UPDATE_ROUNDS
+from engineering_control.engine.catalogue import TASKS, UPDATE_ROUNDS, UPDATE_ROUNDS_CEILING
 from engineering_control.engine.document import parse
 from engineering_control.engine.tasks import Checks
 from tests.test_checks_repair import LOG, _check, _cloned, _published
@@ -390,6 +391,40 @@ async def test_a_run_updates_as_often_as_its_flow_allows_and_no_more(world: Any)
         "is as often as the flow allows. Pull request #77 stays open; nothing is merged."
     )
     assert hub.merged == [] and hub.pushed == []
+    # Taken up by the platform itself it would end the same way.
+    world.runs.take_up(UUID(run["id"]), by="platform")
+    await world.launcher.tick()
+    again = world.run(run["id"])
+    assert (again["state"], again["outcome"]) == ("failed", "conflicts"), again["detail"]
+    # Taken up by hand it has one more, and only one.
+    hub.ahead_by = 6
+    taken = world.runs.take_up(UUID(run["id"]), by="administrator")
+    assert taken["detail"] == (
+        "Taken up again at checks by the administrator. Its pull request may be brought up "
+        "to date once more."
+    )
+    await world.launcher.tick()
+    going = world.run(run["id"])
+    assert (going["state"], going["outcome"]) == ("running", "behind"), going["detail"]
+    assert "update 4 of at most 4." in going["detail"]
+    assert going["steps"][-1]["name"] == "update"
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_run_at_the_most_updates_has_none_more_however_it_is_taken_up(
+    world: Any,  # noqa: F811
+) -> None:
+    hub = world.hub
+    hub.pull_state = {"mergeable": False}
+    hub.base_head = MAIN
+    earlier = [{"sha": str(n) * 40, "onto": MAIN} for n in range(UPDATE_ROUNDS_CEILING)]
+    run = await _published(world, updates=earlier)
+    taken = world.runs.take_up(UUID(run["id"]), by="administrator")
+    assert taken["detail"] == "Taken up again at checks by the administrator."
+    await world.launcher.tick()
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("failed", "conflicts"), ended["detail"]
     await world.github.aclose()
 
 

@@ -50,6 +50,15 @@ REPAIR_ROUNDS_CEILING: Final = 5
 # the two conflict: usually, and at most.
 UPDATE_ROUNDS: Final = 3
 UPDATE_ROUNDS_CEILING: Final = 5
+
+
+def updates_made(data: dict[str, Any]) -> int:
+    """How often a run brought its pull request up to date because the two conflicted. The
+    one made for a failed check was no conflict, and is not counted as one."""
+    updates = [entry for entry in data.get("updates") or [] if isinstance(entry, dict)]
+    return sum(1 for entry in updates if entry.get("for") != "checks")
+
+
 # What an item a flow produces can be, for the backlog to show and to sort by.
 ITEM_KINDS: Final = ("finding", "clean-up", "ui-finding", "ux-finding")
 # The tasks that report candidate findings, and the tasks that verify them.

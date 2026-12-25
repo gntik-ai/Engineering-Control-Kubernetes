@@ -53,7 +53,7 @@ from engineering_control.db.models import (
     WorkQueue,
     WorkQueueEntry,
 )
-from engineering_control.engine import amend, parts, provide, routing, stages
+from engineering_control.engine import amend, catalogue, parts, provide, routing, stages
 from engineering_control.engine.builtin import (
     BUILTIN,
     CANDIDATE_OF,
@@ -2591,6 +2591,13 @@ class Runs:
             if by != "platform":
                 # Whoever takes it up by hand starts the platform's own count anew.
                 data.pop("left", None)
+            if by != "platform" and run.outcome == "conflicts":
+                # Its updates are used up, and as it stood it would only end the same
+                # way: taken up by hand it has one more, within the platform's ceiling.
+                made = catalogue.updates_made(data)
+                if 0 < made < catalogue.UPDATE_ROUNDS_CEILING:
+                    data["update_rounds"] = made + 1
+                    said += " Its pull request may be brought up to date once more."
             if rounds is not None:
                 data["max_rounds"] = int(rounds)
                 said += f" It has {deliver.rounds_of(data)} rounds of correction."

@@ -44,6 +44,7 @@ from engineering_control.engine.catalogue import (
     UPDATE_ROUNDS_CEILING,
     VERIFYING,
     TaskType,
+    updates_made,
 )
 from engineering_control.engine.document import Document, Node
 from engineering_control.engine.prompts import CONTRACTS
@@ -2416,14 +2417,16 @@ class Conflicts:
         base = str(data.get("base_branch") or "")
         stays = f" Pull request #{number} stays open; nothing is merged."
         updates = [entry for entry in data.get("updates") or [] if isinstance(entry, dict)]
-        # The one made for a failed check was no conflict, and is not counted as one.
-        counted = sum(1 for entry in updates if entry.get("for") != "checks")
+        counted = updates_made(data)
         try:
             rounds = max(
                 0, min(int(ctx.params.get("rounds", UPDATE_ROUNDS)), UPDATE_ROUNDS_CEILING)
             )
         except (TypeError, ValueError):
             rounds = UPDATE_ROUNDS
+        if data.get("update_rounds"):
+            # One more was given to the run as it was taken up by hand.
+            rounds = min(max(rounds, int(data["update_rounds"])), UPDATE_ROUNDS_CEILING)
         if counted >= rounds:
             tried = (
                 f" It was brought up to date {counted} "
