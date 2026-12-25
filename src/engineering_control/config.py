@@ -103,6 +103,11 @@ class Settings(BaseSettings):
         # Where Go's module proxy hands out the modules it does not serve itself (it
         # answers a request for a large module with a redirect there).
         "storage.googleapis.com",
+        # The registries of Java (Maven Central) and .NET (NuGet), and where Microsoft
+        # publishes the .NET SDK, which NuGet does not hold.
+        "repo1.maven.org",
+        "api.nuget.org",
+        "builds.dotnet.microsoft.com",
         # Where a project's own Playwright fetches its browser from, when a run is given
         # one (engine/provide.py).
         "cdn.playwright.dev",

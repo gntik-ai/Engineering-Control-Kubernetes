@@ -266,6 +266,8 @@ def test_the_list_of_hosts_holds_names_and_narrow_domains_only() -> None:
     # by a wildcard.
     hosts = Settings().sandbox_egress_hosts
     assert {"api.anthropic.com", "chatgpt.com", "auth.openai.com", "github.com"} <= set(hosts)
+    # The registries a Java or .NET project's dependencies come from.
+    assert {"repo1.maven.org", "api.nuget.org", "builds.dotnet.microsoft.com"} <= set(hosts)
     assert not any(host.startswith("*.") for host in hosts)
     with pytest.raises(ValueError):
         Settings(sandbox_egress_host="0.0.0.0")  # noqa: S104 - refused outside a cluster

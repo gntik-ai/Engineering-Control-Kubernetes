@@ -486,8 +486,10 @@ connect to server".
 The list is the setting `ENGINEERING_SANDBOX_EGRESS_HOSTS` (a JSON list; a leading `*.`
 names every host under a domain). Its default, in `src/engineering_control/config.py`,
 holds the two subscriptions' hosts (`api.anthropic.com`; `chatgpt.com`, `auth.openai.com`,
-`api.openai.com`), GitHub's hosts for checking out, and the npm, PyPI, crates.io and Go
-module registries. It also holds the two hosts Playwright fetches its browsers from
+`api.openai.com`), GitHub's hosts for checking out, and the npm, PyPI, crates.io,
+Go module, Maven Central (`repo1.maven.org`) and NuGet (`api.nuget.org`) registries, with
+`builds.dotnet.microsoft.com` for the .NET SDK itself. It also holds the two hosts
+Playwright fetches its browsers from
 (`cdn.playwright.dev`, `playwright.download.prss.microsoft.com`), for the step that adds
 a project's browser to a run ("Add to the sandbox"), and `static.rust-lang.org`, where
 the same step fetches rustup and the Rust toolchain for a project written in Rust. `get.helm.sh` is where the same step fetches Helm, for a project whose charts are rendered and linted with it; the archive is checked against its release's sum. For Go that is three hosts: the module proxy, the checksum database,
