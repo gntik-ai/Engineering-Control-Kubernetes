@@ -233,6 +233,19 @@ async def test_the_checks_of_a_commit_are_read_and_a_merge_names_its_commit(worl
     assert (found.state, found.done, found.failed) == ("pending", 1, ())
     assert (found.pending, found.cancelled) == (("real-stack",), ("real-stack",))
     assert found.cancelled_runs == (), "not a job of GitHub Actions: nothing to start again"
+    # A job stopped at its own time limit is reported as cancelled as well: it failed.
+    slow = _check("test", conclusion="cancelled")
+    slow |= {"id": 31, "details_url": f"https://github.com/{REPOSITORY}/actions/runs/900/job/5"}
+    hub.check_runs = [_check("build"), slow]
+    found = await github.checks(REPOSITORY, SHA)
+    assert (found.state, found.cancelled, found.cancelled_runs) == ("pending", ("test",), (900,))
+    hub.annotations = {
+        31: [{"message": "The job has exceeded the maximum execution time of 1h0m0s"}],
+    }
+    found = await github.checks(REPOSITORY, SHA)
+    assert (found.state, found.failed, found.cancelled) == ("failed", ("test",), ())
+    assert [(job.check, job.job, job.run) for job in found.jobs] == [(31, 5, 900)]
+    assert (found.pending, found.cancelled_runs) == ((), ())
     # What other services report counts beside the workflows' jobs.
     hub.check_runs = [_check("build")]
     hub.statuses = [{"context": "coverage", "state": "pending"}]

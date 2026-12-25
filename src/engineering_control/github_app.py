@@ -187,6 +187,9 @@ CHECK_FAILED: Final = (
 # A check GitHub stopped before it ended: where jobs share a place to run, one that
 # waits is cancelled when another arrives. Nothing failed and nothing passed.
 CHECK_CANCELLED: Final = ("cancelled",)
+# A job that uses up its own time limit is reported as cancelled too. Its annotation says
+# so: that is a failure, and the same job started again would use its time up again.
+CHECK_OUT_OF_TIME: Final = "exceeded the maximum execution time"
 MERGE_METHODS: Final = ("squash", "merge", "rebase")
 
 
@@ -207,12 +210,24 @@ class FailedJob:
     run: int = 0
 
 
+def _job(name: str, run: dict[str, Any]) -> FailedJob:
+    where = ACTIONS_JOB.search(str(run.get("details_url") or ""))
+    number = run.get("id")
+    return FailedJob(
+        name,
+        check=number if isinstance(number, int) else 0,
+        job=int(where.group(2)) if where else 0,
+        run=int(where.group(1)) if where else 0,
+    )
+
+
 @dataclass(frozen=True)
 class Checks:
     """What GitHub's checks say of one commit: its workflows' jobs and the statuses
     other services report. ``state`` is "none" (nothing was run), "pending", "failed"
     (at least one ended badly, whatever the others do) or "passed". A check GitHub
-    cancelled is not done: it is among ``pending``, and named in ``cancelled``."""
+    cancelled is not done: it is among ``pending``, and named in ``cancelled``; a job that
+    was stopped at its own time limit has failed."""
 
     state: str
     total: int
@@ -1087,8 +1102,7 @@ class GitHubApp:
         failed: list[str] = []
         pending: list[str] = []
         jobs: list[FailedJob] = []
-        cancelled: list[str] = []
-        cancelled_runs: set[int] = set()
+        stopped: list[FailedJob] = []
         total = 0
         listed = runs.get("check_runs") if isinstance(runs, dict) else None
         for run in listed if isinstance(listed, list) else []:
@@ -1099,24 +1113,22 @@ class GitHubApp:
             if run.get("status") != "completed":
                 pending.append(name)
             elif run.get("conclusion") in CHECK_CANCELLED:
-                # Not done, and not a failure of the commit: it has to run again.
-                pending.append(name)
-                cancelled.append(name)
-                where = ACTIONS_JOB.search(str(run.get("details_url") or ""))
-                if where:
-                    cancelled_runs.add(int(where.group(1)))
+                stopped.append(_job(name, run))
             elif run.get("conclusion") in CHECK_FAILED:
                 failed.append(name)
-                where = ACTIONS_JOB.search(str(run.get("details_url") or ""))
-                number = run.get("id")
-                jobs.append(
-                    FailedJob(
-                        name,
-                        check=number if isinstance(number, int) else 0,
-                        job=int(where.group(2)) if where else 0,
-                        run=int(where.group(1)) if where else 0,
-                    )
-                )
+                jobs.append(_job(name, run))
+        cancelled: list[str] = []
+        cancelled_runs: set[int] = set()
+        for place, stop in enumerate(stopped):
+            if place < 5 and stop.job and await self._ran_out_of_time(full_name, stop.check):
+                failed.append(stop.name)
+                jobs.append(stop)
+                continue
+            # Not done, and not a failure of the commit: it has to run again.
+            pending.append(stop.name)
+            cancelled.append(stop.name)
+            if stop.run:
+                cancelled_runs.add(stop.run)
         reported = status.get("statuses") if isinstance(status, dict) else None
         for entry in reported if isinstance(reported, list) else []:
             if not isinstance(entry, dict):
@@ -1143,6 +1155,15 @@ class GitHubApp:
             cancelled=tuple(cancelled[:20]),
             cancelled_runs=tuple(sorted(cancelled_runs)[:5]),
         )
+
+    async def _ran_out_of_time(self, full_name: str, check: int) -> bool:
+        """Whether a job GitHub reports as cancelled was stopped at its own time limit. Where
+        that cannot be read it counts as cancelled, as before."""
+        try:
+            said = await self.check_annotations(full_name, check)
+        except GitHubAppError:
+            return False
+        return any(CHECK_OUT_OF_TIME in entry["message"] for entry in said)
 
     async def pull_state(self, full_name: str, number: int, *, reviews: bool = True) -> PullState:
         """How a pull request stands right now: open, merged or closed, the commit it is

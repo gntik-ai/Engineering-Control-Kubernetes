@@ -1826,3 +1826,9 @@ Now only a change to the record under review, the project's description or repos
 A delivery whose rounds of correction ran out could be given five rounds instead of three only by starting its item again from main. That threw away the change the rounds had brought closer. On 18 December #2162's restart rebuilt its change from nothing and ran out of rounds again. On 19 December #2199's run ended one review finding short, with its reviewed change kept.
 
 Now, while the failed run can still be taken up (its volume is kept for about a day), more rounds take it up where it failed. It keeps its change and its checkout, stays in the round it was in, and has five rounds from there. With `held` the run is paused as it is taken up, so that its next steps can be given notes before it goes on; the administrator lets it go on. Once the run can no longer be taken up, more rounds start the item again from main, as before.
+
+## A job stopped at its own time limit has failed (25 December)
+
+GitHub reports a job that uses up its `timeout-minutes` as "cancelled", like a job that lost its place to another. The platform reads a cancelled check as not done: it starts the job again after three minutes, at most three times, and repairs nothing. A job that is too slow would therefore have used its whole time limit up to four times before anybody heard of it. The builder's test of falcone-serverless pull request #528 showed the gap: it passed after 57 of its 60 minutes.
+
+The annotation of such a job says "exceeded the maximum execution time". Where a cancelled job of GitHub Actions carries it, the check now counts as failed: its jobs are started again once, as after any failure, and then an agent is given the end of the log and the annotation. Where the annotation is not there or cannot be read, the check counts as cancelled, as before.
