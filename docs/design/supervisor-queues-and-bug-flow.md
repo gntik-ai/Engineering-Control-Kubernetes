@@ -1847,3 +1847,12 @@ That memory was the reason for the two is concluded from where they stopped and 
 ## A reviewer knows how long it has (25 December)
 
 The review of falcone-charts #159 waited for complete test suites until its 50 minutes were over, and left no answer. Its instructions named no limit. The reviewer is now told how many minutes it has, to answer within 70% of them, and to run only the test files that cover the change, since the project's test commands run after it in any case.
+
+## A run is not charged for its wait after it is let go on, and can be given more time (25 December)
+
+The delivery of falcone #2292 ended "over budget": 519 minutes counted against the 480 its flow allows. Its steps had worked about 450. It had resolved its merge with main, and every test had passed; only the reading of that merge was still to come. Two things were wrong:
+
+- **The wait for a turn was counted after a hold.** The time a run's next step waits for an account or a sandbox is not time under way (24 December). A run that was held in between lost that rule: from the moment it was let go on until its step began, the wait counted as work, and so did a wait that came before the hold. Both are left out now.
+- **What it had made was deleted at once**, because a run over its budget could not go on in any case.
+
+**A run can be given more time**, like more rounds: "How long the run may take in all" in "Change this run", at most 24 hours, the ceiling every flow has. A run that ended over its time offers "Give it more time" and nothing else; with it, the run can be taken up again where it stopped, and its volume is kept for that like the one of any failed run. The page says how much time the run has had. For the supervisor it is `amend_run` with `time`; more than the flow gives waits for the administrator's word, as with rounds. The ceilings themselves are unchanged.

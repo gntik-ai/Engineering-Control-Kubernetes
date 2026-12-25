@@ -2247,7 +2247,9 @@ class Runs:
     def keep_volume(self, run_id: UUID, *, hours: int) -> bool:
         """Note that the volume of a run that failed is kept for ``hours``, so that the
         run can be taken up again with what it had made. False where the run is not one
-        that can be taken up: its volume is then let go as ever."""
+        that can be taken up: its volume is then let go as ever. One that ended over its
+        time is kept too: it can be given more of it (25 December: #2292 lost a merge
+        that was resolved and tested, with the reading of it still to come)."""
         if hours <= 0:
             return False
         with self.sessions.begin() as session:
@@ -2257,7 +2259,6 @@ class Runs:
                 or run.kind not in WORK_KINDS
                 or run.state != "failed"
                 or (run.data or {}).get("evaluation")
-                or run.outcome in NOT_TAKEN_UP
             ):
                 return False
             claim = workspace_claim(run.id)
@@ -2303,6 +2304,13 @@ class Runs:
         lay failed, and without the time it waited for the administrator."""
         started = self._started_with(session, run)
         if started is None:
+            return True
+        try:
+            # With what was changed for the run: it may have been given more time.
+            started = amend.apply(
+                started, [_note_row(row) for row in self._amendments(session, run.id)]
+            )
+        except amend.Refused:
             return True
         minutes = flow_budget("minutes", started.budgets)
         ended = _aware(run.finished_at) if run.finished_at else datetime.now(UTC)
@@ -2366,8 +2374,8 @@ class Runs:
             why_not = "A run of the Lab is tried again as a case of its evaluation."
         elif run.outcome in NOT_TAKEN_UP and self._spent_still(session, run):
             why_not = (
-                f"It would end the same way: {NOT_TAKEN_UP[str(run.outcome)]}. Start the "
-                "work again, or change the flow first."
+                f"It would end the same way: {NOT_TAKEN_UP[str(run.outcome)]}. Give it "
+                "more time if that is what ran out, or start the work again."
             )
         elif where is None:
             why_not = "The run did not fail at a task it can be taken up at."
@@ -2956,7 +2964,8 @@ class Runs:
         """The change itself, within the caller's transaction."""
         if run.kind not in WORK_KINDS:
             raise ProjectInvalid("Only a run of work on a project can be changed as it runs")
-        if run.state in FINISHED:
+        spent = run.state == "failed" and run.outcome in NOT_TAKEN_UP
+        if run.state in FINISHED and not (spent and kind == amend.TIME):
             raise ProjectConflict("The run has ended: no step of it is to come")
         made = self._amendments(session, run.id)
         if len(made) >= amend.AT_MOST:
@@ -3200,6 +3209,13 @@ class Runs:
                 "made": made,
                 "tasks": tasks,
                 "rounds_allowed": routing.rounds_allowed(document, dict(run.data or {}))
+                if document is not None
+                else None,
+                # How long the run was under way so far, and how long it may be.
+                "minutes_taken": self._minutes(
+                    session, run, _aware(run.finished_at) if run.finished_at else datetime.now(UTC)
+                ),
+                "minutes_allowed": flow_budget("minutes", document.budgets)
                 if document is not None
                 else None,
                 # What the run was given beyond the sandbox image, and what can be added.
@@ -3512,8 +3528,16 @@ class Runs:
             since = max(since, _aware(at))
             if kind == "began" and turn is not None:
                 waited += max(0.0, (_aware(at) - turn).total_seconds())
+            if kind == "paused" and turn is not None:
+                # It waited for its turn until it was held.
+                waited += max(0.0, (_aware(at) - turn).total_seconds())
             turn = None
             if kind in ("paused", "went_on"):
+                if kind == "went_on" and held and not under_way and asked is None:
+                    # Let go on, it stands in the line again until its step begins (25
+                    # December: #2292 was taken up held three times, waited 68 minutes
+                    # for a place after it was let go on, and ended over its 480).
+                    turn = _aware(at) if outside is None else None
                 held = kind == "paused"
                 continue
             if kind == "ended":

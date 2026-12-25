@@ -1146,6 +1146,9 @@ export interface RunFollowed {
   made?: RunAmendment[];
   tasks?: RunTask[];
   rounds_allowed?: number | null;
+  /** How long the run was under way so far, and how long it may be. */
+  minutes_taken?: number | null;
+  minutes_allowed?: number | null;
   /** What the run was given beyond the sandbox image, and what the platform can add by name. */
   provided?: { key: string; title: string; adds: string; at: string | null; service: boolean; own: boolean }[];
   can_add?: { key: string; title: string; adds: string }[];

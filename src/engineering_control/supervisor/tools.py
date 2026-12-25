@@ -703,6 +703,8 @@ class Toolbox:
         step = str(arguments.get("step") or "").strip() or None
         if change == "rounds":
             return amend.ROUNDS, None, {"rounds": arguments.get("rounds")}
+        if change == "time":
+            return amend.TIME, None, {"minutes": arguments.get("minutes")}
         if not step:
             raise ProjectInvalid("Say which task of the run's flow it is about")
         if change == "instruction":

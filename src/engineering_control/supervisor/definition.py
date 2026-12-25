@@ -1083,7 +1083,9 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "Change what one run of work follows from its next step on; its flow and other "
         "runs are not touched. ``change`` says what: instruction (the instruction of a "
         "task that is not under way), model (its model and effort on one subscription), "
-        "minutes (how long it may work), rounds (how many rounds the run has), skip (a "
+        "minutes (how long it may work), rounds (how many rounds the run has), time (how "
+        "many minutes the run may be under way in all, also for a run that ended over its "
+        "time, which can then be taken up again), skip (a "
         "task is passed, by the way it leads when all is well), put_before (a task of the "
         "catalogue is put before one, under a name of its own), send_back (once, when the "
         "step under way has ended, the run goes back to a task; that is a round; a run "
@@ -1093,7 +1095,7 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "run's flow with the change is checked like a flow that is saved: what would let "
         "the run publish what was not read by the other subscription, not tested, not "
         "scanned or not decided is refused, with the rule named. Within what the flow "
-        "gives (an instruction, fewer minutes or rounds, the same model reasoning no "
+        "gives (an instruction, fewer minutes, rounds or time, the same model reasoning no "
         "harder) it holds at once; beyond that, and for which steps a run takes, the "
         "administrator is asked, unless the project lets you. To add to the run's sandbox "
         "what a step found missing, put the task workspace.provide before that step: its "
@@ -1114,6 +1116,7 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
                         "model",
                         "minutes",
                         "rounds",
+                        "time",
                         "skip",
                         "put_before",
                         "send_back",

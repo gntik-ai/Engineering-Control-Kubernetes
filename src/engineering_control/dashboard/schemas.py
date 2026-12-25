@@ -387,7 +387,7 @@ class RunNoteInput(PlainChangeInput):
 class RunAmendInput(PlainChangeInput):
     """Change what one run follows, from its next step on."""
 
-    kind: Literal["set", "rounds", "skip", "before", "back"]
+    kind: Literal["set", "rounds", "time", "skip", "before", "back"]
     step: str | None = Field(default=None, max_length=40)
     value: dict[str, Any] = Field(default_factory=dict)
     why: str = Field(min_length=8, max_length=600)

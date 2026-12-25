@@ -99,6 +99,8 @@ def test_what_holds_for_every_flow_cannot_be_amended_away() -> None:
         # The limits of time and of rounds.
         assert _refused(flow, amend.SET, "repair", {"minutes": 300}) == "setting"
         assert _refused(flow, amend.ROUNDS, None, {"rounds": 99}) == "budget"
+        for minutes in (5, 1441, True, "600", None):
+            assert _refused(flow, amend.TIME, None, {"minutes": minutes}) == "budget"
         # Nothing but what one run may have of its own, and only of tasks it has.
         assert _refused(flow, amend.SET, "repair", {"providers": ["claude"]}) == "setting"
         assert _refused(flow, amend.SET, "verify", {"minutes": 10}) == "setting"
@@ -131,6 +133,8 @@ def test_what_the_supervisor_changes_by_itself_stays_within_the_flow() -> None:
     )
     assert beyond(amend.ROUNDS, None, {"rounds": 1}) is None
     assert beyond(amend.ROUNDS, None, {"rounds": 5}) == "More rounds than the run's flow gives it."
+    assert beyond(amend.TIME, None, {"minutes": 480}) is None
+    assert beyond(amend.TIME, None, {"minutes": 600}) == "More time than the run's flow gives it."
     assert "other than the one the flow gives" in str(
         beyond(amend.SET, "repair", {"models": {"claude": {"model": "another-model"}}})
     )

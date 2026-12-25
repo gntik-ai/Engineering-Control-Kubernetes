@@ -954,7 +954,7 @@ function TakeUp({
 }
 
 /** What whoever follows the run added, said and did; the pause; and a note for a step to come. */
-function Followed({ id, followed, running, reload }: { id: string; followed: RunFollowed; running: boolean; reload: () => void }) {
+function Followed({ id, followed, running, spent, reload }: { id: string; followed: RunFollowed; running: boolean; spent: boolean; reload: () => void }) {
   const [pending, setPending] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [pausing, setPausing] = useState(false);
@@ -966,7 +966,7 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
   const { paused, notes, said, actions, rounds } = followed;
   const made = followed.made ?? [];
   const provided = followed.provided ?? [];
-  if (!running && !paused && notes.length === 0 && said.length === 0 && actions.length === 0 && made.length === 0) return null;
+  if (!running && !spent && !paused && notes.length === 0 && said.length === 0 && actions.length === 0 && made.length === 0) return null;
   const [offered, setOffered] = useState<{ flow: string; version: number; problems?: unknown[] } | null>(null);
   const send = (key: string, path: string, body?: Record<string, unknown>, then?: (answer: unknown) => void) => {
     setPending(key);
@@ -1012,9 +1012,9 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
               Add a note for a step
             </Button>
           ) : null}
-          {running && followed.tasks?.length ? (
+          {(running || spent) && followed.tasks?.length ? (
             <Button size="sm" variant="secondary" disabled={pending !== null} onClick={() => setChanging(!changing)}>
-              Change this run
+              {spent ? 'Give it more time' : 'Change this run'}
             </Button>
           ) : null}
         </span>
@@ -1095,10 +1095,13 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
           </div>
         </Field>
       ) : null}
-      {changing && running ? (
+      {changing && (running || spent) ? (
         <ChangeRun
           tasks={followed.tasks ?? []}
           rounds={followed.rounds_allowed ?? null}
+          taken={followed.minutes_taken ?? null}
+          allowed={followed.minutes_allowed ?? null}
+          spent={spent}
           canAdd={followed.can_add ?? []}
           pending={pending === 'amend'}
           busy={pending !== null}
@@ -1221,6 +1224,7 @@ const CHANGES: { value: string; label: string }[] = [
   { value: 'instruction', label: 'The instruction of a task' },
   { value: 'model', label: 'The model and effort of a task' },
   { value: 'rounds', label: 'How many rounds the run has' },
+  { value: 'time', label: 'How long the run may take in all' },
   { value: 'skip', label: 'Pass a task' },
   { value: 'provide', label: 'Add something to the sandbox' },
   { value: 'before', label: 'Put a task before another' },
@@ -1233,6 +1237,9 @@ const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'];
 function ChangeRun({
   tasks,
   rounds,
+  taken,
+  allowed,
+  spent,
   canAdd,
   pending,
   busy,
@@ -1240,12 +1247,18 @@ function ChangeRun({
 }: {
   tasks: RunTask[];
   rounds: number | null;
+  taken: number | null;
+  allowed: number | null;
+  /** The run ended over its time: more of it is the one thing that can be changed. */
+  spent: boolean;
   canAdd: { key: string; title: string; adds: string }[];
   pending: boolean;
   busy: boolean;
   onChange: (body: Record<string, unknown>, then: () => void) => void;
 }) {
-  const [change, setChange] = useState('minutes');
+  const [change, setChange] = useState(spent ? 'time' : 'minutes');
+  // What is about the run itself, not about one of its tasks.
+  const ofRun = change === 'rounds' || change === 'time';
   const [step, setStep] = useState('');
   const [text, setText] = useState('');
   const [number, setNumber] = useState('');
@@ -1271,7 +1284,7 @@ function ChangeRun({
           ? free.filter((entry) => 'models' in entry.settings)
           : change === 'back'
             ? tasks.filter((entry) => entry.where !== 'platform')
-            : change === 'rounds'
+            : ofRun
               ? []
               : free.filter((entry) => !entry.next);
   const chosen = offered.find((entry) => entry.id === step) ?? null;
@@ -1279,6 +1292,7 @@ function ChangeRun({
   const whole = number.trim() !== '' && Number.isInteger(count) && count > 0;
   let value: Record<string, unknown> | null = null;
   if (change === 'rounds') value = whole ? { rounds: count } : null;
+  else if (change === 'time') value = whole ? { minutes: count } : null;
   else if (!chosen) value = null;
   else if (change === 'minutes') value = whole ? { minutes: count } : null;
   else if (change === 'instruction') value = text.trim() ? { instruction: text.trim() } : null;
@@ -1328,7 +1342,7 @@ function ChangeRun({
           <FieldLabel>What is changed</FieldLabel>
           <SimpleSelect
             aria-label="What is changed"
-            items={CHANGES}
+            items={spent ? CHANGES.filter((entry) => entry.value === 'time') : CHANGES}
             value={change}
             onValueChange={(next) => {
               setChange(next ?? 'minutes');
@@ -1337,7 +1351,7 @@ function ChangeRun({
             }}
           />
         </Field>
-        {change !== 'rounds' ? (
+        {!ofRun ? (
           <Field>
             <FieldLabel>
               {change === 'before'
@@ -1356,10 +1370,12 @@ function ChangeRun({
             />
           </Field>
         ) : null}
-        {change === 'minutes' || change === 'rounds' ? (
+        {change === 'minutes' || ofRun ? (
           <label className="grid gap-1 text-[13px]">
             {change === 'rounds'
               ? `Rounds${rounds ? ` (it has ${rounds})` : ''}`
+              : change === 'time'
+                ? `Minutes in all${allowed ? ` (it may take ${allowed}${taken !== null ? ` and has taken ${taken}` : ''})` : ''}`
               : `Minutes${chosen?.minutes ? ` (${chosen.minutes[0]} to ${chosen.minutes[1]}; it has ${chosen.settings.minutes ?? ''})` : ''}`}
             <Input className="w-28" type="number" min={1} value={number} onChange={(event) => setNumber(event.target.value)} />
           </label>
@@ -1491,7 +1507,7 @@ function ChangeRun({
           loading={pending}
           disabled={busy || value === null || why.trim().length < 8}
           onClick={() =>
-            onChange({ kind, step: change === 'rounds' ? null : step, value: value ?? {}, why: why.trim() }, () => {
+            onChange({ kind, step: ofRun ? null : step, value: value ?? {}, why: why.trim() }, () => {
               setWhy('');
               setText('');
               setNumber('');
@@ -1774,7 +1790,7 @@ function RunDetail({ id }: { id: string }) {
             ) : null}
             {run.line ? <LinePlace id={id} line={run.line} running={running} reload={resource.reload} /> : null}
             {run.state === 'failed' && run.followed?.take_up ? <TakeUp id={id} stands={run.followed.take_up} canAdd={(run.followed.can_add ?? []).filter((entry) => !(run.followed?.provided ?? []).some((had) => had.key === entry.key))} reload={resource.reload} /> : null}
-            {run.followed ? <Followed id={id} followed={run.followed} running={running} reload={resource.reload} /> : null}
+            {run.followed ? <Followed id={id} followed={run.followed} running={running} spent={run.state === 'failed' && run.outcome === 'over_budget'} reload={resource.reload} /> : null}
             {run.data.flow ? <RunGraph run={run} /> : null}
             {run.data.result ? <Produced run={run} result={run.data.result} /> : null}
             {run.data.change ? <Change change={run.data.change} /> : null}

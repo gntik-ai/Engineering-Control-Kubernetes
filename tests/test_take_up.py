@@ -207,10 +207,11 @@ async def test_the_time_a_run_is_held_between_its_steps_is_not_time_under_way(
         session.add(RunEvent(run_id=run_id, kind="ended", step="implement", position=2))
     newest("ended", hours=10)
     assert world.runs.minutes_running(run_id) in (89, 90)
-    # Let go on an hour ago: that hour counts again, and the pause stays out.
+    # Let go on an hour ago: the pause stays out, and so does that hour, in which the
+    # next step still waited for its turn.
     world.runs.resume(run_id, by="administrator")
     newest("went_on", hours=1)
-    assert world.runs.minutes_running(run_id) in (149, 150)
+    assert world.runs.minutes_running(run_id) in (89, 90)
     # A pause while its pull request's checks run is left out once, not twice.
     world.runs.run_progress(run_id, outcome="checking", detail="2 of 4 checks are running.")
     newest("progress", minutes=40)
@@ -259,10 +260,16 @@ async def test_the_time_the_next_step_waits_for_its_turn_is_not_time_under_way(
     happened("ended", minutes=15)
     happened("paused", minutes=10)
     happened("went_on", minutes=5)
-    assert world.runs.minutes_running(run_id) in (114, 115)
+    assert world.runs.minutes_running(run_id) in (104, 105)
     # From where it is taken up again, its step waits for its turn as well.
     happened("taken_up", minutes=4)
-    assert world.runs.minutes_running(run_id) in (110, 111)
+    assert world.runs.minutes_running(run_id) in (105, 106)
+    # And when it is let go on after it was taken up held: the wait stays out when its
+    # step begins, too.
+    happened("paused", minutes=3)
+    happened("went_on", minutes=2)
+    happened("began", minutes=1)
+    assert world.runs.minutes_running(run_id) in (106, 107)
 
 
 # --- a run that failed is taken up again ---------------------------------------------------
@@ -581,7 +588,9 @@ async def test_a_kept_volume_is_let_go_when_its_time_is_up_and_the_run_says_so(
 
 
 @pytest.mark.asyncio
-async def test_what_would_end_the_same_way_is_not_kept_and_not_taken_up(world: Any) -> None:  # noqa: F811
+async def test_what_would_end_the_same_way_is_not_taken_up_until_it_has_more_time(
+    world: Any,  # noqa: F811
+) -> None:
     failed = await _failed_at_implement(world)
     run_id = UUID(failed["id"])
     with world.sessions.begin() as session:
@@ -590,11 +599,37 @@ async def test_what_would_end_the_same_way_is_not_kept_and_not_taken_up(world: A
         # At work for a day and a half: more than any flow allows.
         run.started_at = datetime.now(UTC) - timedelta(hours=36)
         run.finished_at = datetime.now(UTC)
-    assert world.runs.keep_volume(run_id, hours=24) is False
+    # What it had made is kept: it can be given more time.
+    assert world.runs.keep_volume(run_id, hours=24) is True
     stands = world.runs.taking_up(run_id)
     assert stands["can"] is False and "would end the same way" in stands["why_not"]
     with pytest.raises(ProjectConflict, match="would end the same way"):
         world.runs.take_up(run_id, by="administrator")
+    # Nothing but its time is changed for a run that has ended, and no more of it is
+    # given than any flow may have: a day.
+    why = "It had one step left to take."
+    for kind, value in (("rounds", {"rounds": 5}), ("time", {"minutes": 2000})):
+        with pytest.raises((ProjectConflict, ProjectInvalid)):
+            world.runs.amend(run_id, kind=kind, step=None, value=value, by="administrator", why=why)
+    with world.sessions.begin() as session:
+        session.get(SandboxRun, run_id).started_at = datetime.now(UTC) - timedelta(hours=10)
+    assert world.runs.taking_up(run_id)["can"] is False
+    made = world.runs.amend(
+        run_id,
+        kind="time",
+        step=None,
+        value={"minutes": 720},
+        by="administrator",
+        why=why,
+    )
+    assert made["text"] == "The run may take 720 minutes in all."
+    said = world.runs.amendments(run_id)
+    assert said["minutes_allowed"] == 720 and said["minutes_taken"] in (599, 600)
+    stands = world.runs.taking_up(run_id)
+    assert (stands["can"], stands["at"]) == (True, "implement")
+    with world.sessions.begin() as session:
+        session.get(SandboxRun, run_id).started_at = datetime.now(UTC) - timedelta(hours=36)
+    assert world.runs.taking_up(run_id)["can"] is False
     # Where most of that time was a wait for the administrator's word, it was not at
     # work: it would not end the same way, and it can be taken up.
     with world.sessions.begin() as session:

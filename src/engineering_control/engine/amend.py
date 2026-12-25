@@ -30,12 +30,14 @@ from engineering_control.engine.document import NODE_ID, Document, Node
 # The kinds that change the document the run follows.
 SET: Final = "set"
 ROUNDS: Final = "rounds"
+# How long the run may be under way in all, in minutes.
+TIME: Final = "time"
 SKIP: Final = "skip"
 BEFORE: Final = "before"
 # Once, when the step under way has ended, the run goes back to a task.
 BACK: Final = "back"
-DOCUMENT_KINDS: Final = (SET, ROUNDS, SKIP, BEFORE)
-PARAMETERS: Final = (SET, ROUNDS)
+DOCUMENT_KINDS: Final = (SET, ROUNDS, TIME, SKIP, BEFORE)
+PARAMETERS: Final = (SET, ROUNDS, TIME)
 STRUCTURE: Final = (SKIP, BEFORE, BACK)
 KINDS: Final = (*DOCUMENT_KINDS, BACK)
 # The settings of a task that can be changed for one run.
@@ -111,6 +113,16 @@ def apply_one(document: Document, kind: str, step: str | None, value: dict[str, 
             budgets={**document.budgets, "rounds": rounds},
             nodes=type(document.nodes)(_repairs(node, rounds) for node in nodes),
         )
+    if kind == TIME:
+        minutes = value.get("minutes")
+        limit = BUDGETS["minutes"]
+        if isinstance(minutes, bool) or not isinstance(minutes, int):
+            raise Refused("budget", "The time of a run is a whole number of minutes.")
+        if not int(limit.low or 1) <= minutes <= int(limit.high or minutes):
+            raise Refused(
+                "budget", f"A run has between {limit.low} and {limit.high} minutes, like any flow."
+            )
+        return replace(document, budgets={**document.budgets, "minutes": minutes})
     node = document.node(str(step or ""))
     if node is None:
         raise Refused("task", f"The run's flow has no task {step}.")
@@ -260,6 +272,11 @@ def beyond(
         if int(value.get("rounds") or 0) > int(has or 0):
             return "More rounds than the run's flow gives it."
         return None
+    if kind == TIME:
+        has = started.budgets.get("minutes", BUDGETS["minutes"].default)
+        if int(value.get("minutes") or 0) > int(has or 0):
+            return "More time than the run's flow gives it."
+        return None
     node = started.node(str(step or "")) or current.node(str(step or ""))
     task = TASKS.get(node.task) if node is not None else None
     if node is None or task is None:
@@ -295,6 +312,8 @@ def words(kind: str, step: str | None, value: dict[str, Any]) -> str:
     """The amendment in a sentence, for the run's page and its record."""
     if kind == ROUNDS:
         return f"The run has {value.get('rounds')} rounds."
+    if kind == TIME:
+        return f"The run may take {value.get('minutes')} minutes in all."
     if kind == SKIP:
         return f"{step} is passed."
     if kind == BACK:
