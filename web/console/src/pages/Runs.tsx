@@ -108,6 +108,10 @@ const STEP_NAMES: Record<string, string> = {
 // In a run that produces items, these steps mean something else than in a delivery.
 const PRODUCER_STEP_NAMES: Record<string, string> = { verify: 'Verify the findings', review: 'Review the proposals' };
 
+// A note without a step goes to whichever begins next. Not an empty value: the selector
+// shows that as nothing chosen.
+const NEXT_STEP = '(next)';
+
 /**
  * What the two answers to a run that waits are called and what each does: publishing a
  * change, publishing and merging it when the flow goes on to merge, or, when GitHub's
@@ -957,7 +961,7 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
   const [why, setWhy] = useState('');
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState('');
-  const [noteFor, setNoteFor] = useState('');
+  const [noteFor, setNoteFor] = useState(NEXT_STEP);
   const [changing, setChanging] = useState(false);
   const { paused, notes, said, actions, rounds } = followed;
   const made = followed.made ?? [];
@@ -1058,11 +1062,11 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
               <SimpleSelect
                 aria-label="For which step"
                 items={[
-                  { value: '', label: 'The step that begins next' },
+                  { value: NEXT_STEP, label: 'The step that begins next' },
                   ...told.map((entry) => ({ value: entry.id, label: `${entry.id} (${entry.title})` })),
                 ]}
                 value={noteFor}
-                onValueChange={(next) => setNoteFor(next ?? '')}
+                onValueChange={(next) => setNoteFor(next || NEXT_STEP)}
               />
             </>
           ) : null}
@@ -1079,10 +1083,10 @@ function Followed({ id, followed, running, reload }: { id: string; followed: Run
               loading={pending === 'note'}
               disabled={pending !== null || note.trim().length < 8}
               onClick={() =>
-                send('note', `runs/${id}/notes`, { text: note.trim(), ...(noteFor ? { step: noteFor } : {}) }, () => {
+                send('note', `runs/${id}/notes`, { text: note.trim(), ...(noteFor === NEXT_STEP ? {} : { step: noteFor }) }, () => {
                   setNoting(false);
                   setNote('');
-                  setNoteFor('');
+                  setNoteFor(NEXT_STEP);
                 })
               }
             >
