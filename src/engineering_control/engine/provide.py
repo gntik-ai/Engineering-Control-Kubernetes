@@ -495,7 +495,11 @@ CATALOGUE: Final[dict[str, Provision]] = {
             "status and git diff first and go on from there. Run one heavy command at a time "
             "(a build, a complete test suite, a browser) and none in the background, and do "
             "not repeat the command that was running then: run the tests of what you change, "
-            "and name what you left out as not run.",
+            "one file at a time, and name what you left out as not run. A test runner starts "
+            "as many workers as the machine has processors, not the two of this sandbox, so "
+            "one command alone can use up the memory: hold it to one worker (vitest and jest "
+            "--maxWorkers=1, node --test --test-concurrency=1, playwright --workers=1, pytest "
+            "-n 0) and set NODE_OPTIONS=--max-old-space-size=2048 for Node.",
             signs=(re.escape(OUT_OF_MEMORY),),
             # Each run may be told once: kept, a first time would count as a second.
             keep=False,

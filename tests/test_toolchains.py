@@ -462,6 +462,9 @@ async def test_an_agent_ended_for_its_memory_is_taken_again_once_and_told(
     assert _pod(world) == "implement"
     told = json.dumps(world.job())
     assert "Run one heavy command at a time" in told and "go on from there" in told
+    # 26 December: falcone #2332's reader was ended three times with this said, each time
+    # by one test runner that took the processors of the whole machine for its own.
+    assert "--maxWorkers=1" in told and "--test-concurrency=1" in told
     with world.sessions.begin() as session:
         project = session.query(ProjectRecord).filter_by(name="falcone-workflow").one()
         assert not project.sandbox_additions
