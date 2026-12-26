@@ -479,7 +479,9 @@ CATALOGUE: Final[dict[str, Provision]] = {
             f"was ended by the cluster when it had written more than {TMP} there, and its "
             "work was lost. Remove what a build left under /tmp (a target folder, a copy of "
             "the workspace) once it is no longer needed, and do not start such a build "
-            "several times at once.",
+            "several times at once. A second full build does not fit either: try a thing out "
+            "with a temporary file in the workspace itself and remove it, or have the copy "
+            "build into the target folder that is already there (CARGO_TARGET_DIR).",
             tmp=ROOMY,
             # What the cluster says when it ends a pod for it. Nothing a command prints:
             # the step is gone by then, with what it had to say.
