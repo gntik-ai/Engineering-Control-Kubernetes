@@ -742,6 +742,45 @@ async def test_small_steps_do_not_hold_a_large_one_up_for_ever(
 
 
 @pytest.mark.asyncio
+async def test_a_paused_run_gives_the_account_back_it_waited_for_room_with(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engineering_control.db.models import ModelCall, SandboxRun
+
+    world.launcher.flows["sized"] = Sized()
+    world.account("Codex one", "chatgpt", max_concurrent=1)
+    world.fake.processors = 3
+    monkeypatch.setattr("engineering_control.sandbox.runs.ROOM_PATIENCE", timedelta(0))
+    large = _sized(world, "4")
+    await world.launcher.tick()
+    assert _step(world, large).account_id is not None, "it waited long enough to keep it"
+
+    def paused(why: dict[str, str] | None) -> None:
+        with world.sessions.begin() as session:
+            run = session.get(SandboxRun, _step(world, large).run_id)
+            run.data = {**run.data, "pause": why} if why else {}
+
+    paused({"why": "Something else comes first.", "by": "administrator", "at": ""})
+    small = _sized(world, "2")
+    await world.launcher.tick()
+    await world.launcher.tick()
+    held = _step(world, large)
+    assert held.state == "pending" and held.account_id is None
+    assert "Something else comes first." in (held.detail or "")
+    with world.sessions() as session:
+        out = session.query(ModelCall).filter_by(step_id=large, state="out").count()
+    assert out == 0
+    assert _step(world, small).state == "running", "the lane is free for another"
+    # Let go on, it starts as soon as there is room and the lane is free.
+    paused(None)
+    world.fake.processors = 4
+    world.fake.pods.clear()
+    world.runs.step_finished(small, state="succeeded", outcome="ok", detail=None)
+    await world.launcher.tick()
+    assert _step(world, large).state == "running"
+
+
+@pytest.mark.asyncio
 async def test_a_step_that_names_its_account_still_does_when_it_does_not_fit(world: Any) -> None:
     world.launcher.flows["sized"] = Sized()
     account = world.account("Codex one", "chatgpt")

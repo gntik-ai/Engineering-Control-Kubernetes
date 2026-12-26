@@ -2646,11 +2646,17 @@ class Runs:
 
     def step_held(self, step_id: UUID, detail: str) -> None:
         """A step that does not begin because its run is paused: it says so, and what it
-        has waiting in the line of calls leaves the line."""
+        has waiting in the line of calls leaves the line. An account it was given while
+        the cluster had no room for it is given back (26 December: falcone #1413, paused
+        so, kept one of the two lanes of a subscription for as long as it was paused)."""
+        self._no_room.pop(step_id, None)
         with self.sessions.begin() as session:
             step = session.get(SandboxStep, step_id)
             if step is None or step.state != "pending":
                 return
+            if step.account_id is not None:
+                calls.quietly(session, calls.step_back, step)
+                step.account_id = None
             if step.detail != detail[:600]:
                 step.detail = detail[:600]
             calls.quietly(session, calls.step_left, step)
