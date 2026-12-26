@@ -684,6 +684,7 @@ NOTHING_RAN: Final = re.compile(
     r"|No tests found"  # jest, Playwright
     r"|no tests ran"  # pytest
     r"|collected 0 items"
+    r"|No module named '?pytest\b"  # the Python it was started with holds none
 )
 
 
@@ -827,8 +828,13 @@ class BugTest:
                 "none",
                 "not_run",
                 _words(
-                    f"The bug's test was not run: {' and '.join(empty)} found no test in "
-                    f"what was written for the bug ({lines}). "
+                    f"The bug's test was not run: {' and '.join(empty)} "
+                    + (
+                        "is not installed in the Python it was started with"
+                        if all("No module named" in str(e.get("said") or "") for e in failed)
+                        else "found no test in what was written for the bug"
+                    )
+                    + f" ({lines}). "
                     + (
                         "Whether the fix makes it pass could not be checked here."
                         if fixing

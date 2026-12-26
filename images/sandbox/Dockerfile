@@ -67,7 +67,7 @@ COPY --from=node-tools /opt/sandbox/node /opt/sandbox/node
 # The browser of a step that looks at a project's running application: the base image's
 # Chromium, driven by the pinned driver through a helper that sets it up for a sandbox.
 COPY sandbox-browser/index.js /opt/sandbox/node/node_modules/sandbox-browser/index.js
-COPY semgrep.lock /opt/sandbox/semgrep.lock
+COPY semgrep.lock pytest.lock /opt/sandbox/
 RUN ldconfig \
     && ln --symbolic /usr/local/go/bin/go /usr/local/bin/go \
     && ln --symbolic /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
@@ -75,6 +75,9 @@ RUN ldconfig \
     && uv pip install --python /opt/sandbox/semgrep/bin/python --no-cache \
         --require-hashes --only-binary :all: --requirement /opt/sandbox/semgrep.lock \
     && ln --symbolic /opt/sandbox/semgrep/bin/semgrep /usr/local/bin/semgrep \
+    && python3.12 -m venv /opt/sandbox/pytest \
+    && uv pip install --python /opt/sandbox/pytest/bin/python --no-cache \
+        --require-hashes --only-binary :all: --requirement /opt/sandbox/pytest.lock \
     && for name in claude codex pnpm; do \
          ln --symbolic "/opt/sandbox/node/node_modules/.bin/${name}" "/usr/local/bin/${name}"; \
        done

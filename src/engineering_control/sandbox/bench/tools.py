@@ -707,6 +707,8 @@ def digest(question: dict[str, Any]) -> dict[str, Any]:
 
 # --- the tests of a change --------------------------------------------------------------------
 
+# The Python of the sandbox image that holds pytest.
+PYTEST = "/opt/sandbox/pytest/bin/python"
 PY_ROOTS = ("pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini", "setup.py")
 JS_TESTS = (".mjs", ".js", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".jsx")
 JS_CONFIGS = ("ts", "mts", "js", "mjs", "cjs")
@@ -902,6 +904,24 @@ def _playwright(test: str, where: str) -> tuple[str, str, list[str], str] | str 
     return "playwright", where, argv, os.path.relpath(test, where or ".")
 
 
+def _tester() -> str:
+    """The python3 of the sandbox where it holds pytest, and else the image's own: a
+    missing pytest fails like a test that fails, and says nothing of the change."""
+    if not os.path.exists(PYTEST):
+        return "python3"
+    try:
+        has = subprocess.run(  # noqa: S603
+            ["python3", "-c", "import pytest"],  # noqa: S607
+            cwd=REPO,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return PYTEST
+    return "python3" if has.returncode == 0 else PYTEST
+
+
 def runner_of(test: str) -> tuple[str, str, list[str], str] | str:
     """How one test file is run: the runner's name, the folder it runs in, the command
     before the files, and the file as the runner is given it. Or why it cannot be run."""
@@ -916,9 +936,9 @@ def runner_of(test: str) -> tuple[str, str, list[str], str] | str:
                 for where in dict.fromkeys([root, ""])
                 if _there(where, ".venv", "bin", "python")
             ),
-            "python3",
+            None,
         )
-        argv = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+        argv = [python or _tester(), "-m", "pytest", "-q", "-p", "no:cacheprovider"]
         return "pytest", root, argv, os.path.relpath(test, root or ".")
     if test.endswith("_test.go"):
         module = next((w for w in _above(folder) if _there(w, "go.mod")), None)

@@ -175,6 +175,15 @@ def test_every_python_package_of_the_scanner_is_locked_with_hashes() -> None:
     assert not re.search(r"^(-e|--index-url|--extra-index-url|git\+|https?:)", text, re.MULTILINE)
 
 
+def test_the_pytest_of_the_image_is_locked_with_hashes() -> None:
+    text = (SANDBOX / "pytest.lock").read_text()
+    names = re.findall(r"^([a-z]+)==\d+(?:\.\d+)+ \\$", text, re.MULTILINE)
+    assert names == ["iniconfig", "packaging", "pluggy", "pygments", "pytest"]
+    assert len(re.findall(r"# via pytest|^pytest==", text, re.MULTILINE)) == len(names)
+    assert text.count("--hash=sha256:") >= len(names)
+    assert "--requirement /opt/sandbox/pytest.lock" in DOCKERFILE
+
+
 def test_the_version_report_names_every_pinned_tool() -> None:
     report = (SANDBOX / "sandbox-versions").read_text()
     reported = set(re.findall(r"^version (\S+) ", report, re.MULTILINE))
@@ -185,6 +194,7 @@ def test_the_version_report_names_every_pinned_tool() -> None:
         "playwright",
         *(row[0] for row in _tools()),
         "semgrep",
+        "pytest",
         "chromium",
         "node",
         "git",

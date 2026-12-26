@@ -6,6 +6,7 @@ the code and run by the repository's own runner."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -455,3 +456,28 @@ async def test_what_the_related_tests_say_goes_back_to_the_model_that_wrote_the_
             break
     await stage.http.aclose()
     await stage.github.aclose()
+
+
+def test_the_images_pytest_is_used_where_python3_holds_none(
+    shop: dict[str, Any], monkeypatch: Any, tmp_path: Any
+) -> None:
+    tools, root = shop["tools"], shop["root"]
+    shutil.rmtree(root / "svc" / ".venv")
+
+    def started_with() -> str:
+        return str(tools.runner_of("svc/tests/test_price.py")[2][0])
+
+    # Outside the image there is only python3.
+    monkeypatch.setattr(tools, "PYTEST", str(tmp_path / "none"))
+    assert started_with() == "python3"
+    images = tmp_path / "python"
+    images.write_text("")
+    monkeypatch.setattr(tools, "PYTEST", str(images))
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    fake = folder / "python3"
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
+    for code, wanted in ((1, str(images)), (0, "python3")):
+        fake.write_text(f"#!/bin/sh\nexit {code}\n")
+        fake.chmod(0o755)
+        assert started_with() == wanted

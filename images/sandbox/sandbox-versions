@@ -32,3 +32,4 @@ version chromium chromium --version
 version node node --version
 version git git --version
 version python python3 --version
+version pytest /opt/sandbox/pytest/bin/python -m pytest --version

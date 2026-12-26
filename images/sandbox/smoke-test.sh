@@ -42,9 +42,10 @@ expected="$(
     awk '$1 !~ /^#/ && NF { print $1, $2 }' "${here}/toolchains.lock"
     sed -n 's/^ARG PYTHON_IMAGE=python:\(3\.12\.[0-9]*\)-.*/python312 \1/p' "${here}/Dockerfile"
     sed -n 's/^semgrep==\([0-9.]*\).*/semgrep \1/p' "${here}/semgrep.lock"
+    sed -n 's/^pytest==\([0-9.]*\).*/pytest \1/p' "${here}/pytest.lock"
   } | sort
 )"
-[[ "$(wc -l <<<"${expected}")" -eq 12 ]] || fail "expected twelve pinned tools, got: ${expected}"
+[[ "$(wc -l <<<"${expected}")" -eq 13 ]] || fail "expected thirteen pinned tools, got: ${expected}"
 reported="$(sandbox sandbox-versions)"
 echo "${reported}"
 actual="$(grep --invert-match --extended-regexp '^(node|git|python|chromium) ' <<<"${reported}" | sort)"

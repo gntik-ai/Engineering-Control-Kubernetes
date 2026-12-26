@@ -280,6 +280,8 @@ def test_a_runner_that_found_no_test_in_the_file_shows_nothing() -> None:
         "No tests found, exiting with code 1",
         "Error: No tests found.\nMake sure that arguments are regular expressions",
         "no tests ran in 0.01s",
+        # On 26 December this "showed" a bug, and after the fix it was "still failing".
+        "/workspace/.provided/python/bin/python3: No module named pytest",
     ):
         one = _concluded("fail", {}, {**found, "ran": [{**_group(1), "said": said}]})
         assert one.label == "not_run", said
