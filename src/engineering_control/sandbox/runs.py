@@ -2553,13 +2553,22 @@ class Runs:
                     or f"Given to the run as it was taken up again at {last.name}.",
                 )
             if last is not None and begins is not None:
+                provider = None if first or moved else last.provider
+                if provider is None and not first:
+                    # The task that failed had none, or another stands in its place now:
+                    # an agent's task cannot begin without a subscription.
+                    follows = self._started_with(session, run)
+                    if follows is not None:
+                        amended = [_note_row(row) for row in self._amendments(session, run.id)]
+                        follows = amend.apply(follows, amended)
+                        provider = self._provider_at(run, follows, begins)
                 session.add(
                     SandboxStep(
                         run_id=run.id,
                         position=last.position + 1,
                         name=begins,
                         state="pending",
-                        provider=None if first or moved else last.provider,
+                        provider=provider,
                         input={
                             key: value
                             for key, value in (last.input or {}).items()
@@ -2898,6 +2907,15 @@ class Runs:
         return name
 
     @staticmethod
+    def _provider_at(run: SandboxRun, document: Document, name: str) -> str | None:
+        """The subscriptions a task may be given to that is put next by hand, as the engine
+        would say when it comes to it: whatever writes stays with the run's writer."""
+        node = document.node(name)
+        if node is None or node.task not in TASKS:
+            return None
+        return routing.provider_for(node, (run.data or {}).get("ran") or {}, again=True)
+
+    @staticmethod
     def _under_way(session: Session, run: SandboxRun) -> tuple[set[str], set[str]]:
         """The tasks of the run that are under way, and the ones that are next already."""
         running: set[str] = set()
@@ -3126,7 +3144,8 @@ class Runs:
                     if instead in running or instead in _pending:
                         session.delete(step)
                     else:
-                        step.name, step.provider = instead, None
+                        step.name = instead
+                        step.provider = self._provider_at(run, after, instead)
                 if any(other["kind"] in amend.DOCUMENT_KINDS for other in left):
                     run.data = {**data, "flow_document": after.as_dict()}
                 else:

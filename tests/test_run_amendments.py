@@ -424,3 +424,63 @@ def test_a_step_whose_change_is_taken_back_gives_way_to_the_task_in_its_place(wo
             .limit(1)
         )
         assert (last.name, last.state, last.provider) == ("install", "pending", None)
+
+
+def test_an_agents_task_in_the_place_of_a_change_taken_back_has_a_subscription(
+    world: Any,  # noqa: F811
+) -> None:
+    """As on a live run: what was put before an agent's task failed and was taken back,
+    and the task in its place failed with "changing the code needs an account"."""
+    from datetime import UTC, datetime, timedelta
+
+    from engineering_control.db.models import KeptVolume
+
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    run_id = UUID(run["id"])
+    put = world.runs.amend(
+        run_id,
+        kind="before",
+        step="implement",
+        value={"id": "extra", "task": "check.tests"},
+        by="supervisor",
+        why=WHY,
+    )
+    with world.sessions.begin() as session:
+        for step in session.scalars(select(SandboxStep).where(SandboxStep.run_id == run_id)):
+            step.state = "succeeded"
+        session.add(
+            SandboxStep(run_id=run_id, position=9, name="extra", state="pending", attempt=0)
+        )
+        row = session.get(SandboxRun, run_id)
+        row.data = {**(row.data or {}), "ran": {"implement": "chatgpt", "@writer": "chatgpt"}}
+
+    def last() -> tuple[str, str, str | None]:
+        with world.sessions() as session:
+            step = session.scalar(
+                select(SandboxStep)
+                .where(SandboxStep.run_id == run_id)
+                .order_by(SandboxStep.position.desc())
+                .limit(1)
+            )
+            return step.name, step.state, step.provider
+
+    world.runs.take_back_amendment(run_id, UUID(put["id"]))
+    assert last() == ("implement", "pending", "chatgpt")
+
+    # A run left without one by an earlier version is given one as it is taken up again.
+    with world.sessions.begin() as session:
+        step = session.scalar(
+            select(SandboxStep).where(SandboxStep.run_id == run_id, SandboxStep.state == "pending")
+        )
+        step.state, step.outcome, step.provider = "failed", "not_started", None
+        row = session.get(SandboxRun, run_id)
+        row.state, row.finished_at = "failed", datetime.now(UTC)
+        session.add(
+            KeptVolume(
+                claim=f"kept-{run_id.hex[:12]}",
+                run_id=run_id,
+                kept_until=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+    world.runs.take_up(run_id, by="administrator")
+    assert last() == ("implement", "pending", "chatgpt")
