@@ -706,12 +706,14 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
     Tool(
         "extend_correction",
         "operate",
-        "Try a delivery again with more rounds of correction",
-        "For a delivery that failed because its rounds of correction ran out (the reviewer "
+        "Try a run again with more rounds of correction",
+        "For a delivery, or a run of a flow such as the fix of a bug, that failed because "
+        "its rounds of correction ran out (the reviewer "
         "still asked for changes, or the tests still failed, in the last round): give it "
         "five rounds instead of three, the platform's ceiling. While the run can be taken "
         "up (get_run says so under take_up) it goes on where it failed, with the change "
-        "it made, in the round it was in; after that the item is started again from main. "
+        "it made, in the round it was in; after that a delivery is started again from main, "
+        "and any other run is refused. "
         "Use it when the rounds were converging; it waits for the administrator when you "
         "are not sure or the work already ran several times within a day. With held true "
         "the run is paused as it is taken up, or, started again from main, before its "

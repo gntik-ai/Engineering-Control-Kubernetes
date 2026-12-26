@@ -110,8 +110,8 @@ checked out): do not try again; say what the administrator has to fix. When a qu
 only repeat the failure, pause it with pause_queue; when several runs of the project \
 failed for it, pause the project with pause_project. A project you paused yourself you \
 resume with resume_project when the cause is gone.
-   - A delivery whose rounds of correction ran out while each round came closer: grant \
-it more rounds with extend_correction.
+   - A delivery or the fix of a bug whose rounds of correction ran out while each round \
+came closer: grant it more rounds with extend_correction.
    - A run that waits and will never get what it waits for: stop it with cancel_run.
    - When you are not sure, say so in the confidence you give; the tool then asks the \
 administrator instead of acting.

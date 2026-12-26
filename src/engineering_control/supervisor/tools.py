@@ -75,7 +75,7 @@ from engineering_control.engine.library import plan_for_item, traits
 from engineering_control.engine.prompts import CONTRACTS
 from engineering_control.engine.records import FlowRecords, described
 from engineering_control.engine.simulate import simulate
-from engineering_control.flow_library import DELIVER, WORK_KINDS
+from engineering_control.flow_library import DELIVER, FLOW, WORK_KINDS
 from engineering_control.github_app import GitHubApp, GitHubAppError
 from engineering_control.sandbox.deliver import ROUNDS_CEILING, rounds_of, toolchain_for
 from engineering_control.sandbox.queues import Queues
@@ -1696,11 +1696,16 @@ class Toolbox:
             )
         if name == "extend_correction":
             run = self.runs.get(_uuid(arguments.get("run"), "a run"))
-            if run["kind"] != DELIVER or not run["item_id"]:
-                raise ProjectInvalid("Only the delivery of an item has rounds of correction")
+            delivers = run["kind"] == DELIVER and bool(run["item_id"])
+            if not delivers and run["kind"] != FLOW:
+                raise ProjectInvalid(
+                    "Only the delivery of an item or a run of a flow has rounds of correction"
+                )
             if run["state"] != "failed" or run["outcome"] not in OUT_OF_ROUNDS:
                 raise ProjectConflict("The run did not fail for lack of rounds of correction")
-            had = rounds_of(run["data"])
+            # What the run's own flow allows, with what the run was changed to have.
+            allowed = self.runs.amendments(UUID(run["id"]))["rounds_allowed"]
+            had = int(allowed or rounds_of(run["data"]))
             if had >= ROUNDS_CEILING:
                 raise ProjectConflict(
                     f"The run already had {had} rounds, the most the platform allows"
@@ -1714,6 +1719,10 @@ class Toolbox:
             # the round it was in: starting the item again from main lost the reviewed
             # change of #2162's run on 18 December and ran out of rounds once more.
             stands = self.runs.taking_up(UUID(run["id"]))
+            if not stands["can"] and not delivers:
+                # The fix of a bug, and any other run of a flow, delivers no item that
+                # could be started again: it goes on with its change or not at all.
+                raise ProjectConflict(str(stands["why_not"]))
             if stands["can"]:
                 held = " It is held until it is let go on." if arguments.get("held") is True else ""
                 return Intent(

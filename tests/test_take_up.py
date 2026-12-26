@@ -1135,6 +1135,52 @@ async def test_more_rounds_go_on_with_the_change_the_run_made(
 
 
 @pytest.mark.asyncio
+async def test_the_fix_of_a_bug_is_given_more_rounds_as_a_delivery_is(
+    world: Any,  # noqa: F811
+) -> None:
+    # On 26 December the fix of falcone #2332 ended on its third round, two findings short,
+    # and the supervisor was refused: only deliveries had rounds. A run of a flow goes on
+    # with its change; where that is gone, there is no item to start again from main.
+    failed = await _failed_at_implement(world)
+    run_id = UUID(failed["id"])
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.kind = "flow"
+        run.outcome = "changes_requested"
+        run.detail = "The reviewer asks for changes. That was round 3, the last one."
+    toolbox = toolbox_from(world.sessions, None)
+    asked = {"run": failed["id"], "reason": "Each round came closer.", "confidence": "high"}
+    intent = toolbox._intent("extend_correction", asked)
+    assert intent.summary.endswith("with 5 rounds of correction instead of 3."), intent.summary
+    done = toolbox._perform("extend_correction", asked)
+    assert (done["run"], done["rounds"], done["kept"]) == (failed["id"], 5, True)
+    assert world.run(failed["id"])["data"]["max_rounds"] == 5
+
+    # It ran out of those too: five is the ceiling, for this run as for any.
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.state, run.outcome = "failed", "changes_requested"
+        run.finished_at = datetime.now(UTC)
+        for step in session.scalars(select(SandboxStep).where(SandboxStep.run_id == run_id)):
+            step.state = "failed" if step.state == "pending" else step.state
+    with pytest.raises(ProjectConflict, match="already had 5 rounds"):
+        toolbox._intent("extend_correction", asked)
+
+    # Its volume is gone: a run without an item is refused, and nothing is started.
+    with world.sessions.begin() as session:
+        run = session.get(SandboxRun, run_id)
+        run.data = {key: value for key, value in run.data.items() if key != "max_rounds"}
+        for row in session.scalars(select(KeptVolume).where(KeptVolume.run_id == run_id)):
+            session.delete(row)
+        run.finished_at = datetime.now(UTC) - timedelta(days=30)
+    stands = world.runs.taking_up(run_id)
+    assert not stands["can"], stands
+    with pytest.raises(ProjectConflict):
+        toolbox._intent("extend_correction", asked)
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
 async def test_a_take_up_the_administrator_confirmed_and_held_is_theirs_to_let_go(
     world: Any,  # noqa: F811
 ) -> None:
