@@ -794,8 +794,16 @@ def test_nothing_of_the_platform_may_run_on_the_sandbox_node() -> None:
     assert len(clusters) == 1
     for cluster in clusters:
         name = cluster["metadata"]["name"]
-        assert cluster["spec"]["affinity"]["nodeAffinity"] == rule, name
-        assert "tolerations" not in cluster["spec"]["affinity"], name
+        affinity = cluster["spec"]["affinity"]
+        # It may go to the platform's own node, and prefers it while it moves there.
+        platform = {"key": "engineering-control/platform", "operator": "In", "values": ["true"]}
+        assert affinity["nodeAffinity"] == {
+            **rule,
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+                {"weight": 100, "preference": {"matchExpressions": [platform]}}
+            ],
+        }, name
+        assert [t["key"] for t in affinity["tolerations"]] == ["engineering-control/platform"], name
 
 
 def test_only_three_processes_hold_the_github_app_key_and_none_its_client_secret() -> None:
