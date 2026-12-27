@@ -36,6 +36,9 @@ from engineering_control.secret_files import read_mounted_secret
 API = "https://api.github.com"
 API_VERSION = "2022-11-28"
 REQUEST_SECONDS = 10.0
+# How long to wait before asking GitHub again for what is safe to ask twice: storing a
+# file, a tree or a commit that no branch points at yet.
+REPEAT_AFTER_SECONDS: Final = (1.0, 3.0, 8.0)
 PAGE_SIZE = 100
 MAX_REPOSITORIES = 2000
 MAX_ISSUES = 2000
@@ -941,11 +944,19 @@ class GitHubApp:
 
         With ``merged``, the commit merges that commit into ``parent``: it has both as
         its parents, and the files are what differs from ``merged``, so that everything
-        else is as ``merged`` has it."""
+        else is as ``merged`` has it.
+
+        GitHub now and then answers one of these requests with an error of its own. Each
+        is asked again a few times: nothing here is seen by anyone before a branch is
+        made or moved, and the same file stored twice is the same file."""
         repository = f"/repos/{full_name}"
         missing = f"{full_name} no longer has what the change was made on"
         base = await self._request(
-            "GET", f"{repository}/git/commits/{merged or parent}", token=token, not_found=missing
+            "GET",
+            f"{repository}/git/commits/{merged or parent}",
+            token=token,
+            not_found=missing,
+            repeat=True,
         )
         entries: list[dict[str, Any]] = []
         for file in files:
@@ -958,6 +969,7 @@ class GitHubApp:
                     f"{repository}/git/blobs",
                     token=token,
                     not_found=missing,
+                    repeat=True,
                     json={
                         "content": base64.b64encode(file.content).decode("ascii"),
                         "encoding": "base64",
@@ -970,6 +982,7 @@ class GitHubApp:
             f"{repository}/git/trees",
             token=token,
             not_found=missing,
+            repeat=True,
             json={"base_tree": base["tree"]["sha"], "tree": entries},
         )
         made = await self._request(
@@ -977,6 +990,7 @@ class GitHubApp:
             f"{repository}/git/commits",
             token=token,
             not_found=missing,
+            repeat=True,
             json={
                 "message": message,
                 "tree": tree["sha"],
@@ -1822,14 +1836,24 @@ class GitHubApp:
         gone: Any = None,
         empty: bool = False,
         explain: bool = False,
+        repeat: bool = False,
         **options: Any,
     ) -> Any:
-        try:
-            response = await self.client.request(
-                method, url, headers={"Authorization": f"Bearer {token}"}, **options
-            )
-        except httpx.HTTPError as error:
-            raise GitHubAppError("GitHub did not answer") from error
+        """Ask GitHub one thing. With ``repeat``, for what is safe to ask twice, an error
+        on GitHub's side is not the end: it is asked again after each pause of
+        REPEAT_AFTER_SECONDS."""
+        for pause in (*(REPEAT_AFTER_SECONDS if repeat else ()), None):
+            try:
+                response = await self.client.request(
+                    method, url, headers={"Authorization": f"Bearer {token}"}, **options
+                )
+            except httpx.HTTPError as error:
+                if pause is None:
+                    raise GitHubAppError("GitHub did not answer") from error
+            else:
+                if pause is None or response.status_code < 500:
+                    break
+            await asyncio.sleep(pause)
         if response.status_code in {401, 403}:
             raise GitHubAppError("GitHub refused the app's credentials")
         if response.status_code == 404:

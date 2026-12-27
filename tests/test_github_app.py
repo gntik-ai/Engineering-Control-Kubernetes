@@ -18,7 +18,13 @@ from engineering_control.config import Settings
 from engineering_control.dashboard.app import create_app
 from engineering_control.dashboard.repository import DashboardRepository
 from engineering_control.db.base import Base
-from engineering_control.github_app import GitHubApp, GitHubAppError, app_token, load_private_key
+from engineering_control.github_app import (
+    ChangedFile,
+    GitHubApp,
+    GitHubAppError,
+    app_token,
+    load_private_key,
+)
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - deterministic test fixture
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -307,3 +313,80 @@ def test_without_the_app_the_console_says_so_and_accepts_a_typed_repository(
         assert _create(client, name="docs", repository="gntik-ai/docs").status_code == 201
     finally:
         client.__exit__(None, None, None)
+
+
+class Flaky:
+    """GitHub as a change is published on it, with an error of its own for the first
+    ``errors`` requests to ``where``."""
+
+    def __init__(self, where: str, errors: int) -> None:
+        self.where, self.errors = where, errors
+        self.asked: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/access_tokens"):
+            return httpx.Response(
+                201, json={"token": "t", "expires_at": "2099-01-01T00:00:00Z", "permissions": {}}
+            )
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        self.asked.append(path.rsplit("/", 1)[-1])
+        if path.endswith(self.where) and self.errors > 0:
+            self.errors -= 1
+            return httpx.Response(500, json={"message": "Server Error"})
+        if "/git/commits/" in path:
+            return httpx.Response(200, json={"tree": {"sha": "b" * 40}})
+        if path.endswith("/pulls"):
+            return httpx.Response(201, json={"number": 7, "html_url": "https://github.com/x/y/7"})
+        return httpx.Response(201, json={"sha": "c" * 40})
+
+
+async def _publish(tmp_path: Path, hub: Flaky) -> Any:
+    app = GitHubApp(
+        app_id=1,
+        installation_id=2,
+        private_key_file=_key_file(tmp_path),
+        transport=httpx.MockTransport(hub),
+    )
+    try:
+        return await app.publish(
+            "gntik-ai/falcone",
+            base_branch="main",
+            base_sha="a" * 40,
+            branch="engineering-control/issue-1-abc",
+            message="m",
+            title="t",
+            body="b",
+            files=[ChangedFile(path="a.txt", mode="100644", content=b"a")],
+        )
+    finally:
+        await app.aclose()
+
+
+@pytest.mark.parametrize("where", ["/git/blobs", "/git/trees", "/git/commits"])
+async def test_an_error_of_githubs_while_a_change_is_stored_is_asked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    monkeypatch.setattr("engineering_control.github_app.REPEAT_AFTER_SECONDS", (0.0, 0.0, 0.0))
+    hub = Flaky(where, errors=3)
+    pull = await _publish(tmp_path, hub)
+    assert pull.number == 7
+    assert hub.asked.count(where.rsplit("/", 1)[-1]) == 4
+    assert (hub.asked.count("refs"), hub.asked.count("pulls")) == (1, 1)
+
+
+async def test_github_is_not_asked_for_ever_and_what_others_see_is_asked_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("engineering_control.github_app.REPEAT_AFTER_SECONDS", (0.0, 0.0, 0.0))
+    hub = Flaky("/git/blobs", errors=9)
+    with pytest.raises(GitHubAppError, match="GitHub answered 500"):
+        await _publish(tmp_path, hub)
+    assert hub.asked.count("blobs") == 4 and "refs" not in hub.asked
+    # Making the branch and opening the pull request is seen by others: asked once.
+    for where in ("/git/refs", "/pulls"):
+        hub = Flaky(where, errors=1)
+        with pytest.raises(GitHubAppError, match="GitHub answered 500"):
+            await _publish(tmp_path, hub)
+        assert hub.asked.count(where.rsplit("/", 1)[-1]) == 1
