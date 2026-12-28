@@ -48,7 +48,10 @@ spec:
         - ipBlock: {cidr: 10.42.5.0/32}
         # aibot
         - ipBlock: {cidr: 100.64.0.5/32}
-        - ipBlock: {cidr: 10.42.17.0/32}
+        - ipBlock: {cidr: 10.42.20.0/32}
+        # node-controller
+        - ipBlock: {cidr: 100.64.0.8/32}
+        - ipBlock: {cidr: 10.42.21.0/32}
       ports:
         - protocol: TCP
           port: 8750

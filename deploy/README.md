@@ -50,6 +50,29 @@ else ("A namespace of the cluster for a project", below). The node addresses are
 `base/network-policy.yaml` and, for the sign-in counter, in `base/configuration.yaml`; both
 change if a node is added or renumbered.
 
+## The platform's node
+
+The platform's own pods, the bootstrap Jobs included, run on one node and share it with no
+other workload: `node-controller`, chosen by the administrator. (The sandboxes' proxy is the
+exception, below.) They ask for the label `engineering-control/platform=true` and are the
+only ones that tolerate the taint of the same name. The administrator sets both, before a version with this rule is synchronised:
+without a node that carries the label, every pod of the platform waits.
+
+```bash
+kubectl label node node-controller engineering-control/platform=true
+kubectl taint node node-controller engineering-control/platform=true:NoSchedule
+```
+
+What tolerates every taint, such as the agents that collect logs and metrics from each
+node, runs there as well.
+
+The sandboxes' proxy (`base/egress.yaml`) does not follow this rule: it stays on a node near
+the sandboxes, so that their traffic takes no detour and leaves from the same address as
+before.
+
+The database is moving there and has two copies meanwhile, so for now it only prefers the
+node.
+
 ## The sandbox node
 
 Runs execute code the platform does not control, so sandboxes get a node to themselves:

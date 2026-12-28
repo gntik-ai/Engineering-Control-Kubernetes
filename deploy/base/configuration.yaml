@@ -18,7 +18,8 @@ data:
   # such connections may say which client address a sign-in attempt is counted against.
   ENGINEERING_DASHBOARD_TRUSTED_PROXY_NETWORKS: >-
     ["10.0.1.1/32", "10.42.0.0/32", "100.64.0.7/32", "10.42.3.0/32",
-    "100.64.0.6/32", "10.42.5.0/32", "100.64.0.5/32", "10.42.17.0/32"]
+    "100.64.0.6/32", "10.42.5.0/32", "100.64.0.5/32", "10.42.20.0/32",
+    "100.64.0.8/32", "10.42.21.0/32"]
   ENGINEERING_DASHBOARD_SESSION_KEY_FILE: /var/run/secrets/engineering-control/session.key
   # What a step's grant to reach a project's own application is signed with: the
   # launcher signs, the sandboxes' proxy checks.

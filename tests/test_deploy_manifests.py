@@ -771,39 +771,55 @@ def test_the_registry_chart_holds_no_credential() -> None:
     assert values == {"username": "", "token": "", "sandboxNamespace": SANDBOX_NAMESPACE}
 
 
-def test_nothing_of_the_platform_may_run_on_the_sandbox_node() -> None:
-    """Sandboxes run code the platform does not control; they get a node to themselves."""
-    rule = {
-        "requiredDuringSchedulingIgnoredDuringExecution": {
-            "nodeSelectorTerms": [
-                {
-                    "matchExpressions": [
-                        {"key": "engineering-control/sandbox", "operator": "DoesNotExist"},
-                        {"key": "kubernetes.io/hostname", "operator": "NotIn", "values": ["aibot"]},
-                    ]
-                }
-            ]
+def test_the_platform_runs_on_its_own_node_and_never_on_the_sandbox_node() -> None:
+    """Sandboxes run code the platform does not control; they get a node to themselves, and
+    so does the platform. The sandboxes' proxy stays near them for now, and the database
+    only prefers the platform's node while it moves there."""
+    not_with_sandboxes = [
+        {"key": "engineering-control/sandbox", "operator": "DoesNotExist"},
+        {"key": "kubernetes.io/hostname", "operator": "NotIn", "values": ["aibot"]},
+    ]
+    own_node = {"key": "engineering-control/platform", "operator": "In", "values": ["true"]}
+    tolerations = [
+        {
+            "key": "engineering-control/platform",
+            "operator": "Equal",
+            "value": "true",
+            "effect": "NoSchedule",
         }
-    }
+    ]
+
+    def rule(*expressions: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [{"matchExpressions": list(expressions)}]
+            }
+        }
+
     pods = _pod_specs()
     assert len(pods) >= 8
+    assert [name for name, _ in pods if name.endswith("-egress")]
     for name, spec in pods:
-        assert spec.get("affinity", {}).get("nodeAffinity") == rule, name
-        assert "nodeSelector" not in spec and "tolerations" not in spec, name
+        assert "nodeSelector" not in spec, name
+        placement = spec.get("affinity", {}).get("nodeAffinity")
+        if name.endswith("-egress"):
+            assert placement == rule(*not_with_sandboxes), name
+            assert "tolerations" not in spec, name
+        else:
+            assert placement == rule(own_node, *not_with_sandboxes), name
+            assert spec.get("tolerations") == tolerations, name
     clusters = [d for d in _documents() if d["kind"] == "Cluster"]
     assert len(clusters) == 1
     for cluster in clusters:
         name = cluster["metadata"]["name"]
         affinity = cluster["spec"]["affinity"]
-        # It may go to the platform's own node, and prefers it while it moves there.
-        platform = {"key": "engineering-control/platform", "operator": "In", "values": ["true"]}
         assert affinity["nodeAffinity"] == {
-            **rule,
+            **rule(*not_with_sandboxes),
             "preferredDuringSchedulingIgnoredDuringExecution": [
-                {"weight": 100, "preference": {"matchExpressions": [platform]}}
+                {"weight": 100, "preference": {"matchExpressions": [own_node]}}
             ],
         }, name
-        assert [t["key"] for t in affinity["tolerations"]] == ["engineering-control/platform"], name
+        assert affinity["tolerations"] == tolerations, name
 
 
 def test_only_three_processes_hold_the_github_app_key_and_none_its_client_secret() -> None:

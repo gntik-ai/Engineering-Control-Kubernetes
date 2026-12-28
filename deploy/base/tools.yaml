@@ -37,12 +37,21 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
-      # Never on the node reserved for sandboxes (see deploy/README.md).
+      # Only on the node reserved for the platform, whose taint it tolerates, and never on
+      # the one reserved for sandboxes (see deploy/README.md).
+      tolerations:
+        - key: engineering-control/platform
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
               - matchExpressions:
+                  - key: engineering-control/platform
+                    operator: In
+                    values: ["true"]
                   - key: engineering-control/sandbox
                     operator: DoesNotExist
                   - key: kubernetes.io/hostname
