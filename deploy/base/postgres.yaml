@@ -7,12 +7,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "0"
 spec:
-  # Two copies while the database moves to node-controller, the node reserved for the
-  # platform. Nothing switches until the administrator says so, and a short fault of the
-  # network moves nothing.
-  instances: 2
-  primaryUpdateStrategy: supervised
-  failoverDelay: 120
+  instances: 1
   # How long a restart waits for clients to leave by themselves (the default is 180).
   smartShutdownTimeout: 15
   imageName: ghcr.io/cloudnative-pg/postgresql:17
