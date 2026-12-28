@@ -17,9 +17,9 @@ spec:
       owner: engineering_control
       encoding: UTF8
       dataChecksums: true
-  # Never on the node reserved for sandboxes (see deploy/README.md). A new copy goes to the
-  # platform's node when it can: a preference only, because the first copy's disk is on
-  # another node and it could not start again under a strict rule.
+  # Only on the platform's own node, and never on the one reserved for sandboxes (see
+  # deploy/README.md). The data is on that node's disk: moving it means building a second
+  # copy elsewhere first, not changing this rule.
   affinity:
     tolerations:
       - key: engineering-control/platform
@@ -27,16 +27,12 @@ spec:
         value: "true"
         effect: NoSchedule
     nodeAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
-          preference:
-            matchExpressions:
-              - key: engineering-control/platform
-                operator: In
-                values: ["true"]
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:
           - matchExpressions:
+              - key: engineering-control/platform
+                operator: In
+                values: ["true"]
               - key: engineering-control/sandbox
                 operator: DoesNotExist
               - key: kubernetes.io/hostname

@@ -70,8 +70,9 @@ The sandboxes' proxy (`base/egress.yaml`) does not follow this rule: it stays on
 the sandboxes, so that their traffic takes no detour and leaves from the same address as
 before.
 
-The database is moving there and has two copies meanwhile, so for now it only prefers the
-node.
+The database follows the rule too, and its data is on that node's disk. To move it, a second
+copy has to be built on the other node and made the primary first: under a changed rule alone
+it would wait for a disk it cannot reach.
 
 ## The sandbox node
 

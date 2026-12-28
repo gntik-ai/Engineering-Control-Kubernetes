@@ -787,8 +787,7 @@ def test_the_platform_accepts_the_trusted_proxies_it_is_deployed_with() -> None:
 
 def test_the_platform_runs_on_its_own_node_and_never_on_the_sandbox_node() -> None:
     """Sandboxes run code the platform does not control; they get a node to themselves, and
-    so does the platform. The sandboxes' proxy stays near them for now, and the database
-    only prefers the platform's node while it moves there."""
+    so does the platform, its database included. The sandboxes' proxy stays near them."""
     not_with_sandboxes = [
         {"key": "engineering-control/sandbox", "operator": "DoesNotExist"},
         {"key": "kubernetes.io/hostname", "operator": "NotIn", "values": ["aibot"]},
@@ -827,12 +826,7 @@ def test_the_platform_runs_on_its_own_node_and_never_on_the_sandbox_node() -> No
     for cluster in clusters:
         name = cluster["metadata"]["name"]
         affinity = cluster["spec"]["affinity"]
-        assert affinity["nodeAffinity"] == {
-            **rule(*not_with_sandboxes),
-            "preferredDuringSchedulingIgnoredDuringExecution": [
-                {"weight": 100, "preference": {"matchExpressions": [own_node]}}
-            ],
-        }, name
+        assert affinity["nodeAffinity"] == rule(own_node, *not_with_sandboxes), name
         assert affinity["tolerations"] == tolerations, name
 
 
