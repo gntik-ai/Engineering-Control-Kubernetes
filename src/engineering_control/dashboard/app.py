@@ -810,6 +810,7 @@ def create_app(
     )
 
     lane = memory.Lane()
+    shared = memory.Shared()
 
     @app.middleware("http")
     async def memory_of_calls(request: Request, call_next: Any) -> Response:
@@ -2291,8 +2292,11 @@ def create_app(
         measured, and day by day between. Nothing is asked of a model."""
         try:
             return JSONResponse(
-                await asyncio.to_thread(
-                    repo(request).planning_health.report, name, days=days, refresh=refresh
+                await shared.read(
+                    f"planning-health {name} {days} {refresh}",
+                    lambda: asyncio.to_thread(
+                        repo(request).planning_health.report, name, days=days, refresh=refresh
+                    ),
                 )
             )
         except ProjectNotFound:
@@ -4647,7 +4651,7 @@ def create_app(
         authenticated = await require_session(request, api=True)
         if isinstance(authenticated, Response):
             return authenticated
-        return JSONResponse(await service(request).inbox())
+        return JSONResponse(await shared.read("inbox", service(request).inbox))
 
     @app.get("/api/dashboard/projects/{name}/execution")
     async def execution_overview(name: str, request: Request) -> Response:

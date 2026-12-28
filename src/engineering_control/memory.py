@@ -12,8 +12,8 @@ import asyncio
 import contextlib
 import os
 import re
-from collections.abc import AsyncIterator
-from typing import Final
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, Final
 
 import structlog
 
@@ -200,3 +200,34 @@ class Lane:
                 del self._own[project]
             else:
                 self._own[project] = (own, calls - 1)
+
+
+class Shared:
+    """A read that is under way is worked out once: who asks for the same meanwhile gets
+    its answer. On 28 December 2026 several pages asked for the inbox together, each held
+    its own copy of what it is made of (100 to 170 MB), and the process passed its limit.
+    Nothing is kept: who asks after the answer was given gets a new one."""
+
+    def __init__(self) -> None:
+        self._under_way: dict[str, asyncio.Task[Any]] = {}
+
+    async def read(self, key: str, work: Callable[[], Awaitable[Any]]) -> Any:
+        task = self._under_way.get(key)
+        if task is None:
+
+            async def answer() -> Any:
+                return await work()
+
+            task = asyncio.create_task(answer())
+            self._under_way[key] = task
+            task.add_done_callback(lambda done: self._ended(key, done))
+        # A caller that goes away does not take the answer from the others.
+        return await asyncio.shield(task)
+
+    def _ended(self, key: str, task: asyncio.Task[Any]) -> None:
+        if self._under_way.get(key) is task:
+            del self._under_way[key]
+        if not task.cancelled():
+            # Seen here too, so that a failure whose callers have all gone is not
+            # reported as one that nobody looked at.
+            task.exception()

@@ -5,6 +5,7 @@ here; and a project without a plan has the section too."""
 import asyncio
 from pathlib import Path
 from typing import Any, cast
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -268,6 +269,30 @@ def test_bugs_are_read_from_the_issues_whatever_the_plan_knows(tmp_path: Path) -
         # An issue that is not a bug is not managed here.
         other = str(items[44].id)
         assert post(client, "falcone", f"bugs/{other}/close", reason="fixed").status_code == 404
+    finally:
+        client.close()
+
+
+def test_a_bug_that_came_from_github_is_approved_on_its_own_row(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    try:
+        data = seed(repo)
+        with repo.sessions.begin() as db:
+            item = db.scalars(
+                select(BacklogItem).where(
+                    BacklogItem.project_id == data["project"], BacklogItem.issue_number == 42
+                )
+            ).one()
+            item.issue_labels, item.workspace_review = ["bug"], "pending"
+            key = str(item.id)
+        [bug] = listed(client, "falcone")["items"]
+        assert bug["awaits_approval"] is True and "Approve the bug first" in bug["fix"]["refused"]
+        # What the button of the row asks for.
+        repo.publishing.approve("falcone", UUID(key))
+        with repo.sessions() as db:
+            assert db.get_one(BacklogItem, UUID(key)).workspace_review == "publishing"
+        [bug] = listed(client, "falcone")["items"]
+        assert bug["awaits_approval"] is False
     finally:
         client.close()
 

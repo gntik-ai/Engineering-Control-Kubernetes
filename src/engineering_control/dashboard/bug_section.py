@@ -415,6 +415,9 @@ def _runs(db: Session, project: ProjectRecord) -> dict[UUID, SandboxRun]:
 UNRATED: Final = "Give the bug a severity first: a fix starts from a confirmed bug."
 
 
+AWAITS_APPROVAL: Final = "Approve the bug first: it came from GitHub and nobody has yet."
+
+
 def why_no_fix(
     item: BacklogItem, record: BugRecord | None, fix: dict[str, Any], confirms: bool = False
 ) -> str | None:
@@ -423,6 +426,8 @@ def why_no_fix(
     then start, and showing it there is what confirms it."""
     if item.issue_number is None or _stands(item) != "open":
         return "A fix starts from a bug whose issue is open on GitHub."
+    if item.workspace_review == "pending":
+        return AWAITS_APPROVAL
     if fix["under_way"]:
         return "A fix of this bug is under way."
     if (record is None or record.confirmed_at is None) and not confirms:
@@ -634,6 +639,8 @@ def _row(
         "state": stands,
         "triage": triage,
         "says": STATES[triage],
+        # It was opened on GitHub and is not approved here: no work on it starts before.
+        "awaits_approval": stands == "open" and item.workspace_review == "pending",
         "severity": severity_of(item, record),
         "area": area_of(item, record),
         "seen_in": record.seen_in if record else None,

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pytest
 from structlog.testing import capture_logs
 
 from engineering_control import memory
@@ -214,3 +215,41 @@ def test_a_heavy_call_waits_its_turn_and_a_light_one_does_not(
         assert working == [1, 1, 1]
     finally:
         client.close()
+
+
+def test_a_read_that_is_under_way_is_worked_out_once() -> None:
+    import asyncio
+
+    async def ask() -> None:
+        shared = memory.Shared()
+        worked: list[str] = []
+        go = asyncio.Event()
+
+        async def work() -> dict[str, int]:
+            worked.append("once")
+            await go.wait()
+            return {"total": len(worked)}
+
+        callers = [asyncio.create_task(shared.read("inbox", work)) for _ in range(4)]
+        other = asyncio.create_task(shared.read("another", work))
+        await asyncio.sleep(0)
+        # A caller that goes away, the first one even, takes the answer from nobody.
+        callers[0].cancel()
+        await asyncio.sleep(0)
+        go.set()
+        answers = await asyncio.gather(*callers[1:])
+        assert len(worked) == 2 and all(answer is answers[0] for answer in answers)
+        await other
+        # Nothing is kept: asked again afterwards, it is worked out again.
+        await shared.read("inbox", work)
+        assert len(worked) == 3
+
+        async def fails() -> None:
+            raise ValueError("no")
+
+        for _ in range(2):
+            with pytest.raises(ValueError):
+                await shared.read("inbox", fails)
+        assert not shared._under_way
+
+    asyncio.run(ask())

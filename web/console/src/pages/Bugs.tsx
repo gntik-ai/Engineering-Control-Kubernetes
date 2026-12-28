@@ -105,6 +105,8 @@ interface Brief {
   title: string;
 }
 interface Bug extends Brief {
+  /** It came from GitHub and is not approved here: no fix starts before. */
+  awaits_approval?: boolean;
   url: string | null;
   text: string;
   state: 'open' | 'closed' | 'creating' | 'draft';
@@ -747,6 +749,20 @@ function Row({
         {live ? (
           <Button size="sm" variant="ghost" onClick={onDecide}>
             Triage
+          </Button>
+        ) : null}
+        {bug.awaits_approval ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              act(
+                `${base.replace(/\/bugs$/, '')}/planning/issues/${bug.id}/approve`,
+                `#${bug.number} is approved: a fix of it can start.`,
+              )
+            }
+          >
+            Approve
           </Button>
         ) : null}
         {bug.state === 'open' && canFix && fix && !fix.under_way ? (
