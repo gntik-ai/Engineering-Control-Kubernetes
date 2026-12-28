@@ -771,6 +771,20 @@ def test_the_registry_chart_holds_no_credential() -> None:
     assert values == {"username": "", "token": "", "sandboxNamespace": SANDBOX_NAMESPACE}
 
 
+def test_the_platform_accepts_the_trusted_proxies_it_is_deployed_with() -> None:
+    """Every process reads this setting and refuses to start when it names too many."""
+    settings = [
+        d["data"]
+        for d in _documents()
+        if d["kind"] == "ConfigMap"
+        and "ENGINEERING_DASHBOARD_TRUSTED_PROXY_NETWORKS" in d.get("data", {})
+    ]
+    assert len(settings) == 1
+    named = tuple(json.loads(settings[0]["ENGINEERING_DASHBOARD_TRUSTED_PROXY_NETWORKS"]))
+    assert named
+    assert Settings.bounded_proxy_networks(named) == named
+
+
 def test_the_platform_runs_on_its_own_node_and_never_on_the_sandbox_node() -> None:
     """Sandboxes run code the platform does not control; they get a node to themselves, and
     so does the platform. The sandboxes' proxy stays near them for now, and the database
