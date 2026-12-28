@@ -1,0 +1,78 @@
+# Every Sunday: the newest dump is restored into a database that lives and dies in the pod,
+# and every table's rows are counted again (restore-test.sh).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: engineering-control-restore-test
+spec:
+  schedule: "30 4 * * 0"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 43200
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: engineering-control-backup
+            app.kubernetes.io/component: restore-test
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            kubernetes.io/hostname: kind
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 26
+            runAsGroup: 26
+            fsGroup: 26
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: restore-test
+              image: ghcr.io/cloudnative-pg/postgresql:17
+              command: ["bash", "/scripts/restore-test.sh"]
+              env:
+                - name: MAX_AGE_HOURS
+                  value: "36"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  memory: 2Gi
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                  readOnly: true
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: engineering-control-backups
+                readOnly: true
+            - name: scripts
+              configMap:
+                name: engineering-control-backup-scripts
+            # The restored copy: gone with the pod.
+            - name: work
+              emptyDir:
+                sizeLimit: 20Gi
+            - name: tmp
+              emptyDir: {}

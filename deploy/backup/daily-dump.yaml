@@ -1,0 +1,102 @@
+# Every night: one dump, read back in full before it counts (backup.sh).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: engineering-control-backup
+spec:
+  schedule: "30 2 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  # A node that was away at the time still gets its turn during the day.
+  startingDeadlineSeconds: 43200
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: engineering-control-backup
+            app.kubernetes.io/component: daily-dump
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          # A node at another place than the database's (deploy/README.md, "Backups of the
+          # database"). The restore test names the same one: the dumps are on its disk.
+          nodeSelector:
+            kubernetes.io/hostname: kind
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 26
+            runAsGroup: 26
+            fsGroup: 26
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              # The database's own image (deploy/base/postgres.yaml): a dump needs tools at
+              # least as new as the server.
+              image: ghcr.io/cloudnative-pg/postgresql:17
+              command: ["bash", "/scripts/backup.sh"]
+              env:
+                - name: PGHOST
+                  value: engineering-control-postgres-rw
+                - name: PGSSLMODE
+                  value: verify-full
+                - name: PGSSLROOTCERT
+                  value: /database-ca/ca.crt
+                - name: PGDATABASE
+                  valueFrom:
+                    secretKeyRef: {name: engineering-control-postgres-app, key: dbname}
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef: {name: engineering-control-postgres-app, key: username}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: engineering-control-postgres-app, key: password}
+                # How many dumps stay: the newest ones, and the first of each of the last months.
+                - name: KEEP_NEWEST
+                  value: "14"
+                - name: KEEP_MONTHS
+                  value: "6"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: database-ca
+                  mountPath: /database-ca
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: engineering-control-backups
+            - name: scripts
+              configMap:
+                name: engineering-control-backup-scripts
+            - name: database-ca
+              secret:
+                secretName: engineering-control-postgres-ca
+                # The certificate only. The Secret also holds the key that signs others.
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+            - name: tmp
+              emptyDir: {}

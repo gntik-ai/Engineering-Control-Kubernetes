@@ -1,0 +1,35 @@
+# Whether the database's backups still happen (deploy/backup). The numbers are the
+# cluster's own (kube-state-metrics). Each rule also fires when its number does not exist:
+# a CronJob that never succeeded, or is not there, is as bad as one that stopped.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: engineering-control-backup
+spec:
+  groups:
+    - name: engineering-control.backup
+      rules:
+        - alert: EngineeringBackupMissing
+          expr: >-
+            time() - kube_cronjob_status_last_successful_time{namespace="engineering-control",
+            cronjob="engineering-control-backup"} > 36 * 3600
+            or absent(kube_cronjob_status_last_successful_time{namespace="engineering-control",
+            cronjob="engineering-control-backup"})
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: The platform's database has had no good dump for 36 hours.
+            runbook: deploy/README.md#backups-of-the-database
+        - alert: EngineeringRestoreTestMissing
+          expr: >-
+            time() - kube_cronjob_status_last_successful_time{namespace="engineering-control",
+            cronjob="engineering-control-restore-test"} > 8 * 86400
+            or absent(kube_cronjob_status_last_successful_time{namespace="engineering-control",
+            cronjob="engineering-control-restore-test"})
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: No dump of the platform's database was restored successfully for 8 days.
+            runbook: deploy/README.md#backups-of-the-database

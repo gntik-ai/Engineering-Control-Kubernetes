@@ -1,0 +1,80 @@
+# By hand only, and in no kustomization: a pod that sees the dumps (read-only) and can reach
+# the database, to list them, to copy one out or to restore one. It ends by itself after
+# four hours. deploy/README.md, "Restoring a backup", has the commands.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: backup-reader
+  namespace: engineering-control
+  labels:
+    app.kubernetes.io/part-of: engineering-control
+    app.kubernetes.io/name: engineering-control-backup
+    # The network rule of the daily dump: the database and nothing else.
+    app.kubernetes.io/component: daily-dump
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 14400
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  nodeSelector:
+    kubernetes.io/hostname: kind
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 26
+    runAsGroup: 26
+    fsGroup: 26
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: reader
+      image: ghcr.io/cloudnative-pg/postgresql:17
+      command: ["sleep", "14400"]
+      env:
+        - name: PGHOST
+          value: engineering-control-postgres-rw
+        - name: PGSSLMODE
+          value: verify-full
+        - name: PGSSLROOTCERT
+          value: /database-ca/ca.crt
+        - name: PGDATABASE
+          valueFrom:
+            secretKeyRef: {name: engineering-control-postgres-app, key: dbname}
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef: {name: engineering-control-postgres-app, key: username}
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef: {name: engineering-control-postgres-app, key: password}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+      volumeMounts:
+        - name: backups
+          mountPath: /backups
+          readOnly: true
+        - name: database-ca
+          mountPath: /database-ca
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: backups
+      persistentVolumeClaim:
+        claimName: engineering-control-backups
+        readOnly: true
+    - name: database-ca
+      secret:
+        secretName: engineering-control-postgres-ca
+        items:
+          - key: ca.crt
+            path: ca.crt
+    - name: tmp
+      emptyDir: {}

@@ -1,0 +1,22 @@
+# A dump of the platform's database every night, kept on a node at another place than the
+# database, and a weekly proof that the newest one can be restored. It is not part of
+# deploy/base: nothing here is applied by synchronising the platform. Apply it by itself
+# (deploy/README.md, "Backups of the database").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: engineering-control
+resources:
+  - storage.yaml
+  - network-policy.yaml
+  - daily-dump.yaml
+  - restore-test.yaml
+configMapGenerator:
+  - name: engineering-control-backup-scripts
+    files:
+      - backup.sh
+      - restore-test.sh
+      - count-rows.awk
+      - count-rows.sql
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: engineering-control

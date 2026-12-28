@@ -233,6 +233,91 @@ it might have been deleted"), then restart the deployments so they read the new 
 The console's first password stays the same: the Job applies the one already stored in the
 Secret `engineering-control-admin` to the new, empty database.
 
+## Backups of the database
+
+The database is one copy on one disk. `deploy/backup` keeps a dump of every night at another
+place, and proves once a week that the newest one can be restored:
+
+| CronJob | When (UTC) | What it does |
+| --- | --- | --- |
+| `engineering-control-backup` | Every day, 02:30 | Dumps the database, reads the dump back in full and compares its tables with the database's. Only then the dump gets its name and older ones are deleted |
+| `engineering-control-restore-test` | Sundays, 04:30 | Restores the newest dump into an empty PostgreSQL inside its own pod and counts the rows of every table again. Fails if that dump is older than 36 hours |
+
+- **Where.** On the disk of the node `kind`, at another site than the database. A dump is
+  about 520 MB; the 14 newest and the first of each of the last 6 months stay, about 10 GB.
+- **What can be lost.** What was written since the last night. Losing less takes the
+  database's own log, archived continuously to an object store: not set up.
+- **What a dump holds.** Everything the database does, not encrypted a second time. The files
+  can be read by their owner only, and by whoever is root on that node.
+- **What it does not hold.** Any Secret of the cluster. The API keys kept in the database are
+  encrypted with a key from `engineering-control-secrets`, and the accounts' sign-ins are
+  Secrets of the sandbox namespace: if the cluster is lost too, the keys have to be entered
+  again and the accounts signed in again.
+
+It is not part of `base`, and synchronising the platform does not touch it. Set it up once:
+
+```bash
+kubectl apply -k deploy/backup
+kubectl -n engineering-control create job --from=cronjob/engineering-control-backup backup-first
+kubectl -n engineering-control logs -f job/backup-first
+```
+
+The first run creates the volume. The cluster's class deletes a volume's files together with
+its claim, so tell it to keep these:
+
+```bash
+PV=$(kubectl -n engineering-control get pvc engineering-control-backups -o jsonpath='{.spec.volumeName}')
+kubectl patch pv "$PV" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+```
+
+Then prove it once by hand, instead of waiting for Sunday:
+
+```bash
+kubectl -n engineering-control create job --from=cronjob/engineering-control-restore-test restore-first
+kubectl -n engineering-control logs -f job/restore-first
+```
+
+**Whether it still works.** Nobody is told by itself unless the cluster's alerts are sent
+somewhere: `deploy/monitoring/backup-rules.yaml` raises one when the last good dump is older
+than 36 hours or the last good restore test older than 8 days. To look by hand:
+
+```bash
+kubectl -n engineering-control get cronjob,job
+```
+
+### Restoring a backup
+
+This replaces what the database holds with the dump's contents. Start the pod that sees the
+dumps, and choose one:
+
+```bash
+kubectl apply -f deploy/backup/reader.yaml
+kubectl -n engineering-control wait --for=condition=Ready pod/backup-reader --timeout=5m
+kubectl -n engineering-control exec backup-reader -- ls -l /backups
+```
+
+Stop the services, restore, and start them again. `restore.sh` checks the dump first, refuses
+while a service is still connected, and replaces everything in one transaction: if it fails, or
+the connection breaks, the database stays as it was.
+
+```bash
+kubectl -n engineering-control scale deployment --all --replicas=0
+kubectl -n engineering-control exec backup-reader -- bash -c "$(cat deploy/backup/restore.sh)" restore NAME_OF_THE_DUMP
+```
+
+Only when it says "restored":
+
+```bash
+kubectl -n engineering-control scale deployment --all --replicas=1
+kubectl -n engineering-control delete pod backup-reader
+```
+
+If the dump is from an older version of the platform, synchronise instead of scaling up: the
+Job `migrate-database` brings the database up to date before the services start.
+
+If the database itself is gone, let the operator create a new, empty one first ("Replacing a
+database"), then restore the same way.
+
 ## The first password
 
 After the first synchronisation the initial console password is in the Secret

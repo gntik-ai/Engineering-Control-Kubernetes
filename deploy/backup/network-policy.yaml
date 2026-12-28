@@ -1,0 +1,43 @@
+# The daily dump talks to the database and to nothing else, and nothing talks to it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backup-reaches-the-database-only
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: engineering-control-backup
+      app.kubernetes.io/component: daily-dump
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: engineering-control-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# The restore test holds a whole copy of the data for a few minutes and needs no network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-test-reaches-nothing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: engineering-control-backup
+      app.kubernetes.io/component: restore-test
+  policyTypes: ["Ingress", "Egress"]

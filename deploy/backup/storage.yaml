@@ -1,0 +1,13 @@
+# Where the dumps are kept: a directory on the disk of the node the two CronJobs name. The
+# volume is made there when the first of them runs. The cluster's default class deletes the
+# directory with the claim; deploy/README.md says how to change that once, right after.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: engineering-control-backups
+spec:
+  accessModes: ["ReadWriteOnce"]
+  # No storage class is named: the cluster's default is used. It does not enforce the size.
+  resources:
+    requests:
+      storage: 30Gi
