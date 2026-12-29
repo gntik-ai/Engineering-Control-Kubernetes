@@ -43,7 +43,7 @@ from engineering_control.engine import (
 )
 from engineering_control.engine.agents import Agents
 from engineering_control.engine.asking import MODEL
-from engineering_control.engine.bench_tasks import BENCH
+from engineering_control.engine.bench_tasks import BENCH, RUNS_THE_PROJECT
 from engineering_control.engine.builtin import BUILTIN, FLOW_OF_KIND
 from engineering_control.engine.catalogue import PAID_BY_KEY, TASKS
 from engineering_control.engine.document import Document, FlowInvalid, Node, parse
@@ -615,12 +615,18 @@ class Engine:
 
     def where(self, item: StepWork) -> str:
         """Where the step is carried out: in a sandbox of its own ("sandbox"), in the
-        sandbox the run keeps ("bench"), or by a model asked over an API ("model")."""
+        sandbox the run keeps ("bench"), or by a model asked over an API ("model").
+
+        29 December: a bug's test asked the PostgreSQL its run was given, and was run in
+        the workbench, which has none: it failed before the fix and after it alike, and a
+        fix that was right was given up after three rounds."""
         try:
             node = self.document(item).node(item.name)
         except ValueError:
             return "sandbox"
         if node is None or node.task not in TASKS:
+            return "sandbox"
+        if node.task in RUNS_THE_PROJECT and provide.services(item.run_data):
             return "sandbox"
         return "model" if node.task in MODEL else "bench" if node.task in BENCH else "sandbox"
 

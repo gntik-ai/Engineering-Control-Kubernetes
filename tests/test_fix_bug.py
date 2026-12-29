@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 from sqlalchemy import select
@@ -27,7 +28,7 @@ from engineering_control.db.models import (
     ProjectSection,
     SandboxRun,
 )
-from engineering_control.engine import routing, validate
+from engineering_control.engine import provide, routing, validate
 from engineering_control.engine.bench_tasks import BENCH
 from engineering_control.engine.builtin import BUILTIN
 from engineering_control.engine.catalogue import TASKS
@@ -795,6 +796,42 @@ async def test_a_bug_is_fixed_by_way_of_a_test_that_fails_first(stage: Any) -> N
     ]
     assert waiting["data"]["bug"]["fixed"] is True
     assert "pull" not in stage.hub.created, "nothing reached GitHub yet"
+    await stage.http.aclose()
+    await stage.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_bugs_test_is_run_beside_the_service_its_run_was_given(stage: Any) -> None:  # noqa: F811
+    """29 December, falcone #2247: the test asked the run's PostgreSQL and was run in the
+    workbench, which has none. It failed before the fix and after it, and a fix that was
+    right was given up after three rounds."""
+    _to_bugs(stage)
+    run = stage.runs.start_item(stage.item_id, toolchain=stage.toolchain)
+    await stage.step("prepare", _prepared())
+    await _installed(stage, run["id"])
+    given = [provide.kept(entry, step="x") for entry in provide.wanted({"add": "postgres"})]
+    stage.runs.merge_data(UUID(run["id"]), {"provided": given})
+    await _sandbox(stage, "reproduce", _implemented())
+
+    # What only reads or looks stays in the workbench; the test has a sandbox of its own,
+    # with the service beside it, no way out and no account.
+    handed = len(stage.door.handed)
+    await stage.launcher.tick()
+    pod = _step_pod(stage, "shown")
+    assert pod["metadata"]["name"].startswith("run-")
+    (beside,) = pod["spec"]["initContainers"]
+    assert beside["name"] == "service-postgres"
+    assert pod["metadata"]["labels"]["engineering-control/egress"] == "none"
+    environment = json.loads(pod["spec"]["containers"][0]["env"][0]["value"])["commands"][0]["env"]
+    assert environment["PGHOST"] == "127.0.0.1"
+    pod["status"] = {"phase": "Succeeded"}
+    stage.fake.logs[pod["metadata"]["name"]] = _tool_log(
+        "tests", {**FOUND, "ran": [_ran_test(1)], "passed": False}
+    )
+    await stage.launcher.tick()
+    shown = _steps(stage, run["id"])["shown"]
+    assert (shown["state"], shown["outcome"]) == ("succeeded", "reproduced")
+    assert len(stage.door.handed) == handed
     await stage.http.aclose()
     await stage.github.aclose()
 

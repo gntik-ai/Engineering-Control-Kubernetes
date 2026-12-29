@@ -1053,6 +1053,11 @@ BENCH: Final[dict[str, SandboxTask]] = {
     "code.digest": Digest(),
     "code.apply": Apply(),
 }
+# The ones that run the project's own tests or commands. What such a command asks may be a
+# service the run was given (a PostgreSQL), which stands beside a sandbox of the step's own
+# and starts empty with it. The workbench has none beside it.
+RUNS_THE_PROJECT: Final = frozenset({"code.run", "code.tests", "check.reproduction"})
+assert RUNS_THE_PROJECT <= set(BENCH)  # noqa: S101 - each is a task of the workbench
 assert set(BENCH) == {  # noqa: S101 - the catalogue and the code agree
     key for key, task in TASKS.items() if task.where == "bench"
 }
