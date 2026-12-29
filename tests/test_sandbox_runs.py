@@ -19,7 +19,7 @@ from engineering_control.cluster import Cluster
 from engineering_control.dashboard.accounts import Accounts
 from engineering_control.dashboard.project_records import ProjectConflict, ProjectInvalid
 from engineering_control.db.base import Base
-from engineering_control.db.models import ProviderAccount, SandboxRun, SandboxStep
+from engineering_control.db.models import ModelCallMark, ProviderAccount, SandboxRun, SandboxStep
 from engineering_control.models import calls
 from engineering_control.sandbox import deliver, pods, steps
 from engineering_control.sandbox.flows import Plan
@@ -718,6 +718,24 @@ async def test_a_step_the_cluster_has_no_room_for_lets_a_smaller_one_pass(world:
     await world.launcher.tick()
     assert _step(world, large).state == "running"
     assert _step(world, later).state == "pending"
+
+
+@pytest.mark.asyncio
+async def test_a_run_put_in_front_takes_the_next_free_sandbox(world: Any) -> None:
+    """29 December: the scan of a run in front, ten seconds of work, waited 26 minutes
+    behind the steps of older runs."""
+    world.launcher.flows["sized"] = Sized()
+    world.launcher.parallel_steps = 1
+    for name in ("Codex one", "Codex two"):
+        world.account(name, "chatgpt", max_concurrent=1)
+    older, newer = (_sized(world, "2") for _ in range(2))
+    with world.sessions.begin() as session:
+        run_id = session.get(SandboxStep, newer).run_id
+        session.add(ModelCallMark(run_id=run_id, mark="front", marked_at=datetime.now(UTC)))
+    await world.launcher.tick()
+    assert _step(world, newer).state == "running"
+    assert _step(world, older).state == "pending"
+    assert "Waiting for a free sandbox" in (_step(world, older).detail or "")
 
 
 @pytest.mark.asyncio

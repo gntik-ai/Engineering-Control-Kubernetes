@@ -319,7 +319,7 @@ def test_the_console_writes_sign_ins_the_launcher_runs_pods_and_neither_reads_a_
     }
     assert accounts == {"sandbox": False, f"namespace-{GIVEN_NAMESPACE}": False}
     # The cluster's ceiling for all sandboxes together leaves the launcher's own limit room
-    # and stays within the node (12 processors, 30 GiB).
+    # and its memory stays within the node (30 GiB). Processors are shared out by the node.
     (quota,) = [d for d in documents if d["kind"] == "ResourceQuota"]
     hard = quota["spec"]["hard"]
     settings = next(
@@ -329,7 +329,11 @@ def test_the_console_writes_sign_ins_the_launcher_runs_pods_and_neither_reads_a_
     assert Settings(sandbox_parallel_steps=parallel).sandbox_parallel_steps == 4
     assert int(hard["pods"]) >= parallel + 2
     assert int(hard["limits.memory"].removesuffix("Gi")) >= parallel * 6
-    assert int(hard["limits.memory"].removesuffix("Gi")) <= 30 and int(hard["limits.cpu"]) <= 12
+    assert int(hard["limits.memory"].removesuffix("Gi")) <= 30 and int(hard["limits.cpu"]) <= 24
+    # As many of the largest steps fit as may run at once: a project's tests beside its
+    # database and a second service.
+    assert int(hard["limits.cpu"]) >= parallel * 4
+    assert int(hard["limits.memory"].removesuffix("Gi")) * 1024 >= parallel * 7680
     # Nothing runs here by manifest: sandboxes are started by the platform, one per run.
     assert not [d for d in documents if d["kind"] in {"Deployment", "Job", "StatefulSet", "Pod"}]
 

@@ -35,6 +35,7 @@ from engineering_control.db.models import (
     KeptVolume,
     ModelBatch,
     ModelBatchRequest,
+    ModelCallMark,
     ProjectEnvironment,
     ProjectEpic,
     ProjectIssueStory,
@@ -1552,15 +1553,21 @@ class Runs:
         return found[0] if found else None
 
     def work(self) -> list[StepWork]:
-        """For every run that is not finished, its first step that is not finished either,
-        oldest run first. A run with no such step is returned with state ``done``."""
+        """For every run that is not finished, its first step that is not finished either:
+        those the administrator put in front first, then the oldest. A run with no such
+        step is returned with state ``done``."""
         with self.sessions() as session:
             runs = session.scalars(
                 select(SandboxRun)
                 .where(SandboxRun.state.in_(("queued", "running")))
                 .order_by(SandboxRun.created_at)
             ).all()
-            return self._work(session, list(runs))
+            # What is put in front goes before in the line of calls, and it takes the next
+            # free sandbox as well: a step of ten seconds of such a run waited 26 minutes.
+            front = set(
+                session.scalars(select(ModelCallMark.run_id).where(ModelCallMark.mark == "front"))
+            )
+            return self._work(session, sorted(runs, key=lambda run: run.id not in front))
 
     @staticmethod
     def _work(session: Session, runs: list[SandboxRun]) -> list[StepWork]:

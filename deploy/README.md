@@ -558,8 +558,11 @@ hand: `kubectl -n <sandbox namespace> get pvc -l engineering-control/run`.
 
 At most four steps run at the same time, over all runs
 (`ENGINEERING_SANDBOX_PARALLEL_STEPS`); a step beyond that waits and says so. Behind that
-number the namespace has a quota (`deploy/sandboxes/quota.yaml`): six pods, 28 GiB of memory
-and 12 processors in limits, sized for the node (12 processors, 30 GiB, 440 GiB of disk).
+number the namespace has a quota (`deploy/sandboxes/quota.yaml`): six pods, 30 GiB of memory
+and 20 processors in limits, for a node of 12 processors, 30 GiB and 440 GiB of disk: four of
+the largest steps (4 processors, 7680 MiB) fit, and the node shares its processors out among
+them. A run that was put in front, under Calls, gets the next free sandbox as well, before
+older runs.
 
 An account is leased to a step for as long as the step runs; the number of running steps
 per account never exceeds the account's "sandboxes at once". The first kind of run is
