@@ -104,6 +104,37 @@ def _named(steps: list[Node]) -> tuple[set[str], set[str]]:
     return keys, own
 
 
+def _own_before(document: Document, data: dict[str, Any], had: set[str]) -> list[dict[str, Any]]:
+    """The commands and settings of somebody's writing the run was given before its
+    sandbox began anew, as the steps that added them say them. ``had``: what is there
+    already, or is added anyway."""
+    found: list[dict[str, Any]] = []
+    for entry in provide.before(data):
+        step = document.node(str(entry.get("at") or "")) if entry.get("own") else None
+        if step is None or step.task != provide.TASK:
+            continue
+        if entry.get("of") and set(entry["of"]) <= had:
+            # They are the project's own, and those are given as the project has them now.
+            continue
+        raw = step.params.get("commands")
+        lines = [str(line) for line in raw] if isinstance(raw, list) else []
+        settings = " ".join(str(step.params.get("environment") or "").split())
+        key = provide.own_key(lines, settings)
+        if key in had or any(key == other["key"] for other in found):
+            continue
+        found += provide.own_of(
+            [
+                {
+                    "key": key,
+                    "title": entry.get("title"),
+                    "commands": lines,
+                    "environment": settings,
+                }
+            ]
+        )
+    return found
+
+
 def _failed(outcome: str, detail: str, output: dict[str, Any] | None = None) -> Result:
     return Result(Verdict(False, outcome, detail), output=output)
 
@@ -372,12 +403,17 @@ class Engine:
         written: list[dict[str, Any]] = []
         commands = data.get("toolchain") or {}
         had = provide.own_given(data)
-        if following.task == "workspace.install" and not following.params.get("commands"):
+        # An agent that resolves what conflicts starts them as well, on a new volume.
+        lost = node.task == "workspace.update" and bool((result.data or {}).get("provided_before"))
+        installs = following.task == "workspace.install" and not following.params.get("commands")
+        if installs or lost:
             # Installing starts the toolchain already: it is there before, not after.
             needs = [
                 lack for lack in provide.needed(commands) if not provide.has(data, lack["key"])
             ]
-            kept = provide.first_of(provide.additions_of(commands.get("additions")))
+            kept = provide.first_of(
+                provide.additions_of([*(commands.get("additions") or []), *provide.before(data)])
+            )
             keys = [lack["key"] for lack in needs]
             keys += [key for key in kept if key not in keys and not provide.has(data, key)]
             written = [
@@ -406,6 +442,20 @@ class Engine:
             ]
             why = "A fixed rule, no model asked: the project keeps this for its runs."
             says = "the project keeps it for its runs"
+            # What this run alone was given, on the volume it no longer has.
+            again = [
+                key
+                for key in provide.additions_of(provide.before(data))
+                if key not in keys and not provide.has(data, key)
+            ]
+            own_again = _own_before(document, data, had | {entry["key"] for entry in written})
+            if again or own_again:
+                keys = [*keys, *again][: provide.AT_MOST]
+                written = [*written, *own_again]
+                why = (
+                    "A fixed rule, no model asked: the run had this before its sandbox began anew."
+                )
+                says = "the run had it before its sandbox began anew"
         elif ctx.task.account:
             found = [
                 lack

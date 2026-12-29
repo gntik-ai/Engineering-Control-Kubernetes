@@ -27,6 +27,8 @@ from engineering_control.sandbox.pods import HOME, OUT_OF_MEMORY, TMP, WORKSPACE
 # Where what is added lives: on the run's volume, so that every later step finds it.
 ROOT: Final = f"{WORKSPACE}/.provided"
 BIN: Final = f"{ROOT}/bin"
+# The command that says whether what a run was given is still on its volume.
+LOOK: Final = "provided"
 # The search path of the sandbox image, which what is added is put in front of.
 IMAGE_PATH: Final = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # How much one run may be given, and how long adding one thing may take.
@@ -814,6 +816,34 @@ def _provided(data: Any) -> list[dict[str, Any]]:
 
 def has(data: Any, key: str) -> bool:
     return any(entry.get("key") == key for entry in _provided(data))
+
+
+def looked_for(job_: dict[str, Any], data: Any) -> dict[str, Any]:
+    """The job of a step that begins a run's sandbox at its pull request, which also says
+    whether what the run was given is still on its volume: the volume of a run that waits
+    for GitHub may have been let go."""
+    if not _provided(data):
+        return job_
+    look = f"if [ -d {ROOT} ]; then echo there; else echo gone; fi"
+    command = {"name": LOOK, "argv": ["sh", "-c", look], "cwd": WORKSPACE, "timeout": 30}
+    return {**job_, "commands": [*(job_.get("commands") or []), command]}
+
+
+def anew(data: Any, commands: list[dict[str, Any]]) -> dict[str, Any]:
+    """What a run is changed to whose sandbox began on a new volume: it has nothing of
+    what it was given, and what that was is known, so that it is given it again. On 29
+    December a repair of a pull request was to install a Rust project with the toolchain
+    its first sandbox had been given: the run said it had it, and cargo was not there."""
+    had = _provided(data)
+    look = next((c for c in commands if c.get("name") == LOOK), None)
+    if not had or look is None or str(look.get("stdout") or "").strip() != "gone":
+        return {}
+    return {"provided": [], "provided_before": had}
+
+
+def before(data: Any) -> list[dict[str, Any]]:
+    """What the run was given before its sandbox began anew."""
+    return _provided(data.get("provided_before") if isinstance(data, dict) else None)
 
 
 def environment(data: Any) -> dict[str, str]:

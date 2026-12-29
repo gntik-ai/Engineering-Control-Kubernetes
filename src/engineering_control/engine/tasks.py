@@ -475,13 +475,14 @@ class Clone:
             opened = _pull_request(data)
             if opened is None:
                 raise ValueError("The run opened no pull request to go on from.")
-            return await ctx.services.checkouts.plan(
+            plan = await ctx.services.checkouts.plan(
                 ctx.item,
                 branch=branch,
                 toolchain=deliver.Toolchain(),
                 commit=opened[1],
                 base_branch=self._from(ctx),
             )
+            return replace(plan, job=provide.looked_for(plan.job, data))
         return await ctx.services.checkouts.plan(
             ctx.item,
             branch=branch,
@@ -530,7 +531,13 @@ class Clone:
                 output={"base_sha": base_sha, "branch": ctx.data.get("branch"), "history": None},
                 # What is collected next is what changed since the pull request as it is.
                 # An update that was begun and never added to it is begun again.
-                data={"base_sha": base_sha, "update": None},
+                data={
+                    "base_sha": base_sha,
+                    "update": None,
+                    # Where the run's volume was let go while it waited for GitHub, what the
+                    # run was given went with it, and it is given it again.
+                    **provide.anew(ctx.data, commands),
+                },
             )
         said = f"Cloned {ctx.data['repository']} at {base} ({base_sha[:12]})."
         if ctx.data.get("with_parent"):
@@ -620,7 +627,7 @@ class Update:
             raise ValueError("The run opened no pull request to bring up to date.")
         word = _BRANCH_WORDS.get(ctx.document.key, ctx.document.key)
         branch = data.get("branch") or f"engineering-control/{word}-{ctx.item.run_id.hex[:8]}"
-        return await ctx.services.checkouts.plan(
+        plan = await ctx.services.checkouts.plan(
             ctx.item,
             branch=branch,
             toolchain=deliver.Toolchain(),
@@ -628,6 +635,7 @@ class Update:
             base_branch=str(data["base_branch"]),
             update=True,
         )
+        return replace(plan, job=provide.looked_for(plan.job, data))
 
     async def conclude(self, ctx: Context, commands: list[dict[str, Any]], log: str) -> Concluded:
         data = ctx.data
@@ -675,6 +683,7 @@ class Update:
             "head": str(read["head"]),
             "update": {"from": at, "onto": onto, "conflicts": conflicts, "count": count},
             "updates": [*updates[:-1], entry] if updates else [entry],
+            **provide.anew(data, commands),
         }
         if read["state"] == "clean":
             return Done(

@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from engineering_control.engine import validate
+from engineering_control.engine import provide, validate
 from engineering_control.engine.builtin import BUILTIN, RESOLVE
 from engineering_control.engine.catalogue import TASKS, UPDATE_ROUNDS, UPDATE_ROUNDS_CEILING
 from engineering_control.engine.document import parse
@@ -439,4 +439,46 @@ async def test_a_pull_request_that_holds_the_branch_already_ends_the_run(world: 
     ended = world.run(run["id"])
     assert (ended["state"], ended["outcome"]) == ("failed", "not_behind")
     assert "already holds main as it is now" in ended["detail"]
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_who_resolves_a_conflict_on_a_new_volume_has_what_the_run_had(
+    world: Any,  # noqa: F811
+) -> None:
+    """The volume was let go while the run waited for GitHub: the toolchain is there again
+    before the agent that resolves the conflict, which comes before the project is
+    installed."""
+    had = [provide.kept(e, step="provide-9") for e in provide.wanted({"add": "rust"})]
+    hub = world.hub
+    hub.pull_state = {"mergeable": False}
+    hub.base_head = MAIN
+    hub.ahead_by = 6
+    run = await _published(world, provided=had)
+    if not world.fake.pods:
+        await world.launcher.tick()
+    assert world.job()["commands"][-1]["name"] == provide.LOOK
+    lines = [
+        f"onto {MAIN}",
+        "state conflicts",
+        "count 1",
+        "conflict src/session.ts",
+        f"head {SHA}",
+    ]
+    world.fake.finish(
+        _log(
+            [
+                _ran("checkout", f"{SHA}\n"),
+                _ran("update", "\n".join(lines) + "\n"),
+                _ran(provide.LOOK, "gone\n"),
+            ]
+        )
+    )
+    await world.launcher.tick()
+    first = world.run(run["id"])["steps"][-1]["name"]
+    assert first == "provide-1"
+    await world.step(first, _log([_ran("provide folder"), _ran("provide 1.1")]))
+    after = world.run(run["id"])
+    assert after["steps"][-1]["name"] == "resolve"
+    assert [entry["key"] for entry in after["data"]["provided"]] == ["rust"]
     await world.github.aclose()

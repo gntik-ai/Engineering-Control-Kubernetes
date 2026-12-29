@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from engineering_control.dashboard.without_asking import WithoutAsking
-from engineering_control.engine import amend, checks_reading, parts, validate
+from engineering_control.engine import amend, checks_reading, parts, provide, validate
 from engineering_control.engine.builtin import BUILTIN, REPAIR
 from engineering_control.engine.catalogue import REPAIR_ROUNDS, TASKS
 from engineering_control.engine.document import parse
@@ -909,3 +909,71 @@ def test_the_console_sets_what_goes_without_asking_with_the_password(world: Any)
         assert said.json()["start_unasked"] is False
         said = post(publish_unasked=True, start_unasked=True, current_password=password)
         assert (said.json()["work_unasked"], said.json()["start_unasked"]) == (True, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("volume", ["gone", "there"])
+async def test_a_repair_on_a_new_volume_is_given_what_the_run_had_again(
+    world: Any,  # noqa: F811
+    volume: str,
+) -> None:
+    """29 December, falcone-serverless #550: the volume of the run was let go while it
+    waited for GitHub, and the Rust toolchain with it. The repair was to install the
+    project, and cargo was not there: the run ended, saying that it had been added."""
+    asks_before_merging(world)
+    hub = world.hub
+    hub.check_runs = [_check("unit tests", "failure", number=31, run=900, job=5)]
+    hub.logs[5] = LOG
+    own = {"commands": ["python3 -m pip install pytest==8.4.2"], "title": "pytest"}
+    had = [
+        *(provide.kept(e, step="provide-8") for e in provide.wanted({"add": "rust, kubectl"})),
+        *(provide.kept(e, step="provide-9") for e in provide.wanted(own)),
+    ]
+    run = await _published(world, provided=had)
+    run_id = UUID(run["id"])
+    # The step that added the commands of its own is a task of this run's flow.
+    world.runs.amend(
+        run_id,
+        kind=amend.BEFORE,
+        step="rebundle",
+        value={"id": "provide-9", "task": provide.TASK, "with": own},
+        by="administrator",
+        why="It leaves the tests out for want of it.",
+    )
+    if not world.fake.pods:
+        await world.launcher.tick()
+    look = world.job()["commands"][-1]
+    assert (look["name"], look["argv"][:2]) == (provide.LOOK, ["sh", "-c"])
+    world.fake.finish(
+        _log([_ran("checkout", f"{SHA}\n"), _ran("install 1"), _ran(provide.LOOK, f"{volume}\n")])
+    )
+    await world.launcher.tick()
+    after = world.run(run["id"])
+    if volume == "there":
+        assert after["steps"][-1]["name"] == "reinstall"
+        assert after["data"]["provided"] == had and "provided_before" not in after["data"]
+        await world.github.aclose()
+        return
+    # What installing needs comes first, then the project, then the rest.
+    assert after["data"]["provided"] == [] and after["data"]["provided_before"] == had
+    first = after["steps"][-1]["name"]
+    assert first == "provide-1"
+    await world.step(first, _log([_ran("provide folder"), _ran("provide 1.1")]))
+    assert [e["key"] for e in world.run(run["id"])["data"]["provided"]] == ["rust"]
+    await world.step("reinstall", _cloned(SHA))
+    second = world.run(run["id"])["steps"][-1]["name"]
+    assert second == "provide-2"
+    await world.launcher.tick()
+    assert "pytest==8.4.2" in str(world.job())
+    world.fake.finish(_log([_ran("provide folder"), _ran("provide 1.1"), _ran("provide 2.1")]))
+    await world.launcher.tick()
+    given = world.run(run["id"])
+    assert [(e["key"], e["title"]) for e in given["data"]["provided"]] == [
+        ("rust", "The Rust toolchain"),
+        ("kubectl", "kubectl"),
+        ("own-1", "pytest"),
+    ]
+    assert given["steps"][-1]["name"] == "repair"
+    made = world.runs.amendments(run_id)["made"]
+    assert any("the run had this before its sandbox began anew" in note["why"] for note in made)
+    await world.github.aclose()
