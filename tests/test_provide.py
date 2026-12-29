@@ -342,3 +342,29 @@ def test_what_a_step_adds_is_found_by_name_in_its_own_commands() -> None:
     # Something the platform adds with no folder of its own keeps the path it had.
     (redis,) = provide.wanted({"add": "redis"})
     assert all("PATH" not in c.get("env", {}) for c in provide.job([redis])["commands"])
+
+
+def test_what_a_step_adds_is_there_for_what_it_adds_after_it() -> None:
+    """29 December: the project kept Python 3.12 and a pytest for it. One step added both,
+    and the pytest's commands ran the image's python3, which has no pip."""
+    entries = provide.wanted(
+        {
+            "add": "rust, python312",
+            "commands": ["python3 -m pip --version"],
+            "environment": "CARGO_HOME=/workspace/.provided/elsewhere",
+        }
+    )
+    commands = provide.job(entries)["commands"]
+    python = next(entry for entry in entries if entry["key"] == "python312")
+    rust = next(entry for entry in entries if entry["key"] == "rust")
+    own = commands[-1]["env"]
+    folders = own["PATH"].split(":")
+    # Its own folder first, then what was added before it, then the image's.
+    assert folders[0] == provide.BIN
+    assert folders.index(python["path"][0]) < folders.index("/usr/bin")
+    assert folders.index(rust["path"][0]) < folders.index("/usr/bin")
+    assert own["RUSTUP_HOME"] == rust["env"]["RUSTUP_HOME"]
+    # What it sets itself stands.
+    assert own["CARGO_HOME"] == "/workspace/.provided/elsewhere"
+    # What comes after is not there yet for what comes first.
+    assert python["path"][0] not in commands[1]["env"]["PATH"].split(":")

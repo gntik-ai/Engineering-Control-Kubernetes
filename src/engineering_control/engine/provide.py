@@ -761,14 +761,21 @@ def job(entries: list[dict[str, Any]]) -> dict[str, Any]:
     commands: list[dict[str, Any]] = [
         {"name": "provide folder", "argv": ["mkdir", "-p", BIN], "cwd": WORKSPACE, "timeout": 30}
     ]
+    given: dict[str, str] = {}
+    before: list[str] = []
     for number, entry in enumerate(entries, start=1):
-        settings = {**TOOLS, **(entry.get("env") or {}), "PROVIDED": ROOT, "PROVIDED_BIN": BIN}
+        # What the same step added before it is there for it as well: on 29 December a
+        # project kept Python 3.12 and a pytest for it, one step added both, and the
+        # pytest went to the image's python3, which has no pip.
+        given.update(entry.get("env") or {})
+        settings = {**TOOLS, **given, "PROVIDED": ROOT, "PROVIDED_BIN": BIN}
         # What it adds is found by name in its own commands too, not only from the next
         # step on: on 21 December a step's own check ran the image's python3, not the one
         # it had just put in $PROVIDED_BIN, and failed.
         folders = [str(folder) for folder in entry.get("path") or []]
-        if folders:
-            settings["PATH"] = ":".join([*folders, IMAGE_PATH])
+        before = [*folders, *(folder for folder in before if folder not in folders)]
+        if before:
+            settings["PATH"] = ":".join([*before, IMAGE_PATH])
         for index, argv in enumerate(entry.get("commands") or [], start=1):
             commands.append(
                 {
