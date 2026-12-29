@@ -402,6 +402,8 @@ def main():
                 environment[name] = handle.read().strip()
         seed(job.get("seed", []))
         for entry in job.get("files", []):
+            # As the workbench does: a file may be the first of its folder.
+            os.makedirs(os.path.dirname(entry["path"]) or ".", exist_ok=True)
             with open(entry["path"], "w", encoding="utf-8") as handle:
                 handle.write(entry["content"])
     except (OSError, KeyError) as error:

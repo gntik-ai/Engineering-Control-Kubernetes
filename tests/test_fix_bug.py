@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,7 +36,7 @@ from engineering_control.engine.builtin import BUILTIN
 from engineering_control.engine.catalogue import TASKS
 from engineering_control.engine.library import traits
 from engineering_control.flow_library import FLOWS
-from engineering_control.sandbox import deliver
+from engineering_control.sandbox import deliver, steps
 from tests.test_bug_section import GitHub, listed, post
 from tests.test_dashboard_web import _authenticated_client
 from tests.test_model_edits import stage  # noqa: F401 - a fixture
@@ -800,8 +802,38 @@ async def test_a_bug_is_fixed_by_way_of_a_test_that_fails_first(stage: Any) -> N
     await stage.github.aclose()
 
 
+def _carried_out(pod: dict[str, Any], folder: Path) -> str:
+    """What the image's own runner prints for a pod's job, with the pod's folders moved
+    under one of the test's."""
+    (folder / "workspace" / ".run").mkdir(parents=True)
+    repo = folder / "workspace" / "repo"
+    repo.mkdir()
+    (repo / "price.bug.test.js").write_text("require('node:assert').equal(1, 2)\n")
+    for command in (["init", "-q"], ["add", "."]):
+        subprocess.run([*GIT, *command], cwd=repo, check=True, capture_output=True)  # noqa: S603
+    environment = {
+        entry["name"]: entry["value"]
+        .replace("/tmp/bench", str(folder / "bench"))  # noqa: S108 - the pod's own
+        .replace("/workspace", str(folder / "workspace"))
+        for entry in pod["spec"]["containers"][0]["env"]
+        if entry["name"] == "SANDBOX_JOB"
+    }
+    assert environment, "the job of this test fits into one variable"
+    ran = subprocess.run(  # noqa: S603 - the image's own runner
+        [sys.executable, str(Path(__file__).parent.parent / "images/sandbox/sandbox-step")],
+        env={"PATH": os.environ["PATH"], "HOME": str(folder), **environment},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return ran.stdout
+
+
 @pytest.mark.asyncio
-async def test_a_bugs_test_is_run_beside_the_service_its_run_was_given(stage: Any) -> None:  # noqa: F811
+async def test_a_bugs_test_is_run_beside_the_service_its_run_was_given(
+    stage: Any,  # noqa: F811
+    tmp_path: Path,
+) -> None:
     """29 December, falcone #2247: the test asked the run's PostgreSQL and was run in the
     workbench, which has none. It failed before the fix and after it, and a fix that was
     right was given up after three rounds."""
@@ -824,6 +856,12 @@ async def test_a_bugs_test_is_run_beside_the_service_its_run_was_given(stage: An
     assert pod["metadata"]["labels"]["engineering-control/egress"] == "none"
     environment = json.loads(pod["spec"]["containers"][0]["env"][0]["value"])["commands"][0]["env"]
     assert environment["PGHOST"] == "127.0.0.1"
+    # The image's runner can carry this job out: the first time it could not, because the
+    # folder of the tool is there in the workbench only.
+    said = _carried_out(pod, tmp_path)
+    assert "could not be set up" not in said
+    answer = steps.parse_artifact(said, "tests")
+    assert answer is not None, said[-2000:]
     pod["status"] = {"phase": "Succeeded"}
     stage.fake.logs[pod["metadata"]["name"]] = _tool_log(
         "tests", {**FOUND, "ran": [_ran_test(1)], "passed": False}
