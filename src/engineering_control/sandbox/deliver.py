@@ -1113,6 +1113,14 @@ def rules(toolchain: Toolchain) -> str:
         "uses more memory is ended, and its answer is lost. A test runner counts the "
         "processors of the machine, not of the sandbox: hold it to two workers at most.",
     ]
+    # 30 December: a maker read files for four minutes, wrote nothing and answered BLOCKED,
+    # saying itself that nothing blocked it.
+    rules.append(
+        "A large task is not a blocked one. BLOCKED is for something only a person can give: a "
+        "decision, a permission, a credential, a service that is not here; name it. A tool "
+        "missing in the sandbox is none: write the change and its tests, mark what you could "
+        "not run as SKIPPED, and the platform or the pull request's checks run it."
+    )
     if toolchain.tests:
         # 30 December: a correction of three lines was made in five minutes and then held
         # its sandbox for 45 more, running the suites the platform runs right after it.
@@ -1121,8 +1129,8 @@ def rules(toolchain: Toolchain) -> str:
             "platform runs the project's test commands right after you, the pull request's "
             "checks run the rest, and what fails there comes back to you. Find the test files "
             "that cover or name what you changed, run those, one command at a time with a time "
-            "limit, and answer as soon as they pass. Your time is limited, and a step that "
-            "waits for a suite loses its answer. The one exception: you were handed a failed "
+            "limit, and answer once the change is complete and they pass: a step that waits for "
+            "a suite loses its answer. The one exception: you were handed a failed "
             "command and nothing in it names the test that failed. Then run that one command "
             "once, with a time limit and its output in a file, and search the file."
         )
