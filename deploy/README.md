@@ -750,6 +750,11 @@ platform checks:
 | Pause a project | Three or more runs of the project failed within a day and the supervisor is sure the cause is in the project | Fewer failures, or it is not sure |
 | Start or resume a queue, start an item, an audit or a search | Never by default | Always, unless the definition says otherwise |
 
+Five rounds of correction are the most a run has. Only the administrator gives one run more, on
+its page under "Change this run", "Rounds beyond the ceiling of five": one or two, for that run
+alone, once it has all five. The supervisor cannot. Every round is reviewed, tested and scanned
+like any other.
+
 It closes each incident with its diagnosis and its confidence (Supervisor → Trouble). An
 incident whose action waits is closed when the administrator has decided. A turn that ends
 without an answer is tried once more; after that the incident is the administrator's, in

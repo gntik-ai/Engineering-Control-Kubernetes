@@ -43,6 +43,9 @@ async def test_the_supervisor_changes_a_run_within_what_its_flow_gives(site: Any
     said, error = ask("skip", step="tests")
     assert "Not done" in said and "Which steps a run takes is yours to say." in said
     assert len(site.runs.amendments(run_id)["made"]) == 2
+    # Rounds beyond the ceiling are no change it has at all.
+    said, error = ask("grant", more=1)
+    assert error and len(site.runs.amendments(run_id)["made"]) == 2
     # Unless the project lets it.
     WithoutAsking(site.sessions).save(
         run["project"], publish_unasked=False, merge_unasked=False, amend_unasked=True
@@ -160,6 +163,10 @@ def test_the_console_changes_a_run_and_offers_the_change_to_its_flow(site: Any) 
         draft = flows.document("deliver-issue", offered.json()["version"])
         assert draft.node("implement").params["minutes"] == 25
         assert flows.version_in_force("deliver-issue") != offered.json()["version"]
+
+        # Rounds beyond the ceiling are granted here, and only to a run that has them all.
+        early = post(path, kind="grant", value={"more": 1}, why=WHY)
+        assert early.status_code == 422 and "raise its rounds first" in json.dumps(early.json())
 
         taken = post(f"{path}/{rounds.json()['id']}/take-back")
         assert taken.status_code == 200 and taken.json()["taken_back_at"] is not None

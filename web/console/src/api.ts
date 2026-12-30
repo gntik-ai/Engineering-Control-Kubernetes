@@ -1119,7 +1119,7 @@ export interface RunResult {
  * passed, a task put before another, or the run sent back once. */
 export interface RunAmendment {
   id: string;
-  kind: 'set' | 'rounds' | 'skip' | 'before' | 'back';
+  kind: 'set' | 'rounds' | 'time' | 'skip' | 'before' | 'back' | 'grant';
   step: string | null;
   text: string;
   value: Record<string, unknown> | null;

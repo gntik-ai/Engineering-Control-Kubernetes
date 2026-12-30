@@ -26,6 +26,7 @@ from engineering_control.engine.catalogue import (
     TASKS,
 )
 from engineering_control.engine.document import NODE_ID, Document, Node
+from engineering_control.sandbox.deliver import GRANTED_AT_MOST, ROUNDS_CEILING
 
 # The kinds that change the document the run follows.
 SET: Final = "set"
@@ -36,10 +37,13 @@ SKIP: Final = "skip"
 BEFORE: Final = "before"
 # Once, when the step under way has ended, the run goes back to a task.
 BACK: Final = "back"
+# Rounds beyond the platform's ceiling, for this one run. The administrator's alone: the
+# flow is not changed by it, and its reviews, tests and scans hold for every round.
+GRANT: Final = "grant"
 DOCUMENT_KINDS: Final = (SET, ROUNDS, TIME, SKIP, BEFORE)
 PARAMETERS: Final = (SET, ROUNDS, TIME)
 STRUCTURE: Final = (SKIP, BEFORE, BACK)
-KINDS: Final = (*DOCUMENT_KINDS, BACK)
+KINDS: Final = (*DOCUMENT_KINDS, BACK, GRANT)
 # The settings of a task that can be changed for one run.
 SETTINGS: Final = ("instruction", "models", "minutes")
 # How many amendments one run may have.
@@ -200,6 +204,29 @@ def apply(document: Document, amendments: list[dict[str, Any]]) -> Document:
     return document
 
 
+def granted(value: dict[str, Any], *, by: str, allowed: int, had: int) -> int:
+    """How many rounds beyond the ceiling a run has with one grant more. ``allowed`` is
+    how many rounds it has now, ``had`` how many of them were granted before."""
+    more = value.get("more")
+    if by != "administrator":
+        raise Refused("grant", "Rounds beyond the ceiling are the administrator's to grant.")
+    if isinstance(more, bool) or not isinstance(more, int) or more < 1:
+        raise Refused("grant", "The rounds granted are a whole number, one or more.")
+    if allowed - had < ROUNDS_CEILING:
+        raise Refused(
+            "grant",
+            f"The run has {allowed} rounds and can have {ROUNDS_CEILING} without a grant: "
+            "raise its rounds first.",
+        )
+    if had + more > GRANTED_AT_MOST:
+        raise Refused(
+            "grant",
+            f"A run is granted at most {GRANTED_AT_MOST} rounds beyond the ceiling, and it "
+            f"was granted {had} already.",
+        )
+    return had + more
+
+
 def broken(before: Document, after: Document) -> list[dict[str, Any]]:
     """What is wrong with the flow after the amendments that was not wrong before them:
     the rules of every flow that the amendments would break."""
@@ -312,6 +339,9 @@ def words(kind: str, step: str | None, value: dict[str, Any]) -> str:
     """The amendment in a sentence, for the run's page and its record."""
     if kind == ROUNDS:
         return f"The run has {value.get('rounds')} rounds."
+    if kind == GRANT:
+        more = value.get("more")
+        return f"The run is granted {more} round{'' if more == 1 else 's'} beyond the ceiling."
     if kind == TIME:
         return f"The run may take {value.get('minutes')} minutes in all."
     if kind == SKIP:

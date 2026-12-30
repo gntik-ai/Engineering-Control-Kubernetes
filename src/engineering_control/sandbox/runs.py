@@ -3035,6 +3035,15 @@ class Runs:
                         "not go back. Only a pause holds the run where it stands.",
                     )
                 name = node.id
+            elif kind == amend.GRANT:
+                name = None
+                granted = amend.granted(
+                    value,
+                    by=by,
+                    allowed=routing.rounds_allowed(current, data),
+                    had=deliver.granted_beyond(data),
+                )
+                value = {"more": value.get("more")}
             else:
                 if name in running:
                     raise amend.Refused(
@@ -3077,6 +3086,8 @@ class Runs:
         session.flush()
         if kind == amend.BACK:
             run.data = {**data, "send_back": {"to": name, "amendment": str(row.id)}}
+        elif kind == amend.GRANT:
+            run.data = {**data, "rounds_granted": granted}
         else:
             run.data = {
                 **data,
@@ -3116,6 +3127,10 @@ class Runs:
                     raise ProjectConflict("The run went back already")
                 row.taken_back_at = now
                 run.data = {**data, "send_back": None}
+            elif row.kind == amend.GRANT:
+                left_over = deliver.granted_beyond(data) - int((row.value or {}).get("more") or 0)
+                row.taken_back_at = now
+                run.data = {**data, "rounds_granted": max(0, left_over)}
             else:
                 started = self._started_with(session, run)
                 if started is None:

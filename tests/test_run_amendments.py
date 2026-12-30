@@ -10,8 +10,9 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 
+from engineering_control.dashboard.project_records import ProjectInvalid
 from engineering_control.db.models import SandboxRun, SandboxStep
-from engineering_control.engine import amend, parts, validate
+from engineering_control.engine import amend, parts, routing, validate
 from engineering_control.engine.builtin import BUILTIN
 from engineering_control.engine.document import parse
 from tests.test_fix_bug import _to_bugs
@@ -271,6 +272,76 @@ async def test_a_run_sent_back_goes_back_even_when_the_step_under_way_fails(worl
     await world.step("verify", _verified(0, 0, secrets=23))
     ended = world.run(run["id"])
     assert (ended["state"], ended["outcome"]) == ("failed", "secret_found")
+    await world.github.aclose()
+
+
+def test_only_the_administrator_grants_rounds_beyond_the_ceiling() -> None:
+    flow = amend.apply_one(_flow("deliver-issue"), amend.ROUNDS, None, {"rounds": 5})
+    assert routing.rounds_allowed(flow, {}) == 5
+    assert routing.rounds_allowed(flow, {"rounds_granted": 2}) == 7
+    # What a run's record holds is read with care: never more than two, never fewer.
+    for odd in (9, -3, True, "2", None):
+        assert routing.rounds_allowed(flow, {"rounds_granted": odd}) == (7 if odd == 9 else 5)
+
+    def refused(by: str, more: Any, allowed: int, had: int) -> str:
+        with pytest.raises(amend.Refused) as said:
+            amend.granted({"more": more}, by=by, allowed=allowed, had=had)
+        assert said.value.rule == "grant"
+        return said.value.text
+
+    assert amend.granted({"more": 2}, by="administrator", allowed=5, had=0) == 2
+    assert amend.granted({"more": 1}, by="administrator", allowed=6, had=1) == 2
+    assert "administrator's to grant" in refused("supervisor", 1, 5, 0)
+    assert "administrator's to grant" in refused("platform", 1, 5, 0)
+    assert "at most 2" in refused("administrator", 3, 5, 0)
+    assert "at most 2" in refused("administrator", 1, 7, 2)
+    assert "raise its rounds first" in refused("administrator", 1, 3, 0)
+    for odd in (0, -1, True, "1", None, 1.0):
+        assert "whole number" in refused("administrator", odd, 5, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_granted_run_goes_on_past_the_ceiling_and_is_read_every_time(world: Any) -> None:  # noqa: F811
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    run_id = UUID(run["id"])
+
+    def give(by: str, **change: Any) -> Any:
+        return world.runs.amend(run_id, step=None, by=by, why=WHY, **change)
+
+    with pytest.raises(ProjectInvalid, match="raise its rounds first"):
+        give("administrator", kind="grant", value={"more": 1})
+    give("administrator", kind="rounds", value={"rounds": 5})
+    with pytest.raises(ProjectInvalid, match="administrator's to grant"):
+        give("supervisor", kind="grant", value={"more": 1})
+    first = give("administrator", kind="grant", value={"more": 2})
+    assert first["text"] == "The run is granted 2 rounds beyond the ceiling."
+    assert world.runs.amendments(run_id)["rounds_allowed"] == 7
+    with pytest.raises(ProjectInvalid, match="at most 2"):
+        give("administrator", kind="grant", value={"more": 1})
+    # Taken back it is gone; one round is granted instead.
+    world.runs.take_back_amendment(run_id, UUID(first["id"]))
+    assert world.runs.amendments(run_id)["rounds_allowed"] == 5
+    give("administrator", kind="grant", value={"more": 1})
+    assert world.runs.amendments(run_id)["rounds_allowed"] == 6
+
+    asked = {
+        "decision": "REQUEST_CHANGES",
+        "summary": "The expiry is compared in the wrong unit.",
+        "findings": [
+            {"severity": "major", "file": "src/session.ts", "description": "Use seconds."}
+        ],
+    }
+    await world.step("prepare", _prepared())
+    for number in range(1, 7):
+        assert world.run(run["id"])["steps"][-1]["input"]["round"] == number
+        await world.step("implement", _implemented())
+        await world.step("review", _reviewed(asked))
+    # The sixth round was the granted one: its reading asked for changes, and that ends it.
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("failed", "changes_requested")
+    assert [step["name"] for step in ended["steps"]].count("review") == 6
     await world.github.aclose()
 
 

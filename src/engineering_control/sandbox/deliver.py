@@ -41,6 +41,8 @@ BUNDLE: Final = f"{RUN_DIR}/bundle.json"
 MAX_ROUNDS: Final = 3
 # The most rounds of correction a run can be granted: the platform's ceiling.
 ROUNDS_CEILING: Final = 5
+# How many rounds beyond that ceiling the administrator can grant one run by name, in all.
+GRANTED_AT_MOST: Final = 2
 # How many of the paths a change touches are kept with the run, and what a commit is.
 TOUCHED_KEPT: Final = 3000
 COMMIT: Final = re.compile(r"[0-9a-f]{40}")
@@ -1157,6 +1159,14 @@ def rounds_of(data: dict[str, Any]) -> int:
     except (TypeError, ValueError):
         granted = MAX_ROUNDS
     return max(MAX_ROUNDS, min(granted, ROUNDS_CEILING))
+
+
+def granted_beyond(data: dict[str, Any]) -> int:
+    """How many rounds beyond the ceiling the administrator granted this one run."""
+    given = data.get("rounds_granted")
+    if isinstance(given, bool) or not isinstance(given, int):
+        return 0
+    return max(0, min(given, GRANTED_AT_MOST))
 
 
 def subject(issue: dict[str, Any], repository: str) -> str:

@@ -3272,7 +3272,8 @@ class RunAmendment(UUIDPrimaryKey, Timestamps, Base):
     0121), and say how in ``value``: ``set`` a setting of the task ``step``, ``rounds``
     how many rounds the run has, ``time`` how many minutes it may take in all, ``skip``
     passes the task ``step``, ``before`` puts a task before it, ``back`` sends the run back
-    to it once, when the step under way has ended. ``text`` says the change in words.
+    to it once, when the step under way has ended, ``grant`` gives the run rounds beyond the
+    platform's ceiling, which only the administrator does. ``text`` says the change in words.
     """
 
     __tablename__ = "run_amendments"

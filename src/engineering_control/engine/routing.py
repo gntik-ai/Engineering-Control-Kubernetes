@@ -34,12 +34,13 @@ def ran_on(ran: dict[str, Any], node: Node, provider: str) -> dict[str, Any]:
 
 def rounds_allowed(document: Document, run_data: dict[str, Any]) -> int:
     """How many rounds a run has: what its flow says, or more when the run was granted
-    more, and never more than the platform's ceiling."""
+    more, and never more than the platform's ceiling, except for what the administrator
+    granted this one run beyond it."""
     rounds = max(
         catalogue.budget("rounds", document.budgets) or deliver.MAX_ROUNDS,
         deliver.rounds_of(run_data) if run_data.get("max_rounds") else 0,
     )
-    return min(rounds, deliver.ROUNDS_CEILING)
+    return min(rounds, deliver.ROUNDS_CEILING) + deliver.granted_beyond(run_data)
 
 
 def provider_for(

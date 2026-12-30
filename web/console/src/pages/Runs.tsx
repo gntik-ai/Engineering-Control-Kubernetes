@@ -1224,6 +1224,7 @@ const CHANGES: { value: string; label: string }[] = [
   { value: 'instruction', label: 'The instruction of a task' },
   { value: 'model', label: 'The model and effort of a task' },
   { value: 'rounds', label: 'How many rounds the run has' },
+  { value: 'grant', label: 'Rounds beyond the ceiling of five' },
   { value: 'time', label: 'How long the run may take in all' },
   { value: 'skip', label: 'Pass a task' },
   { value: 'provide', label: 'Add something to the sandbox' },
@@ -1258,7 +1259,7 @@ function ChangeRun({
 }) {
   const [change, setChange] = useState(spent ? 'time' : 'minutes');
   // What is about the run itself, not about one of its tasks.
-  const ofRun = change === 'rounds' || change === 'time';
+  const ofRun = change === 'rounds' || change === 'time' || change === 'grant';
   const [step, setStep] = useState('');
   const [text, setText] = useState('');
   const [number, setNumber] = useState('');
@@ -1293,6 +1294,7 @@ function ChangeRun({
   let value: Record<string, unknown> | null = null;
   if (change === 'rounds') value = whole ? { rounds: count } : null;
   else if (change === 'time') value = whole ? { minutes: count } : null;
+  else if (change === 'grant') value = whole && count <= 2 ? { more: count } : null;
   else if (!chosen) value = null;
   else if (change === 'minutes') value = whole ? { minutes: count } : null;
   else if (change === 'instruction') value = text.trim() ? { instruction: text.trim() } : null;
@@ -1372,7 +1374,9 @@ function ChangeRun({
         ) : null}
         {change === 'minutes' || ofRun ? (
           <label className="grid gap-1 text-[13px]">
-            {change === 'rounds'
+            {change === 'grant'
+              ? `Rounds more, one or two${rounds ? ` (it has ${rounds})` : ''}`
+              : change === 'rounds'
               ? `Rounds${rounds ? ` (it has ${rounds})` : ''}`
               : change === 'time'
                 ? `Minutes in all${allowed ? ` (it may take ${allowed}${taken !== null ? ` and has taken ${taken}` : ''})` : ''}`
@@ -1489,6 +1493,12 @@ function ChangeRun({
       {change === 'skip' ? (
         <p className="text-[12px] text-muted-foreground">
           What led to the task leads where the task leads when all is well. The task stays on the canvas, marked.
+        </p>
+      ) : null}
+      {change === 'grant' ? (
+        <p className="text-[12px] text-muted-foreground">
+          Only you grant these, for this run alone and two at most; the supervisor cannot. Every round is reviewed,
+          tested and scanned like any other.
         </p>
       ) : null}
       {change === 'back' ? (
