@@ -556,12 +556,14 @@ volume claims, so what is kept is written in the table `kept_volumes`; a claim w
 was lost (a database restored from an older copy) is not found by it and is deleted by
 hand: `kubectl -n <sandbox namespace> get pvc -l engineering-control/run`.
 
-At most four steps run at the same time, over all runs
+At most five steps run at the same time, over all runs
 (`ENGINEERING_SANDBOX_PARALLEL_STEPS`); a step beyond that waits and says so. Behind that
-number the namespace has a quota (`deploy/sandboxes/quota.yaml`): six pods, 30 GiB of memory
-and 20 processors in limits, for a node of 12 processors, 30 GiB and 440 GiB of disk: four of
+number the namespace has a quota (`deploy/sandboxes/quota.yaml`): seven pods, 38 GiB of memory
+and 24 processors in limits, for a node of 12 processors, 30 GiB and 440 GiB of disk: five of
 the largest steps (4 processors, 7680 MiB) fit, and the node shares its processors out among
-them. A run that was put in front, under Calls, gets the next free sandbox as well, before
+them. The memory limits together are above what the node has, because steps were measured to
+use far less (the numbers are in that file); when steps are ended for memory below their own
+limit, go back to four steps and 30 GiB, or add a node. A run that was put in front, under Calls, gets the next free sandbox as well, before
 older runs.
 
 An account is leased to a step for as long as the step runs; the number of running steps

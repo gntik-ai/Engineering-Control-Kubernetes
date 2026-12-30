@@ -49,9 +49,9 @@ data:
   # deploy/sandboxes/cluster-access.yaml; a namespace that is not listed there is of no use
   # here, and one that is not listed here is given to no sandbox.
   ENGINEERING_SANDBOX_CLUSTER_NAMESPACES: '["in-falcone-staging"]'
-  # Steps in sandboxes at the same time. The node takes four agent steps of 6 GiB each;
-  # deploy/sandboxes/quota.yaml is the cluster's ceiling behind this number.
-  ENGINEERING_SANDBOX_PARALLEL_STEPS: "4"
+  # Steps in sandboxes at the same time. deploy/sandboxes/quota.yaml is the cluster's
+  # ceiling behind this number, and says what the node was measured to take.
+  ENGINEERING_SANDBOX_PARALLEL_STEPS: "5"
   # The sandboxes' way out (deploy/base/egress.yaml): where the proxy listens, and where
   # the launcher tells a sandbox to find it. A sandbox has no name server, so the launcher
   # looks this name up and hands the sandbox the address.

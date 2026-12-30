@@ -318,18 +318,19 @@ def test_the_console_writes_sign_ins_the_launcher_runs_pods_and_neither_reads_a_
         if d["kind"] == "ServiceAccount"
     }
     assert accounts == {"sandbox": False, f"namespace-{GIVEN_NAMESPACE}": False}
-    # The cluster's ceiling for all sandboxes together leaves the launcher's own limit room
-    # and its memory stays within the node (30 GiB). Processors are shared out by the node.
+    # The cluster's ceiling for all sandboxes together leaves the launcher's own limit room.
+    # Its memory is above the node's 30 GiB by about one of the largest steps: what steps
+    # were measured to use is in the quota's file. Processors are shared out by the node.
     (quota,) = [d for d in documents if d["kind"] == "ResourceQuota"]
     hard = quota["spec"]["hard"]
     settings = next(
         d for d in _documents() if d["metadata"]["name"] == "engineering-control-settings"
     )
     parallel = int(settings["data"]["ENGINEERING_SANDBOX_PARALLEL_STEPS"])
-    assert Settings(sandbox_parallel_steps=parallel).sandbox_parallel_steps == 4
+    assert Settings(sandbox_parallel_steps=parallel).sandbox_parallel_steps == 5
     assert int(hard["pods"]) >= parallel + 2
     assert int(hard["limits.memory"].removesuffix("Gi")) >= parallel * 6
-    assert int(hard["limits.memory"].removesuffix("Gi")) <= 30 and int(hard["limits.cpu"]) <= 24
+    assert int(hard["limits.memory"].removesuffix("Gi")) <= 38 and int(hard["limits.cpu"]) <= 24
     # As many of the largest steps fit as may run at once: a project's tests beside its
     # database and a second service.
     assert int(hard["limits.cpu"]) >= parallel * 4

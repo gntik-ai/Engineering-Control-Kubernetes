@@ -1,14 +1,19 @@
 # What all sandboxes together may take from the node reserved for them (aibot: 12
-# processors, 30 GiB of memory, 440 GiB of disk). The launcher itself starts at most four
+# processors, 30 GiB of memory, 440 GiB of disk). The launcher itself starts at most five
 # steps at once (ENGINEERING_SANDBOX_PARALLEL_STEPS); this is the cluster's own ceiling
 # behind that. A step that would exceed it is refused by the cluster, and the launcher
 # tries again when another has ended.
 #
 # The largest steps, those of a project whose tests run beside a database and a second
-# service, are limited to 4 processors and 7680 MiB together. Four of them fit: with 12
-# processors here only three did, and the fourth place stood empty while short steps
-# waited behind it. Processors are shared out by the node when more are asked for than it
-# has, so their ceiling may be above it; memory is not, and stays within the node.
+# service, are limited to 4 processors and 7680 MiB together. Five of them fit: with less
+# here a place stands empty while short steps wait behind it.
+#
+# Both ceilings are above what the node has. Processors are shared out by the node when
+# more are asked for than there are. Memory is not: if all five used their whole limit, the
+# node would end one of them. They do not come near it: on 30 December 2026, in twelve
+# samples over an hour, with four steps running in seven of them, the node used 6.1 GiB at
+# most and the largest step 4.5 GiB. When steps are ended for memory below their own
+# limit, go back to four steps and 30Gi, or add a node.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -16,10 +21,10 @@ metadata:
   namespace: engineering-control-sandboxes
 spec:
   hard:
-    pods: "6"
+    pods: "7"
     requests.cpu: "3"
     requests.memory: 6Gi
-    limits.cpu: "20"
-    limits.memory: 30Gi
+    limits.cpu: "24"
+    limits.memory: 38Gi
     persistentvolumeclaims: "40"
     requests.storage: 400Gi
