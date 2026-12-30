@@ -175,6 +175,17 @@ def _test_feedback(values: dict[str, Any]) -> str | None:
     )
 
 
+def _unfinished(values: dict[str, Any]) -> str | None:
+    left = str((values.get("unfinished") or {}).get("left") or "").strip()
+    if not left:
+        return None
+    return (
+        "You did a part of this work a moment ago; it is committed on this branch. Read "
+        "what it changed, keep it, and do the rest now. This is what you said is left:\n"
+        + deliver.fenced("left", left, 8_000)
+    )
+
+
 def _notes(values: dict[str, Any]) -> str | None:
     """What the tasks that report left for the ones after them."""
     notes = [note for note in values.get("notes") or [] if isinstance(note, dict)]
@@ -190,6 +201,11 @@ def _notes(values: dict[str, Any]) -> str | None:
     )
 
 
+_UNFINISHED: Final = Fixed(
+    "What it left undone",
+    "When the same task ended with a part of its work done: what it said is left, fenced.",
+    _unfinished,
+)
 _NOTES: Final = Fixed(
     "Notes of earlier tasks",
     "When a task before this one reported: its report, fenced as material.",
@@ -235,17 +251,20 @@ IMPLEMENTER: Final = Contract(
             "In a later round: the commands that passed before the change and fail after it.",
             _test_feedback,
         ),
+        _UNFINISHED,
         Fixed(
             "The answer",
             "When you are done, answer in the required JSON shape: decision COMPLETE when "
-            "the issue is resolved, BLOCKED (with blocked_reason) when it cannot be "
-            "resolved here; a summary of what you changed and why; and each test command "
+            "the issue is resolved, UNFINISHED (blocked_reason: what is left) when a part is "
+            "done, BLOCKED (with blocked_reason) when only a person can remove what stops "
+            "it; a summary of what you changed and why; and each test command "
             "you ran with PASS, FAIL or SKIPPED (SKIPPED when you could not run it, never "
             "FAIL for that).",
             lambda v: (
                 "When you are done, answer in the required JSON shape: decision "
-                "COMPLETE when the issue is resolved, BLOCKED (with blocked_reason) when it "
-                "cannot be resolved here; a summary of what you changed and why; and each test "
+                "COMPLETE when the issue is resolved, UNFINISHED (blocked_reason: what is "
+                "left) when a part is done, BLOCKED (with blocked_reason) when only a person "
+                "can remove what stops it; a summary of what you changed and why; and each test "
                 "command you ran with PASS, FAIL or SKIPPED (SKIPPED when you could not run "
                 "it, never FAIL for that)."
             ),
@@ -891,7 +910,8 @@ _OWN_MATERIAL: Final = (
 )
 _OWN_CHANGE_ANSWER: Final = (
     "When you are done, answer in the required JSON shape: decision COMPLETE when the "
-    "task is done, BLOCKED (with blocked_reason) when it cannot be done here; a summary "
+    "task is done, UNFINISHED (blocked_reason: what is left) when a part is done, BLOCKED "
+    "(with blocked_reason) when only a person can remove what stops it; a summary "
     "of what you changed and why; and each test command you ran with PASS, FAIL or "
     "SKIPPED (SKIPPED when you could not run it, never FAIL for that)."
 )
@@ -960,6 +980,7 @@ OWN_CHANGE: Final = Contract(
             "When the tests sent the work back: the commands that fail after the change.",
             _test_feedback,
         ),
+        _UNFINISHED,
         Fixed("The answer", _OWN_CHANGE_ANSWER, lambda v: _OWN_CHANGE_ANSWER),
     ),
 )

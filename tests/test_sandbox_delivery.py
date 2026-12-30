@@ -499,16 +499,18 @@ def _prepared() -> str:
     )
 
 
-def _implemented(provider: str = "chatgpt", answer: dict[str, Any] = MAKER_DONE) -> str:
+def _implemented(
+    provider: str = "chatgpt", answer: dict[str, Any] = MAKER_DONE, head: str = HEAD
+) -> str:
     if provider == "chatgpt":
         return _log(
             [
                 _ran("agent", '{"type":"turn"}\n'),
                 _ran("answer", json.dumps(answer)),
-                _ran("commit", f"{HEAD}\n"),
+                _ran("commit", f"{head}\n"),
             ]
         )
-    return _log([_ran("agent", _claude(answer)), _ran("commit", f"{HEAD}\n")])
+    return _log([_ran("agent", _claude(answer)), _ran("commit", f"{head}\n")])
 
 
 def _reviewed(answer: dict[str, Any] = PASSED, provider: str = "claude") -> str:
@@ -913,6 +915,48 @@ async def test_a_refused_subscription_is_recorded_and_the_step_goes_to_another_a
     await world.step("implement", _implemented("claude", answer))
     ended = world.run(blocked["id"])
     assert ended["outcome"] == "blocked" and "does not exist" in ended["detail"]
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_maker_that_did_a_part_is_given_the_rest_of_the_work(world: Any) -> None:
+    # 30 December: a maker corrected the engine, said that the larger part of the issue was
+    # still to do, and had only BLOCKED to say it with. The run ended after three minutes.
+    def left(what: str) -> dict[str, Any]:
+        return {
+            "decision": "UNFINISHED",
+            "summary": "A part.",
+            "tests": [],
+            "blocked_reason": what,
+        }
+
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.step("prepare", _prepared())
+    await world.step("implement", _implemented(answer=left("The seven cases.")))
+    steps = world.run(run["id"])["steps"]
+    assert steps[-2]["outcome"] == "unfinished" and "The seven cases." in steps[-2]["detail"]
+    assert (steps[-1]["name"], steps[-1]["provider"]) == ("implement", "chatgpt")
+    await world.launcher.tick()
+    prompt = json.dumps(world.job())
+    assert "You did a part of this work a moment ago" in prompt and "The seven cases." in prompt
+    await world.step("implement", _implemented(answer=left("Case 7."), head="c" * 40))
+    assert world.run(run["id"])["steps"][-1]["name"] == "implement"
+    # It stands still: what there is goes to the reviewer, who says what is missing.
+    await world.step("implement", _implemented(answer=left("Case 7."), head="c" * 40))
+    assert world.run(run["id"])["steps"][-1]["name"] == "review"
+    world.runs.request_cancel(UUID(run["id"]))
+    await world.launcher.tick()
+
+    # Nothing was done and nothing was asked for: it is asked once more, then it ends.
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.step("prepare", _prepared())
+    await world.step("implement", _implemented(answer=left("All of it."), head=BASE))
+    assert world.run(run["id"])["steps"][-1]["name"] == "implement"
+    await world.step("implement", _implemented(answer=left("All of it."), head=BASE))
+    ended = world.run(run["id"])
+    assert ended["outcome"] == "blocked" and "All of it." in ended["detail"]
     await world.github.aclose()
 
 

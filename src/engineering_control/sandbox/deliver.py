@@ -147,7 +147,7 @@ MAKER_SCHEMA: Final[dict[str, Any]] = {
     "additionalProperties": False,
     "required": ["decision", "summary", "tests", "blocked_reason"],
     "properties": {
-        "decision": {"type": "string", "enum": ["COMPLETE", "BLOCKED"]},
+        "decision": {"type": "string", "enum": ["COMPLETE", "UNFINISHED", "BLOCKED"]},
         "summary": {"type": "string"},
         "tests": {
             "type": "array",
@@ -1116,7 +1116,10 @@ def rules(toolchain: Toolchain) -> str:
     # 30 December: a maker read files for four minutes, wrote nothing and answered BLOCKED,
     # saying itself that nothing blocked it.
     rules.append(
-        "A large task is not a blocked one. BLOCKED is for something only a person can give: a "
+        "A large task is not a blocked one. When a part is done and the rest can be done here, "
+        "go on; when you must stop before the end, answer UNFINISHED and say in "
+        "blocked_reason what is left: you are given the work again as you left it. BLOCKED is "
+        "for something only a person can give: a "
         "decision, a permission, a credential, a service that is not here; name it. A tool "
         "missing in the sandbox is none: write the change and its tests, mark what you could "
         "not run as SKIPPED, and the platform or the pull request's checks run it."

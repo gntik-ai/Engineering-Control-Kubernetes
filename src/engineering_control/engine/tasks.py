@@ -956,6 +956,8 @@ class Implement:
     # How the agent is called in what is said of its work.
     who = "The implementer"
     what = "resolve the issue"
+    # How often it may go on with work it left unfinished, before the reviewer reads it.
+    CONTINUED: Final = 3
 
     async def plan(self, ctx: Context, lease: Lease | None) -> Plan:
         if lease is None:
@@ -969,6 +971,7 @@ class Implement:
                 "toolchain": ctx.toolchain(),
                 "findings": ctx.given.get("findings"),
                 "failures": ctx.given.get("failures"),
+                "unfinished": ctx.given.get("unfinished"),
                 "notes": data.get("notes"),
             }
         )
@@ -1004,7 +1007,27 @@ class Implement:
             }
         if answer.get("decision") != "COMPLETE":
             reason = str(answer.get("blocked_reason") or answer.get("summary") or "no reason given")
-            return Failed("blocked", f"{self.who} could not {self.what}: {reason}", answer)
+            if answer.get("decision") != "UNFINISHED":
+                return Failed("blocked", f"{self.who} could not {self.what}: {reason}", answer)
+            # 30 December: a maker did a part, said so, and had no other word for it than
+            # BLOCKED. What is unfinished goes back to it as long as it moves on.
+            left = ctx.given.get("unfinished") or {}
+            times = int(left.get("times") or 0)
+            before = left.get("head") or ctx.data.get("head") or ctx.data.get("base_sha")
+            moved = len(head) == 40 and head != before
+            if times < self.CONTINUED and (moved or not times):
+                return Again(
+                    "unfinished",
+                    f"{self.who} did a part and goes on ({times + 1} of {self.CONTINUED}). "
+                    f"What it said is left: {reason}",
+                    {
+                        **ctx.given,
+                        "unfinished": {"times": times + 1, "head": head or before, "left": reason},
+                    },
+                    output=answer,
+                )
+            if not changed:
+                return Failed("blocked", f"{self.who} could not {self.what}: {reason}", answer)
         if len(head) != 40:
             return Failed(
                 "commit_failed", f"The change could not be committed: {_tail(commit or agent)}"
@@ -1104,6 +1127,7 @@ def _instructed(ctx: Context) -> dict[str, Any]:
         "summary": str(ctx.given.get("summary") or ""),
         "findings": ctx.given.get("findings"),
         "failures": ctx.given.get("failures"),
+        "unfinished": ctx.given.get("unfinished"),
     }
 
 
