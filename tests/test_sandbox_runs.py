@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -964,6 +966,53 @@ def test_a_job_too_long_for_one_variable_is_given_in_parts_the_runner_joins(
     assert runner.read_job() == job
     # A short job stays as it always was.
     assert [v["name"] for v in pods.job_environment({"commands": []})] == ["SANDBOX_JOB"]
+
+
+def test_a_failed_command_names_its_failures_wherever_they_stand_in_the_output() -> None:
+    """On 30 December one test of 4,817 failed, and the correction was handed the last
+    lines of the suite: all of them passing."""
+    import importlib.machinery
+    import importlib.util
+
+    from engineering_control.engine.tasks import failure_of
+
+    loader = importlib.machinery.SourceFileLoader(
+        "sandbox_step", str(Path(__file__).parent.parent / "images/sandbox/sandbox-step")
+    )
+    spec = importlib.util.spec_from_loader("sandbox_step", loader)
+    assert spec is not None
+    runner = importlib.util.module_from_spec(spec)
+    loader.exec_module(runner)
+
+    def ran(program: str, **more: Any) -> dict[str, Any]:
+        command = {"name": "test 1", "argv": [sys.executable, "-c", program], "echo": 0, **more}
+        return runner.run(command, dict(os.environ))
+
+    suite = """
+import sys
+print("not ok 1 - known gap # TODO later")
+print("ok 2 - fine\\nnot ok 3 - the quota is kept\\n  ---\\n  error: 'expected 3, got 4'\\n  ...")
+for n in range(4, 5000):
+    print(f"ok {n} - passes\\n  ---\\n  duration_ms: 1\\n  ...")
+print("\\x1b[31m FAIL \\x1b[39m tests/a.test.tsx > opens", file=sys.stderr)
+sys.exit(1)
+"""
+    failed = ran(suite)
+    assert "not ok 3 - the quota is kept" in failed["failing"]
+    assert "expected 3, got 4" in failed["failing"]
+    assert " FAIL  tests/a.test.tsx > opens" in failed["failing"]
+    assert "known gap" not in failed["failing"] and "ok 4000" not in failed["failing"]
+    handed = failure_of(failed)
+    assert "not ok 3 - the quota is kept" in handed and "ok 4999" in handed
+    # Output without end stays within what a correction is handed.
+    many = ran("for n in range(5000): print(f'not ok {n} - x')\nraise SystemExit(1)")
+    assert len(many["failing"]) <= runner.FAILING_KEPT
+    # A command that passed names nothing, and neither do the events of an agent's client.
+    assert "failing" not in ran(suite.replace("sys.exit(1)", ""))
+    assert "failing" not in ran(suite, answered={"seconds": 60})
+    # Without a name, the end is handed as before.
+    quiet = {"stdout": "x" * 9000, "stderr": "stopped"}
+    assert failure_of(quiet).endswith("stopped") and len(failure_of(quiet)) == 3000
 
 
 def test_a_job_reaches_its_step_with_its_dollar_signs_as_they_were_written() -> None:

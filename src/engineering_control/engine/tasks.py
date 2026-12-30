@@ -269,6 +269,15 @@ def _tail(command: dict[str, Any], limit: int = 400) -> str:
     return " ".join(said.split())[-limit:]
 
 
+def failure_of(command: dict[str, Any]) -> str:
+    """What a failed command is handed to a correction with: the failures its output names,
+    wherever they stand in it, and its end. Without one that is named, the end alone."""
+    named = str(command.get("failing") or "").strip()
+    if not named:
+        return _tail(command, 3000)
+    return f"What it says failed:\n{named[:8000]}\nThe end of its output:\n{_tail(command, 1000)}"
+
+
 def _last_line(command: dict[str, Any]) -> str:
     lines = str(command.get("stdout") or "").strip().splitlines()
     return lines[-1].strip() if lines else ""
@@ -880,7 +889,7 @@ class RunTests:
                 data=data,
                 given={
                     "failures": [
-                        f"{line(index)}\n{_tail(said[index], 3000)}" for index in regressions
+                        f"{line(index)}\n{failure_of(said[index])}" for index in regressions
                     ]
                 },
             )
@@ -1444,7 +1453,7 @@ class CheckChange:
             index = name.removeprefix("test ")
             text = toolchain.tests[int(index) - 1].text if index.isdigit() else name
             if baseline.get(index) == 0:
-                regressions.append(f"{text}\n{_tail(command, 3000)}")
+                regressions.append(f"{text}\n{failure_of(command)}")
             else:
                 already.append(text)
         output = {

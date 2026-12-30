@@ -32,6 +32,7 @@ from engineering_control.engine.tasks import (
     _own_commands,
     _tail,
     _words,
+    failure_of,
 )
 from engineering_control.models.providers import family_of
 from engineering_control.sandbox import deliver, steps
@@ -496,7 +497,7 @@ class Run:
             + _words("; ".join(line(index) for index in failed), 300),
             output=output,
             given={
-                "failures": [f"{line(index)}\n{_tail(commands[index], 3000)}" for index in failed]
+                "failures": [f"{line(index)}\n{failure_of(commands[index])}" for index in failed]
             },
         )
 

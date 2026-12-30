@@ -38,6 +38,7 @@ import base64
 import gzip
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -54,6 +55,18 @@ STDERR_TAIL = 64 * 1024
 WAY_OUT_SECONDS = 60.0
 # How long the processes of a silent client are measured before it is ended.
 WATCH_SECONDS = 5.0
+
+
+# A line that names a test or a compiler's complaint that failed, as the usual runners print
+# it: TAP and Node's own reporter, Vitest and Jest, Playwright, pytest, Go, cargo.
+FAILED = re.compile(
+    rb"^\s*(?:not ok \d+|\xe2\x9c\x96 |\xe2\x9c\x98 |FAIL(?:ED)?[ :]|--- FAIL: |test .+ \.\.\. FAILED"
+    rb"|thread '.*' .*panicked at|E   |(?:\w+Error|error)(?:\[\w+\])?: |.*: error TS\d+)"
+)
+EXPECTED = re.compile(rb"^\s*not ok .*# (?:TODO|SKIP)", re.IGNORECASE)
+COLOURS = re.compile(rb"\x1b\[[0-9;]*m")
+FAILING_KEPT = 8000
+FAILING_AFTER = 12
 
 
 def fail(message):
@@ -150,6 +163,37 @@ class Answered:
 
     def lingers(self):
         return self.at is not None and time.monotonic() - self.at > self.seconds
+
+
+class Failing:
+    """Keeps what a command says of its failures, wherever in the output that stands: each
+    line that names one and the few after it. The result carries only the end of a long
+    output, and a suite of thousands names the one test that failed long before its end.
+    On 30 December a correction was handed the last lines of such a suite, all of them
+    passing, and gave up because nothing said which test it was."""
+
+    def __init__(self):
+        self.lines = []
+        self.size = 0
+        self.left = 0
+
+    def said(self, line):
+        if self.size >= FAILING_KEPT:
+            return
+        plain = COLOURS.sub(b"", line[:2000]).rstrip()
+        if FAILED.match(plain) and not EXPECTED.match(plain):
+            self.left = FAILING_AFTER
+        elif self.left:
+            self.left -= 1
+        else:
+            return
+        if plain:
+            plain = plain[:400]
+            self.lines.append(plain)
+            self.size += len(plain) + 1
+
+    def text(self):
+        return b"\n".join(self.lines)[:FAILING_KEPT].decode("utf-8", errors="replace")
 
 
 def _carried(name):
@@ -257,21 +301,32 @@ def run(command, environment):
     quiet = Quiet(command["quiet"]) if command.get("quiet") else None
     answered = Answered(command["answered"]) if command.get("answered") else None
     listeners = [watch.said for watch in (quiet, answered) if watch is not None]
+    watching = bool(listeners)
+    # An agent's client prints events, not test output: only plain commands are read.
+    failing, complaints = Failing(), Failing()
+    if not watching:
+        listeners.append(failing.said)
 
     def heard(line):
         for listener in listeners:
             listener(line)
 
-    watching = bool(listeners)
     echo = command.get("echo", ECHO)
     readers = [
         threading.Thread(
             target=pump,
-            args=(process.stdout, sys.stdout, out, STDOUT_TAIL, echo, heard if watching else None),
+            args=(process.stdout, sys.stdout, out, STDOUT_TAIL, echo, heard),
         ),
         threading.Thread(
             target=pump,
-            args=(process.stderr, sys.stderr, err, STDERR_TAIL, echo, quiet.noise if quiet else None),
+            args=(
+                process.stderr,
+                sys.stderr,
+                err,
+                STDERR_TAIL,
+                echo,
+                quiet.noise if quiet else None if watching else complaints.said,
+            ),
         ),
     ]
     for reader in readers:
@@ -334,6 +389,9 @@ def run(command, environment):
         "stdout": tail(out, STDOUT_TAIL),
         "stderr": tail(err, STDERR_TAIL),
     }
+    named = "\n".join(part for part in (failing.text(), complaints.text()) if part)
+    if process.returncode != 0 and named:
+        result["failing"] = named[:FAILING_KEPT]
     if silent is not None:
         result["silent"] = {"seconds": int(quiet.seconds), "ran": silent}
     if lingered:

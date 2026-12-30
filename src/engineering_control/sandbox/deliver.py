@@ -1122,7 +1122,9 @@ def rules(toolchain: Toolchain) -> str:
             "checks run the rest, and what fails there comes back to you. Find the test files "
             "that cover or name what you changed, run those, one command at a time with a time "
             "limit, and answer as soon as they pass. Your time is limited, and a step that "
-            "waits for a suite loses its answer."
+            "waits for a suite loses its answer. The one exception: you were handed a failed "
+            "command and nothing in it names the test that failed. Then run that one command "
+            "once, with a time limit and its output in a file, and search the file."
         )
     rules += list(toolchain.rules)
     if toolchain.workflows and toolchain.rules:
