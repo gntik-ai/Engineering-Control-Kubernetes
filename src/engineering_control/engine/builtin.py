@@ -279,7 +279,8 @@ FIX: Final = (
     "- Leave the test as it is: do not weaken it, skip it or delete it. Change it only if "
     "the test itself is wrong, and then say so in your summary.\n"
     "- Change what the fix needs and nothing else.\n"
-    "- Run the bug's test and the project's tests before you answer.\n"
+    "- Run the bug's test and the test files that cover what you changed before you answer, "
+    "not the project's complete suites: the platform runs those after you.\n"
     "- The platform then runs the bug's test again by itself, without a network and "
     "without building anything first: leave built what the test needs built."
 )

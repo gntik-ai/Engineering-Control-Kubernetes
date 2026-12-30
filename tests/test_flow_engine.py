@@ -19,11 +19,12 @@ from engineering_control.dashboard.project_records import (
 )
 from engineering_control.db.models import ProjectRecord, ProjectSection
 from engineering_control.engine import validate
-from engineering_control.engine.builtin import BUILTIN, FLOW_OF_KIND, KIND_OF, kind_of
+from engineering_control.engine.builtin import BUILTIN, FIX, FLOW_OF_KIND, KIND_OF, kind_of
 from engineering_control.engine.catalogue import TASKS, budget, catalogue
 from engineering_control.engine.document import FORMAT, FlowInvalid, parse
 from engineering_control.engine.prompts import CONTRACTS
 from engineering_control.engine.records import FlowRecords
+from engineering_control.sandbox.deliver import Command, Toolchain
 from engineering_control.sandbox.launcher import Launcher
 from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
     BASE,
@@ -352,6 +353,23 @@ def test_a_prompt_is_fixed_parts_and_editable_parts_in_order() -> None:
     assert "left these notes" not in usual
     noted = contract.render({}, {**values, "notes": [{"task": "plan", "text": "Start in auth."}]})
     assert "From the task plan:\nStart in auth." in noted and "<notes>" in noted
+
+
+def test_a_maker_leaves_the_complete_suites_to_the_platform() -> None:
+    # Three lines were changed in five minutes, and the sandbox was held for 45 more by the
+    # suites the platform runs right afterwards (30 December).
+    values = {"subject": "issue #7 of a/b", "issue": {"title": "Fix it", "body": "x"}}
+    told = {"toolchain": Toolchain(tests=(Command(("pnpm", "test")),))}
+    for name in ("implementer", "own_change"):
+        contract = CONTRACTS[name]
+        assert "Do not run the project's complete test suites" in contract.render(
+            {}, {**values, **told}
+        )
+        # Where the platform has nothing to run afterwards, the agent finds the tests.
+        alone = contract.render({}, values)
+        assert "complete test suites or" not in alone and "names no test commands" in alone
+    assert "the project's tests before you answer" not in FIX
+    assert "not the project's complete suites" in FIX
 
 
 # --- versions ----------------------------------------------------------------------------

@@ -1113,6 +1113,17 @@ def rules(toolchain: Toolchain) -> str:
         "uses more memory is ended, and its answer is lost. A test runner counts the "
         "processors of the machine, not of the sandbox: hold it to two workers at most.",
     ]
+    if toolchain.tests:
+        # 30 December: a correction of three lines was made in five minutes and then held
+        # its sandbox for 45 more, running the suites the platform runs right after it.
+        rules.append(
+            "Do not run the project's complete test suites or a whole package's tests: the "
+            "platform runs the project's test commands right after you, the pull request's "
+            "checks run the rest, and what fails there comes back to you. Find the test files "
+            "that cover or name what you changed, run those, one command at a time with a time "
+            "limit, and answer as soon as they pass. Your time is limited, and a step that "
+            "waits for a suite loses its answer."
+        )
     rules += list(toolchain.rules)
     if toolchain.workflows and toolchain.rules:
         # A project's own rules may forbid .github/ outright, and coming later they won
