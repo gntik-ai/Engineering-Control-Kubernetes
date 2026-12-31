@@ -59,6 +59,11 @@ CONTRACT: Final = (
     f'seen>" with exit code {SHOWS_CODE}, when the bug shows. "{NOT} <what was seen '
     'instead>" with exit code 0, when it does not. What follows the colon is one line '
     "and holds nothing that changes from run to run: no time, no id, no random name.\n"
+    "- It judges only what it makes happen itself, in that run. A call, a run, a record or "
+    "a log line that was there before stays as it was once the bug is fixed, so it shows "
+    "nothing: read it to learn, never to decide. When the bug cannot be made to happen "
+    "anew, for want of a right or because it comes by chance, the script could not find "
+    "out.\n"
     "- Any other ending means the script could not find out: let an error it did not "
     "expect end it with another code.\n"
     "- It creates what it needs under names of its own, removes what it created, and "

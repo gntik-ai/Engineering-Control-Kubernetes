@@ -243,6 +243,8 @@ async def test_a_bug_that_shows_on_staging_is_confirmed_and_goes_on_to_its_test(
     assert "Do not fix it" in asked and "Signing in fails with an expired cookie" in asked
     assert "Staging runs version sha-eabbbb0 (commit eabbbb0 of the repository)" in asked
     assert reproduction.SCRIPT in asked and "BUG SHOWS:" in asked and "exit code 3" in asked
+    # A failed call kept from before the fix stays failed for ever.
+    assert "It judges only what it makes happen itself, in that run." in asked
     assert "/run/application/password" in asked and "api.shop.example.com" in asked
     # The platform's own runs: the same script, the same address, and no agent.
     again = next(command for command in job["commands"] if command["name"] == "again 1")
