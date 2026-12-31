@@ -41,6 +41,14 @@ TWICE = (
     "Issue #{number} on GitHub already has another record here, and that record was "
     "worked with. Nothing was changed: delete one of the two records."
 )
+# GitHub failed while an issue was created and has none now. Its list may still lack an issue
+# it did create, so the record is looked for a second time, this much later, and only then
+# written again: an issue is never created twice, and one that never was is not lost.
+NOT_THERE = (
+    "GitHub failed while this Issue was created, and has no such Issue now. It is looked for "
+    "once more in a quarter of an hour, and created then if it is still not there."
+)
+SETTLED = timedelta(minutes=15)
 NOT_AN_ISSUE = (
     "This record calls itself an Epic or a User Story. Those are kept here and are not "
     "written to GitHub: only Issues are."
@@ -315,9 +323,17 @@ class WorkspacePublishing:
                 ):
                     raise ProjectConflict("The Issue no longer matches this classification")
                 title = item.execution_type
+            missing = (
+                action.status == "uncertain"
+                and action.detail == NOT_THERE
+                and action.updated_at.replace(tzinfo=UTC) <= now - SETTLED
+            )
             action.lease, action.lease_until = uuid4(), now + timedelta(minutes=5)
             session.flush()
             session.expunge(action)
+            if missing:
+                # Said to the caller alone; the record stays uncertain until it is sent.
+                action.status = "missing"
             return action, title, body
 
     def _first_labels(self, action: WorkspaceAction) -> list[str]:
@@ -510,14 +526,11 @@ class WorkspacePublishing:
             if github is None:
                 raise GitHubAppError("Configure the GitHub App to synchronize this approval")
             marker = MARK.format(action.id)
-            if action.operation == "link" and number:
-                snapshot = await github.workspace_issue(action.repository, number)
-            elif action.operation == "create" and action.status == "uncertain":
+            if action.operation == "create" and action.status in ("uncertain", "missing"):
                 number = await github.workspace_published(action.repository, marker)
-                if number is None:
-                    raise GitHubAppError(
-                        "The creation outcome is uncertain. Recheck GitHub before publishing again."
-                    )
+                if number is None and action.status == "uncertain":
+                    raise GitHubAppError(NOT_THERE)
+            if action.operation in ("link", "create") and number:
                 snapshot = await github.workspace_issue(action.repository, number)
             elif action.operation == CLOSE_ISSUE and number:
                 snapshot = await github.workspace_issue(action.repository, number)
@@ -634,11 +647,14 @@ class WorkspacePublishing:
                         (WorkspaceAction.status == "pending")
                         | (
                             (WorkspaceAction.status == "uncertain")
-                            & WorkspaceAction.detail.is_(None)
+                            & (
+                                WorkspaceAction.detail.is_(None)
+                                | (WorkspaceAction.detail == NOT_THERE)
+                            )
                         ),
                         WorkspaceAction.lease_until.is_(None) | (WorkspaceAction.lease_until < now),
                         WorkspaceAction.detail.is_(None)
-                        | (WorkspaceAction.updated_at < now - timedelta(minutes=15)),
+                        | (WorkspaceAction.updated_at < now - SETTLED),
                     )
                     .order_by(WorkspaceAction.created_at)
                     .limit(20)

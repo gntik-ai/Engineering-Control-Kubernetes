@@ -4,15 +4,16 @@ the creation was lost and the repository was read before the record had its numb
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from engineering_control.dashboard.planning_queue import queue_review
 from engineering_control.dashboard.workspace_issues import MARK, import_issues
-from engineering_control.dashboard.workspace_publishing import TWICE
+from engineering_control.dashboard.workspace_publishing import NOT_THERE, SETTLED, TWICE
 from engineering_control.db.models import (
     BacklogItem,
     PlanningReview,
@@ -167,5 +168,59 @@ def test_a_second_record_that_was_worked_with_is_left_and_said_once(tmp_path: Pa
         assert [(w["status"], w["detail"]) for w in waiting] == [
             ("blocked", TWICE.format(number=NUMBER))
         ]
+    finally:
+        client.__exit__(None, None, None)
+
+
+def quiet_for(repo: Any, action: UUID, time: timedelta) -> None:
+    """Nobody has touched the publication for this long."""
+    with repo.sessions.begin() as db:
+        db.execute(
+            update(WorkspaceAction)
+            .where(WorkspaceAction.id == action)
+            .values(updated_at=datetime.now(UTC) - time)
+        )
+
+
+def test_an_issue_github_never_created_is_created_after_a_second_look(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    remote = PublishingFixture()
+    try:
+        item, action = lost(repo, remote)
+        del remote.issues[NUMBER]  # GitHub answered 500 and made nothing.
+        said = {"project": "falcone", "status": "needs_attention", "detail": NOT_THERE}
+        assert asyncio.run(repo.publishing.sync("falcone", action, remote)) == said
+        # Asked again at once it is only looked for: GitHub's list may be behind.
+        assert asyncio.run(repo.publishing.sync("falcone", action, remote)) == said
+        assert remote.creates == 0
+        assert ("falcone", action) not in repo.publishing.due()
+        quiet_for(repo, action, SETTLED + timedelta(minutes=1))
+        assert ("falcone", action) in repo.publishing.due()
+        first = asyncio.run(repo.publishing.sync("falcone", action, remote))
+        if first["status"] != "done":  # This GitHub loses the answer to its first creation.
+            first = asyncio.run(repo.publishing.sync("falcone", action, remote))
+        assert first["status"] == "done"
+        assert remote.creates == 1
+        with repo.sessions() as db:
+            row = db.get(BacklogItem, item)
+            assert (row.issue_number, row.workspace_review) == (first["number"], "approved")
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_an_issue_that_turns_up_late_is_not_created_again(tmp_path: Path) -> None:
+    client, repo = _authenticated_client(tmp_path)
+    remote = PublishingFixture()
+    try:
+        item, action = lost(repo, remote)
+        late = remote.issues.pop(NUMBER)
+        assert asyncio.run(repo.publishing.sync("falcone", action, remote))["detail"] == NOT_THERE
+        quiet_for(repo, action, SETTLED + timedelta(minutes=1))
+        remote.issues[NUMBER] = late
+        done = asyncio.run(repo.publishing.sync("falcone", action, remote))
+        assert done == {"project": "falcone", "status": "done", "number": NUMBER}
+        assert remote.creates == 0
+        with repo.sessions() as db:
+            assert db.get(BacklogItem, item).issue_number == NUMBER
     finally:
         client.__exit__(None, None, None)
