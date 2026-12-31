@@ -1126,6 +1126,15 @@ def rules(toolchain: Toolchain) -> str:
         "missing in the sandbox is none: write the change and its tests, mark what you could "
         "not run as SKIPPED, and the platform or the pull request's checks run it."
     )
+    # 31 December: two makers in one night compared their change with the main branch in a copy
+    # of the repository beside their work; the copy, over 600 files, was committed with it.
+    rules.append(
+        "Everything left in the checkout that Git does not ignore becomes part of the change. "
+        "Put what is not part of it under /tmp: logs, result lists, scratch scripts, and a "
+        "second copy of the repository to compare with. Before you answer, run `git status "
+        "--short` and `git diff --stat` against the commit you began at, and take out what "
+        "the issue does not ask for."
+    )
     if toolchain.tests:
         # 30 December: a correction of three lines was made in five minutes and then held
         # its sandbox for 45 more, running the suites the platform runs right after it.

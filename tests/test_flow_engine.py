@@ -369,6 +369,7 @@ def test_a_maker_leaves_the_complete_suites_to_the_platform() -> None:
         alone = contract.render({}, values)
         assert "complete test suites or" not in alone and "names no test commands" in alone
         assert "A large task is not a blocked one" in alone
+        assert "becomes part of the change" in alone and "under /tmp" in alone
     assert "the project's tests before you answer" not in FIX
     assert "not the project's complete suites" in FIX
 
