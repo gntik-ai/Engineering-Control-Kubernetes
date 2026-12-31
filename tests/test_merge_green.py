@@ -250,6 +250,7 @@ async def test_a_conflict_waits_for_a_word_where_the_flow_names_no_way_on(world:
     flows.publish("deliver-issue")
     hub = world.hub
     hub.check_runs, hub.pull_state = GREEN, {"mergeable": False}
+    hub.base_head, hub.ahead_by = "7" * 40, 6
     run = await _published(world)
     assert (run["state"], run["outcome"]) == ("waiting", "checks_passed")
     assert run["detail"] == (

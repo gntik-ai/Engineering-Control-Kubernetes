@@ -17,6 +17,7 @@ from engineering_control.engine.builtin import BUILTIN, RESOLVE
 from engineering_control.engine.catalogue import TASKS, UPDATE_ROUNDS, UPDATE_ROUNDS_CEILING
 from engineering_control.engine.document import parse
 from engineering_control.engine.tasks import Checks
+from engineering_control.github_app import GitHubAppError
 from tests.test_checks_repair import LOG, _check, _cloned, _published
 from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
     BUNDLE,
@@ -378,10 +379,39 @@ async def test_a_file_that_still_carries_gits_marks_stops_the_update(world: Any)
 
 
 @pytest.mark.asyncio
+async def test_an_answer_from_before_the_push_is_no_conflict(world: Any) -> None:  # noqa: F811
+    # Just after a push GitHub can still say what it worked out for the commit before. The
+    # pull request holds all of main, so nothing is brought up to date; its checks count.
+    hub = world.hub
+    run = await _in_conflict(world, moved_on=0)
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("succeeded", "merged"), ended["detail"]
+    assert "behind" not in [step["name"] for step in ended["steps"]]
+    assert hub.pushed == [] and len(hub.merged) == 1
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_conflict_stands_where_how_far_main_moved_on_cannot_be_read(
+    world: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def unread(*_: Any, **__: Any) -> int:
+        raise GitHubAppError("GitHub is down")
+
+    monkeypatch.setattr(world.github, "ahead", unread)
+    run = await _in_conflict(world)
+    ended = world.run(run["id"])
+    assert (ended["state"], ended["outcome"]) == ("failed", "conflicts"), ended["detail"]
+    assert world.hub.merged == []
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
 async def test_a_run_updates_as_often_as_its_flow_allows_and_no_more(world: Any) -> None:  # noqa: F811
     hub = world.hub
     hub.pull_state = {"mergeable": False}
-    hub.base_head = MAIN
+    hub.base_head, hub.ahead_by = MAIN, 6
     earlier = [{"sha": str(n) * 40, "onto": MAIN, "commit": str(n) * 40} for n in range(3)]
     run = await _published(world, updates=earlier)
     ended = world.run(run["id"])
@@ -417,7 +447,7 @@ async def test_a_run_at_the_most_updates_has_none_more_however_it_is_taken_up(
 ) -> None:
     hub = world.hub
     hub.pull_state = {"mergeable": False}
-    hub.base_head = MAIN
+    hub.base_head, hub.ahead_by = MAIN, 6
     earlier = [{"sha": str(n) * 40, "onto": MAIN} for n in range(UPDATE_ROUNDS_CEILING)]
     run = await _published(world, updates=earlier)
     taken = world.runs.take_up(UUID(run["id"]), by="administrator")
@@ -430,7 +460,7 @@ async def test_a_run_at_the_most_updates_has_none_more_however_it_is_taken_up(
 
 @pytest.mark.asyncio
 async def test_a_pull_request_that_holds_the_branch_already_ends_the_run(world: Any) -> None:  # noqa: F811
-    run = await _in_conflict(world, moved_on=0)
+    run = await _in_conflict(world, moved_on=1)
     if not world.fake.pods:
         await world.launcher.tick()
     said = f"onto {MAIN}\nstate current\n"

@@ -1764,14 +1764,28 @@ FOLLOWED: Final = (
 
 async def _stands(ctx: Context, number: int, *, reviews: bool = True) -> PullState | None:
     """How the run's pull request stands on GitHub right now; None where that cannot be
-    read."""
+    read. Whether it conflicts is what GitHub worked out last: just after a push that can
+    still be the answer for the commit before. What the run pushed cannot conflict with a
+    branch it holds all of, so that answer is not believed."""
     github = ctx.services.github
     if github is None:
         return None
+    repository = str(ctx.data["repository"])
     try:
-        return await github.pull_state(str(ctx.data["repository"]), number, reviews=reviews)
+        stands = await github.pull_state(repository, number, reviews=reviews)
     except GitHubAppError:
         return None
+    found = _pull_request(ctx.data)
+    base = str(ctx.data.get("base_branch") or "")
+    if not stands.conflicts or stands.state != "open" or found is None or not base:
+        return stands
+    try:
+        onto = await github.head_of(repository, base)
+        if await github.ahead(repository, found[1], onto) == 0:
+            return replace(stands, conflicts=False)
+    except GitHubAppError:
+        pass  # How far the branch moved on is not known: what GitHub says stands.
+    return stands
 
 
 async def _outside(
