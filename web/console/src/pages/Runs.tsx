@@ -1294,7 +1294,7 @@ function ChangeRun({
   let value: Record<string, unknown> | null = null;
   if (change === 'rounds') value = whole ? { rounds: count } : null;
   else if (change === 'time') value = whole ? { minutes: count } : null;
-  else if (change === 'grant') value = whole && count <= 2 ? { more: count } : null;
+  else if (change === 'grant') value = whole && count <= 3 ? { more: count } : null;
   else if (!chosen) value = null;
   else if (change === 'minutes') value = whole ? { minutes: count } : null;
   else if (change === 'instruction') value = text.trim() ? { instruction: text.trim() } : null;
@@ -1375,7 +1375,7 @@ function ChangeRun({
         {change === 'minutes' || ofRun ? (
           <label className="grid gap-1 text-[13px]">
             {change === 'grant'
-              ? `Rounds more, one or two${rounds ? ` (it has ${rounds})` : ''}`
+              ? `Rounds more, one to three${rounds ? ` (it has ${rounds})` : ''}`
               : change === 'rounds'
               ? `Rounds${rounds ? ` (it has ${rounds})` : ''}`
               : change === 'time'
@@ -1497,7 +1497,7 @@ function ChangeRun({
       ) : null}
       {change === 'grant' ? (
         <p className="text-[12px] text-muted-foreground">
-          Only you grant these, for this run alone and two at most; the supervisor cannot. Every round is reviewed,
+          Only you grant these, for this run alone and three at most; the supervisor cannot. Every round is reviewed,
           tested and scanned like any other.
         </p>
       ) : null}
