@@ -298,4 +298,8 @@ def test_a_change_to_a_large_generated_file_is_collected_and_a_larger_one_is_ref
     assert base64.b64decode(file["content"]) == large.read_bytes()
     large.write_text(line * (6_400_000 // len(line)))
     git("commit", "--quiet", "--all", "--message", "too large")
-    assert "more content than is published at once (6 MB)" in collect(base).stderr
+    refused = collect(base)
+    assert refused.returncode != 0
+    assert "more content than is published at once (6 MB)" in refused.stderr
+    # What is too large is named, so that it can be left out.
+    assert "6.1 MB in 1 files, the largest openapi.json (6.1 MB)" in refused.stderr

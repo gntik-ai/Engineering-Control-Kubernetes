@@ -46,7 +46,7 @@ def main():
         sys.exit("sandbox-bundle: the change is empty")
     if len(changes) > MAX_FILES:
         sys.exit(f"sandbox-bundle: the change touches {len(changes)} files; at most {MAX_FILES} are published at once")
-    files, total = [], 0
+    files, sizes = [], {}
     for status, path in changes:
         if status == "D":
             files.append({"path": path, "status": "D", "mode": "100644", "content": None})
@@ -55,11 +55,18 @@ def main():
         if len(entry) < 3 or entry[0] not in ("100644", "100755", "120000"):
             sys.exit(f"sandbox-bundle: {path} is not a file a change can hold")
         content = git(repository, "cat-file", "blob", entry[2], text=False)
-        total += len(content)
-        if total > MAX_CONTENT:
-            sys.exit("sandbox-bundle: the change holds more content than is published at once (6 MB)")
+        sizes[path] = len(content)
+        if sum(sizes.values()) > MAX_CONTENT:
+            # Counted to the end, so that whoever corrects it sees what to leave out.
+            continue
         files.append({"path": path, "status": status[0], "mode": entry[0],
                       "content": base64.b64encode(content).decode("ascii")})
+    total = sum(sizes.values())
+    if total > MAX_CONTENT:
+        largest = sorted(sizes, key=lambda path: -sizes[path])[:4]
+        named = ", ".join(f"{path} ({sizes[path] / 1024 / 1024:.1f} MB)" for path in largest)
+        sys.exit("sandbox-bundle: the change holds more content than is published at once (6 MB): "
+                 f"{total / 1024 / 1024:.1f} MB in {len(sizes)} files, the largest {named}")
     numbers = git(repository, "diff", "--no-renames", "--shortstat", base, head).strip()
     text = git(repository, "diff", "--no-renames", base, head)
     document = {

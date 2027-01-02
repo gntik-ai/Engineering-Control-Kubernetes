@@ -1878,3 +1878,7 @@ A run that ended because its rounds were used up now goes back to the task its f
 ## An answer of the supervisor takes the next free sandbox (2 January)
 
 The line of calls lets what the administrator waits for as they talk go first (class "now"). The sandboxes did not: they were given to the oldest run. With five runs at work, each of them older than any answer, the supervisor's answers found no sandbox. `Runs.work` now has the same order as the line of calls: answers of the supervisor and checks of an account, then runs put in front, then the oldest. An answer takes minutes, and never more than one of the five places for each conversation.
+
+## A change that is too large to publish names what is too large (2 January)
+
+A change holds at most 300 files and 6 MB, counted with the whole size of every changed file. One of falcone-serverless stored a compiled program for each of six languages as test material: it was made, reviewed twice and tested, and stopped at "Collect the change", with a message that named no file. The makers are now told the limit before they begin, and the message names the size and the largest files.

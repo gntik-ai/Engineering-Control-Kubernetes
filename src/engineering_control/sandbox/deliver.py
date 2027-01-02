@@ -1135,6 +1135,14 @@ def rules(toolchain: Toolchain) -> str:
         "--short` and `git diff --stat` against the commit you began at, and take out what "
         "the issue does not ask for."
     )
+    # 2 January: a change was made, reviewed and tested for hours, and could then not be
+    # published: it stored a compiled program for each of six languages as test material.
+    rules.append(
+        "A change can hold at most 300 files and 6 MB: every changed or new file counts with "
+        "its whole size, not with the lines that differ. Do not store compiled programs, "
+        "archives or other large generated files; when the issue asks for some, keep them "
+        "small and say in your summary what you left out."
+    )
     if toolchain.tests:
         # 30 December: a correction of three lines was made in five minutes and then held
         # its sandbox for 45 more, running the suites the platform runs right after it.
