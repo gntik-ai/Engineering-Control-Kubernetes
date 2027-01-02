@@ -2783,11 +2783,22 @@ class Runs:
 
     def notes_for(self, step_id: UUID) -> list[dict[str, Any]]:
         """The notes a step that is about to be told its instruction is given: the ones
-        that wait for it, and the ones it was told when it was tried before."""
+        that wait for it, and the ones it was told when it was tried before. A step that
+        goes on with a part that was left unfinished is the same work: it is given what
+        the parts before it were told too."""
         with self.sessions() as session:
             step = session.get(SandboxStep, step_id)
             if step is None:
                 return []
+            parts = [step.position]
+            for before in session.scalars(
+                select(SandboxStep)
+                .where(SandboxStep.run_id == step.run_id, SandboxStep.position < step.position)
+                .order_by(SandboxStep.position.desc())
+            ):
+                if before.name != step.name or before.outcome != "unfinished":
+                    break
+                parts.append(before.position)
             return [
                 _note_row(note)
                 for note in session.scalars(
@@ -2797,7 +2808,7 @@ class Runs:
                         RunAmendment.kind == "note",
                         RunAmendment.taken_back_at.is_(None),
                         or_(
-                            RunAmendment.used_position == step.position,
+                            RunAmendment.used_position.in_(parts),
                             RunAmendment.used_at.is_(None)
                             & or_(RunAmendment.step.is_(None), RunAmendment.step == step.name),
                         ),

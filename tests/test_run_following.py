@@ -435,6 +435,28 @@ def test_a_note_is_told_once_to_the_step_it_waits_for(site: Any) -> None:  # noq
     assert listed[general["id"]]["used_position"] == implement.position
     assert listed[for_review["id"]]["taken_back_at"] is not None
 
+    # Work that goes on in a next part is the same work: it keeps the note. The reader, and
+    # a later round of the same step, do not.
+    def begun(name: str, before: UUID, outcome: str) -> Any:
+        with site.sessions.begin() as session:
+            session.get(SandboxStep, before).outcome = outcome
+        site.runs.add_step(run_id, name=name, provider="claude", given={"round": 1})
+        with site.sessions() as session:
+            return session.scalar(
+                select(SandboxStep)
+                .where(SandboxStep.run_id == run_id)
+                .order_by(SandboxStep.position.desc())
+                .limit(1)
+            )
+
+    second = begun("implement", implement.id, "unfinished")
+    third = begun("implement", second.id, "unfinished")
+    assert [note["id"] for note in site.runs.notes_for(second.id)] == [general["id"]]
+    assert [note["id"] for note in site.runs.notes_for(third.id)] == [general["id"]]
+    review = begun("review", third.id, "implemented")
+    assert site.runs.notes_for(review.id) == []
+    assert site.runs.notes_for(begun("implement", review.id, "changes_requested").id) == []
+
     # A few notes wait at most, and a run that has ended takes none.
     for index in range(NOTES_WAITING):
         site.runs.add_note(run_id, text=f"Note number {index} for the run.", by="administrator")
