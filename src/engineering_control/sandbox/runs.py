@@ -8,6 +8,7 @@ as the step is running: that, counted against the account's limit, is all a leas
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
@@ -2757,7 +2758,18 @@ class Runs:
                 else {}
             ),
         }
-        run.data = {**data, "went": to.went(data.get("went"), node.id, "changes")}
+        data["went"] = to.went(data.get("went"), node.id, "changes")
+        sent = data.get("send_back")
+        if isinstance(sent, dict) and sent.get("to") == following.id:
+            # It was told to go back to where it goes now. Kept, it would be sent there
+            # once more when that step has ended, as one more round (2 January: falcone
+            # #2525 ended so right after its last correction, which nobody had read).
+            data["send_back"] = None
+            with contextlib.suppress(ValueError):
+                row = session.get(RunAmendment, UUID(str(sent.get("amendment") or "")))
+                if row is not None and row.run_id == run.id and row.used_at is None:
+                    row.used_at, row.used_position = datetime.now(UTC), judged.position
+        run.data = data
         said = f"It goes back to {following.id} with what {node.id} asked for, in round {to.round}."
         run.detail = f"{run.detail or ''} {said}".strip()[:600]
         _event(

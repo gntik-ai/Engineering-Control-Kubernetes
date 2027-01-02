@@ -18,6 +18,7 @@ from engineering_control.dashboard.sandbox_additions import SandboxAdditions
 from engineering_control.db.models import (
     KeptVolume,
     ProjectRecord,
+    RunAmendment,
     RunEvent,
     SandboxRun,
     SandboxStep,
@@ -1250,6 +1251,36 @@ async def test_a_held_run_is_judged_anew_only_where_its_judge_has_a_note(
     await world.launcher.tick()
     assert _pod(world) == ("review" if noted else "implement")
     assert ("it has ten rows" if noted else "Read by the key.") in json.dumps(world.job())
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_held_run_sent_back_to_its_writer_goes_there_once(
+    world: Any,  # noqa: F811
+) -> None:
+    # On 2 January falcone #2525, out of rounds, was taken up held, granted one round and
+    # sent back to implement. It went there by itself when it was let go on; the order
+    # stood, asked for one more round after that, and the run failed with its correction
+    # made and not read.
+    run_id = await _out_of_rounds(world)
+    world.runs.take_up(run_id, by="administrator", held=True)
+    why = "Two exact points are left."
+    world.runs.merge_data(run_id, {"max_rounds": 4})
+    world.runs.amend(run_id, kind="back", step="implement", value={}, by="administrator", why=why)
+    world.runs.resume(run_id, by="administrator")
+    stands = world.run(str(run_id))
+    assert (stands["steps"][-1]["name"], stands["steps"][-1]["input"]["round"]) == ("implement", 4)
+    assert stands["data"]["send_back"] is None
+    with world.sessions() as session:
+        order = session.scalar(
+            select(RunAmendment).where(RunAmendment.run_id == run_id, RunAmendment.kind == "back")
+        )
+        assert order is not None and order.used_at is not None
+        assert order.used_position == stands["steps"][-2]["position"]
+    await world.step("implement", _implemented())
+    on = world.run(str(run_id))
+    assert on["state"] == "running"
+    assert (on["steps"][-1]["name"], on["steps"][-1]["input"]["round"]) == ("review", 4)
     await world.github.aclose()
 
 
