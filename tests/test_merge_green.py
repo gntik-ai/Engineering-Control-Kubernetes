@@ -77,6 +77,7 @@ def test_merging_what_is_green_is_on_where_nothing_was_said() -> None:
         "bug_unasked": False,
         "accept_unasked": False,
         "close_unasked": False,
+        "set_aside_unasked": False,
     }
     merge, checks = TASKS["github.merge"], TASKS["github.checks"]
     assert merge.outcomes == ("ok", "changed", "conflicts")

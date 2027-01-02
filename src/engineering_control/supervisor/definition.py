@@ -1359,9 +1359,15 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
         "number: the platform reads on GitHub that it is merged before it closes "
         "anything, and leaves the issue open when it is not. The issue is told why in a "
         "comment, and the item here follows. Not for an issue a run is working on, and "
-        "never to set work aside: an issue that will not be done is the administrator's "
-        "to close. It waits for the administrator's confirmation, except in a project "
-        "that lets what is finished be closed, when you are sure and name the pull request.",
+        "never by your own choice to set work aside: whether an issue will not be done is "
+        "the administrator's to say. It waits for the administrator's confirmation, except "
+        "in a project that lets what is finished be closed, when you are sure and name the "
+        "pull request. "
+        "When the administrator asked you to clean up the issues, you may also name `how`: "
+        "overtaken (decided against, or about something that is no longer there) or "
+        "duplicate (another open issue asks for all of it: name it in `same_as`; it stays "
+        "open). Those two are closed as not planned, and wait for the administrator too, "
+        "except in a project that lets such issues be closed, when you are sure.",
         _schema(
             {
                 "project": _PROJECT,
@@ -1369,6 +1375,15 @@ CATALOGUE: Final[tuple[Tool, ...]] = (
                 "pull_request": {
                     "type": "integer",
                     "description": "The merged pull request that did what the issue asks for.",
+                },
+                "how": {
+                    "type": "string",
+                    "enum": ["done", "overtaken", "duplicate"],
+                    "description": "Why it is closed. Left out: done.",
+                },
+                "same_as": {
+                    "type": "integer",
+                    "description": "For a duplicate: the open issue that stays, by its number.",
                 },
                 "confidence": _CONFIDENCE,
                 "reason": _REASON,

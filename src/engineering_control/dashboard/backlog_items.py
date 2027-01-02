@@ -603,10 +603,10 @@ class BacklogItems:
                 item.state = state
             session.commit()
 
-    def issue_left(self, item_id: UUID, state: str) -> None:
+    def issue_left(self, item_id: UUID, state: str, reason: str = "completed") -> None:
         """The item's issue as the platform itself just left it on GitHub: closed as
-        completed, or open again. The item follows at once, as it would at the next
-        reading of GitHub, which then finds nothing to change."""
+        completed or as not planned, or open again. The item follows at once, as it would
+        at the next reading of GitHub, which then finds nothing to change."""
         with self.sessions.begin() as session:
             item = session.get(BacklogItem, item_id)
             if item is None or state not in ("open", "closed") or item.issue_state == state:
@@ -615,7 +615,7 @@ class BacklogItems:
             facts = dict(item.facts or {})
             if state == "closed":
                 item.github_closed_at = now
-                facts["github_state_reason"] = "completed"
+                facts["github_state_reason"] = reason
                 if item.state in OPEN_STATES:
                     item.state, item.done_at = "done", now
             else:

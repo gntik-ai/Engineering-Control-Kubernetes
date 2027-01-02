@@ -1013,15 +1013,24 @@ class _Closing:
     def __init__(self, pulls: dict[int, str]) -> None:
         self.pulls = pulls
         self.told: list[tuple[str, int, str, str, str | None]] = []
+        self.reasons: list[str] = []
 
     async def pull_state(self, repository: str, number: int, *, reviews: bool = True) -> _Pull:
         assert reviews is False
         return _Pull(self.pulls[number])
 
     async def tell_issue(
-        self, repository: str, number: int, body: str, marker: str, *, state: str | None = None
+        self,
+        repository: str,
+        number: int,
+        body: str,
+        marker: str,
+        *,
+        state: str | None = None,
+        reason: str = "completed",
     ) -> dict[str, Any]:
         self.told.append((repository, number, body, marker, state))
+        self.reasons.append(reason)
         return {"written": True, "before": "open"}
 
 
@@ -1082,6 +1091,86 @@ async def test_the_supervisor_closes_an_issue_that_is_done_once_github_says_it_i
     assert error and "closed already" in said
     # With no GitHub App at hand nothing is closed, and nothing fails.
     assert await site.toolbox.close_asked() == 0
+
+
+@pytest.mark.asyncio
+async def test_what_was_overtaken_or_is_a_duplicate_is_closed_as_not_planned_when_it_is_let(
+    site: Any,  # noqa: F811
+) -> None:
+    """Asked on 2 January 2027: the supervisors are to check their old issues and close
+    the ones that can be closed, also those that are no longer wanted."""
+    first = _an_open_issue(site)
+    with site.sessions.begin() as db:
+        one = db.get_one(BacklogItem, first)
+        twin = BacklogItem(
+            project_id=one.project_id,
+            title="Asks for the same, later",
+            source="github",
+            state="accepted",
+            repository=one.repository,
+            issue_number=12,
+            issue_state="open",
+            issue_labels=[],
+        )
+        gone = BacklogItem(
+            project_id=one.project_id,
+            title="Closed long ago",
+            source="github",
+            state="done",
+            repository=one.repository,
+            issue_number=13,
+            issue_state="closed",
+            issue_labels=[],
+        )
+        db.add_all([twin, gone])
+        db.flush()
+        second = twin.id
+    turn, token = await site.running_turn("Clean up the old issues.")
+    double = {"project": PROJECT, "item": str(second), "reason": "All of it is in #11."}
+    double |= {"how": "duplicate", "same_as": 11}
+    old = {"project": PROJECT, "item": str(first), "reason": "The old engine was removed."}
+    old |= {"how": "overtaken"}
+
+    # That what is finished may be closed does not say that what is not done may be.
+    _let(site, close_unasked=True)
+    for asked in (double, old):
+        said, error = site.call(turn, token, "close_issue", **asked, confidence="high")
+        assert not error and "Not done" in said and "will not be done" in said
+
+    _let(site, set_aside_unasked=True)
+    said, _ = site.call(turn, token, "close_issue", **double, confidence="medium")
+    assert "Not done" in said and "not sure (confidence: medium)" in said
+    # The one it stands for is another one, and open; a pull request proves something else.
+    for wrong, why in (
+        ({"same_as": 12}, "Name the other open issue"),
+        ({"same_as": 13}, "#13 is not open"),
+        ({"same_as": 99}, "#99 is not open"),
+        ({"same_as": None}, "Name the other open issue"),
+        ({"how": "overtaken"}, "only for a duplicate"),
+        ({"how": "done"}, "only for a duplicate"),
+        ({"how": "unwanted"}, "done, overtaken or duplicate"),
+        ({"pull_request": 97}, "proves that an issue is done"),
+    ):
+        said, error = site.call(
+            turn, token, "close_issue", **{**double, **wrong}, confidence="high"
+        )
+        assert error and why in said, (wrong, said)
+
+    said, error = site.call(turn, token, "close_issue", **double, confidence="high")
+    assert not error and said.startswith("Done: Close issue #12") and "not planned" in said
+    said, error = site.call(turn, token, "close_issue", **old, confidence="high")
+    assert not error and "not planned: overtaken" in said
+    github = _Closing({})
+    assert await site.toolbox.close_asked(github) == 2  # type: ignore[arg-type]
+    told = {number: body for _repository, number, body, _marker, _state in github.told}
+    assert "Issue #11 asks for the same and stays open." in told[12]
+    assert "overtaken" in told[11] and "The old engine was removed." in told[11]
+    assert github.reasons == ["not_planned", "not_planned"]
+    with site.sessions() as db:
+        for key in (first, second):
+            item = db.get_one(BacklogItem, key)
+            assert item.issue_state == "closed"
+            assert (item.facts or {})["github_state_reason"] == "not_planned"
 
 
 @pytest.mark.asyncio

@@ -1682,11 +1682,12 @@ class GitHubApp:
         marker: str,
         *,
         state: str | None = None,
+        reason: str = "completed",
     ) -> dict[str, Any]:
         """Leave a comment on an issue, once (by its marker), and see to it that the
-        issue then stands as ``state`` says: ``closed`` (as completed), ``open`` (opened
-        again), or as it is. Returns whether the comment was written now and how the
-        issue stood before."""
+        issue then stands as ``state`` says: ``closed`` (for ``reason``: as completed, or
+        as not planned), ``open`` (opened again), or as it is. Returns
+        whether the comment was written now and how the issue stood before."""
         if state not in (None, "open", "closed"):
             raise GitHubAppError("An issue is open or closed")
         token = await self.repository_token(full_name, {"issues": "write"})
@@ -1702,7 +1703,7 @@ class GitHubApp:
                 full_name, number, body, marker, token=token
             )
             if state == "closed" and before != "closed":
-                await self.close_workspace_issue(full_name, number, token=token, reason="completed")
+                await self.close_workspace_issue(full_name, number, token=token, reason=reason)
             elif state == "open" and before == "closed":
                 await self.reopen_workspace_issue(full_name, number, token=token)
         finally:

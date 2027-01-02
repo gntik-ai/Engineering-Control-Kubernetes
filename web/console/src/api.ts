@@ -200,6 +200,8 @@ export interface WithoutAsking {
   accept_unasked?: boolean;
   /** A delivered User Story and an Epic whose stories are closed are closed by rule. */
   close_unasked?: boolean;
+  /** The supervisor closes what was overtaken or is a duplicate, as not planned. */
+  set_aside_unasked?: boolean;
   changed_at: string | null;
 }
 /** Whether GitHub itself refuses to merge what its checks have not passed. */

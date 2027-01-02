@@ -990,6 +990,7 @@ class WithoutAskingInput(DashboardModel):
     bug_unasked: bool | None = None
     accept_unasked: bool | None = None
     close_unasked: bool | None = None
+    set_aside_unasked: bool | None = None
 
 
 class TakeUpInput(PlainChangeInput):

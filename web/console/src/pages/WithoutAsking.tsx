@@ -66,6 +66,14 @@ const AUTONOMY = [
       'supervisor closes an issue that is done when it is sure, after the platform read on GitHub that the pull ' +
       'request it names is merged. Nothing is closed as not planned, and each close is in the record.',
   },
+  {
+    key: 'set_aside_unasked',
+    label: 'The supervisor closes issues that were overtaken or are duplicates',
+    says:
+      'Off: such a close waits in your inbox. On: when it is sure, the supervisor closes an issue that asks for ' +
+      'something decided against or no longer there, or that asks for the same as another open issue, which stays ' +
+      'open. GitHub shows it as not planned, with the reason in a comment. Meant for a clean-up you asked for.',
+  },
 ] as const;
 type AutonomyKey = (typeof AUTONOMY)[number]['key'];
 type Autonomy = Record<AutonomyKey, boolean>;
@@ -75,6 +83,7 @@ const NONE: Autonomy = {
   bug_unasked: false,
   accept_unasked: false,
   close_unasked: false,
+  set_aside_unasked: false,
 };
 const autonomyOf = (stored: WithoutAsking): Autonomy =>
   Object.fromEntries(AUTONOMY.map(({ key }) => [key, Boolean(stored[key])])) as Autonomy;

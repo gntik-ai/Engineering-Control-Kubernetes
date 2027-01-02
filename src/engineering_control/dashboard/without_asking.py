@@ -49,6 +49,9 @@ queue that pauses after failures in a row, a merge only when the checks are gree
   pull request is merged is closed there, by rule as well; and the supervisor closes an
   issue that is done (its tool ``close_issue``) when it is sure, naming the merged pull
   request, which the platform reads on GitHub first. Nothing is closed as not planned.
+- ``set_aside_unasked``: the supervisor closes an issue that was overtaken, or that asks
+  for the same as another open issue, when it is sure. Both are closed on GitHub as not
+  planned, with the reason in a comment; of two issues the one that is named stays open.
 
 The switches themselves reach nothing: the flows, the rules and the tools read them
 where they would wait.
@@ -71,6 +74,7 @@ AUTONOMY: Final = (
     "bug_unasked",
     "accept_unasked",
     "close_unasked",
+    "set_aside_unasked",
 )
 
 

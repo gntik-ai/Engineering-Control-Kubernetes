@@ -6357,6 +6357,7 @@ def create_app(
                     bug_unasked=body.bug_unasked,
                     accept_unasked=body.accept_unasked,
                     close_unasked=body.close_unasked,
+                    set_aside_unasked=body.set_aside_unasked,
                 )
             ),
             event="dashboard.project_without_asking_set",

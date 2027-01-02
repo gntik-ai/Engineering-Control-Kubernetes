@@ -181,6 +181,8 @@ LABEL_WAITS: Final = "waits"
 # holds the GitHub App: the record says where that stands.
 CLOSE_WAITS: Final = "waits"
 CLOSE_TRIES: Final = 5
+# Why an issue is closed without being done. GitHub is told: not planned.
+SET_ASIDE: Final = ("overtaken", "duplicate")
 
 
 @dataclass(frozen=True)
@@ -202,16 +204,21 @@ class Intent:
     # The confirmation is a rule's and not a doubt about this one change: a project that
     # lets the supervisor do this kind of thing by itself (BY_ITSELF) lifts it.
     lifts: bool = False
+    # The project's switch that lifts it, where that is not the tool's own (BY_ITSELF).
+    setting: str | None = None
 
 
 def _closing_words(said: dict[str, Any], by_rule: bool) -> str:
     """What the issue is told as it is closed."""
-    pull = said.get("pull_request")
-    fixed = (
-        f"Pull request #{pull} is merged, and this issue was still open."
-        if isinstance(pull, int)
-        else "What it asks for is done."
-    )
+    pull, how = said.get("pull_request"), said.get("how")
+    if how == "duplicate":
+        fixed = f"Issue #{said.get('same_as')} asks for the same and stays open."
+    elif how == "overtaken":
+        fixed = "It was overtaken: what it asks for is no longer planned."
+    elif isinstance(pull, int):
+        fixed = f"Pull request #{pull} is merged, and this issue was still open."
+    else:
+        fixed = "What it asks for is done."
     who = (
         "Closed by Engineering Control, by rule."
         if by_rule
@@ -510,7 +517,7 @@ class Toolbox:
         reason = _words(arguments.get("reason"))
         why = intent.confirm
         # A project may let the supervisor do this kind of thing by itself.
-        setting = BY_ITSELF.get(name)
+        setting = intent.setting or BY_ITSELF.get(name)
         lifted = bool(setting and self._lets(intent.project, setting))
         if why is not None and intent.lifts and lifted:
             why = None
@@ -1346,6 +1353,31 @@ class Toolbox:
                     "A run is working on this issue: it closes it itself when it is done"
                 )
             unsure = self._unsure(arguments)
+            how, same = arguments.get("how") or "done", arguments.get("same_as")
+            if how not in ("done", *SET_ASIDE):
+                raise ProjectInvalid("An issue is closed as done, overtaken or duplicate")
+            if how in SET_ASIDE:
+                if pull is not None:
+                    raise ProjectInvalid("A pull request proves that an issue is done: say so")
+                if how == "duplicate":
+                    self._stays_open(item, same)
+                elif same is not None:
+                    raise ProjectInvalid("Name another issue only for a duplicate")
+                why = (
+                    f"a duplicate of #{same}, which stays open"
+                    if how == "duplicate"
+                    else "overtaken"
+                )
+                return Intent(
+                    f"Close issue #{item['issue_number']} “{_words(item['title'], 120)}” "
+                    f"({project}) on GitHub as not planned: {why}.",
+                    project,
+                    unsure or "This closes an issue on GitHub that will not be done.",
+                    lifts=unsure is None,
+                    setting="set_aside_unasked",
+                )
+            if same is not None:
+                raise ProjectInvalid("Name another issue only for a duplicate")
             by = f", fixed by pull request #{pull}" if pull else ""
             return Intent(
                 f"Close issue #{item['issue_number']} “{_words(item['title'], 120)}” "
@@ -2090,6 +2122,11 @@ class Toolbox:
                 "repository": closing["repository"],
                 "number": closing["issue_number"],
                 "pull_request": arguments.get("pull_request"),
+                **(
+                    {"how": arguments["how"], "same_as": arguments.get("same_as")}
+                    if arguments.get("how") in SET_ASIDE
+                    else {}
+                ),
                 "why": _words(arguments.get("reason"))[:600],
                 # Closed by the one that holds the GitHub App, within a minute, after it
                 # read on GitHub that the pull request named is merged.
@@ -2774,6 +2811,23 @@ class Toolbox:
             if item is not None:
                 item.issue_labels = labels
 
+    def _stays_open(self, item: dict[str, Any], same: Any) -> None:
+        """Refuse a duplicate whose twin is not there, is the issue itself, or is closed:
+        what two issues ask for stays with one that is open."""
+        if type(same) is not int or same < 1 or same == item["issue_number"]:
+            raise ProjectInvalid("Name the other open issue, by its number, in same_as")
+        with self.sessions() as db:
+            stands = db.scalar(
+                select(BacklogItem.issue_state)
+                .where(
+                    BacklogItem.repository == item["repository"],
+                    BacklogItem.issue_number == same,
+                )
+                .limit(1)
+            )
+        if stands != "open":
+            raise ProjectInvalid(f"Issue #{same} is not open: it cannot stand for this one")
+
     def _at_work(self, item_id: UUID) -> bool:
         """Whether a run that has not ended is working on the item."""
         with self.sessions() as db:
@@ -2793,7 +2847,8 @@ class Toolbox:
         """Close on GitHub the issues whose closing was decided and is not done yet: the
         supervisor's, and the platform's own by rule. Where a pull request is named, it
         is read on GitHub first and the issue is closed only if it is merged. The issue
-        is told why, once, and closed as completed; the item follows at once. Only where
+        is told why, once, and closed as completed, or as not planned where it was
+        overtaken or asks for the same as another; the item follows at once. Only where
         the GitHub App is at hand. What GitHub does not take is tried again, a few
         times. Returns how many were closed."""
         github = github or self.github
@@ -2821,6 +2876,7 @@ class Toolbox:
                     _closing_words(said, by_rule),
                     f"<!-- engineering-control:closed:{action_id} -->",
                     state="closed",
+                    reason="not_planned" if said.get("how") in SET_ASIDE else "completed",
                 )
             except GitHubAppError as error:
                 LOG.warning("issue_close_failed", issue=number, error=str(error)[:200])
@@ -2878,7 +2934,8 @@ class Toolbox:
                 except ValueError:
                     item_id = None
         if item_id is not None:
-            self.backlog.issue_left(item_id, "closed")
+            aside = said.get("how") in SET_ASIDE
+            self.backlog.issue_left(item_id, "closed", "not_planned" if aside else "completed")
 
     def carry_out_closes(self) -> int:
         """Carry out the closes of waiting cases that were accepted and not done yet, one
