@@ -533,6 +533,10 @@ def _history(repository: str, base_branch: str, authorization: str, commits: int
     }
 
 
+# How often the clone is tried before the run fails for it.
+CLONE_TRIES: Final = 3
+
+
 def prepare_job(
     *,
     repository: str,
@@ -553,10 +557,16 @@ def prepare_job(
     revoked when this step has ended.
     """
     clone = (
-        'mkdir -p "$RUN_DIR" "$CACHE" && rm -rf repo && '
+        # A connection that breaks or stands still is tried again: on 2 January falcone
+        # #2544 waited eight minutes for a clone that had stopped, and failed with it.
+        'mkdir -p "$RUN_DIR" "$CACHE"; tried=1; '
+        "until rm -rf repo && "
         'git -c core.hooksPath=/dev/null -c "http.extraHeader=Authorization: $AUTHORIZATION" '
+        "-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 "
         'clone --quiet --depth 1 --branch "$BASE" --single-branch '
-        '"https://github.com/$REPOSITORY.git" repo && cd repo && '
+        '"https://github.com/$REPOSITORY.git" repo; do '
+        f'[ "$tried" -lt {CLONE_TRIES} ] || exit 1; sleep $((tried * 10)); tried=$((tried + 1)); '
+        "done; cd repo && "
         'git checkout --quiet -b "$BRANCH" && git rev-parse HEAD'
     )
     environment = {}
