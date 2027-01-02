@@ -130,7 +130,8 @@ async def test_an_account_takes_four_at_once_and_a_model_set_to_one_never_two(
     # A wider lane takes more at once, and a model's lane is taken away by leaving it out.
     asked.accounts.update(account, questions_at_once=6, model_lanes={})
     assert asked.state(account)["questions_at_once_set"] is True
-    wider = Lanes()
+    # Long enough for six to be out together on a slow runner too.
+    wider = Lanes(seconds=0.5)
     asked.models._call = wider  # type: ignore[method-assign]
     await asyncio.gather(*(patiently(asked.models, named("slow-model"), run) for _ in range(8)))
     assert 5 <= wider.most["DeepSeek one", "slow-model"] <= 6
