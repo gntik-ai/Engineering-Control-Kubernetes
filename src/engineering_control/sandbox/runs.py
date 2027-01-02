@@ -1554,7 +1554,8 @@ class Runs:
 
     def work(self) -> list[StepWork]:
         """For every run that is not finished, its first step that is not finished either:
-        those the administrator put in front first, then the oldest. A run with no such
+        those the administrator waits for as they talk first, as in the line of calls,
+        then those put in front, then the oldest. A run with no such
         step is returned with state ``done``."""
         with self.sessions() as session:
             runs = session.scalars(
@@ -1567,7 +1568,15 @@ class Runs:
             front = set(
                 session.scalars(select(ModelCallMark.run_id).where(ModelCallMark.mark == "front"))
             )
-            return self._work(session, sorted(runs, key=lambda run: run.id not in front))
+            # An answer of the supervisor takes minutes, and every step of the older runs
+            # went before it: on 2 January it found no sandbox while five runs were at work.
+            return self._work(
+                session,
+                sorted(
+                    runs,
+                    key=lambda run: (calls.class_of("", run.kind) != "now", run.id not in front),
+                ),
+            )
 
     @staticmethod
     def _work(session: Session, runs: list[SandboxRun]) -> list[StepWork]:

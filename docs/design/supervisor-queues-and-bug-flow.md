@@ -1870,7 +1870,11 @@ GitHub checks a pull request together with the branch it is for as that branch i
 
 The run of falcone-workflow #492 ended when its review asked for changes in the last round. Taken up again, it went on "at the step that failed": the review. The second reader passed the same code, and it was merged with the fault the first one had found.
 
-A run that ended because its rounds were used up now goes back to the task its flow names for "changes", with the findings, in the next round (`SandboxRuns._back_to_its_writer`). This is decided when the run really goes on: at once, or, where it was taken up held, when it is let go on, since rounds and notes are given in between.
+A run that ended because its rounds were used up now goes back to the task its flow names for "changes", with the findings, in the next round (`Runs._back_to_its_writer`). This is decided when the run really goes on: at once, or, where it was taken up held, when it is let go on, since rounds and notes are given in between.
 
 - **With a note for the judge**, its judgement is made anew: the note says what it is to judge differently.
 - **Without a round left and without such a note**, the run is not taken up, or stays held, and the answer names both ways on.
+
+## An answer of the supervisor takes the next free sandbox (2 January)
+
+The line of calls lets what the administrator waits for as they talk go first (class "now"). The sandboxes did not: they were given to the oldest run. With five runs at work, each of them older than any answer, the supervisor's answers found no sandbox. `Runs.work` now has the same order as the line of calls: answers of the supervisor and checks of an account, then runs put in front, then the oldest. An answer takes minutes, and never more than one of the five places for each conversation.

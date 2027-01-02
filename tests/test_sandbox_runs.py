@@ -26,7 +26,7 @@ from engineering_control.models import calls
 from engineering_control.sandbox import deliver, pods, steps
 from engineering_control.sandbox.flows import Plan
 from engineering_control.sandbox.launcher import Launcher, pod_progress
-from engineering_control.sandbox.runs import Runs
+from engineering_control.sandbox.runs import CONVERSATION, Runs
 
 NAMESPACE = "engineering-control-sandboxes"
 SANDBOXES = pods.Sandboxes(
@@ -738,6 +738,16 @@ async def test_a_run_put_in_front_takes_the_next_free_sandbox(world: Any) -> Non
     assert _step(world, newer).state == "running"
     assert _step(world, older).state == "pending"
     assert "Waiting for a free sandbox" in (_step(world, older).detail or "")
+
+
+def test_an_answer_of_the_supervisor_goes_before_the_steps_of_older_runs(world: Any) -> None:
+    """2 January: its answers waited for a free sandbox behind every step of five runs."""
+    older, front, turn = (_sized(world, "2") for _ in range(3))
+    with world.sessions.begin() as session:
+        put = session.get(SandboxStep, front).run_id
+        session.add(ModelCallMark(run_id=put, mark="front", marked_at=datetime.now(UTC)))
+        session.get(SandboxRun, session.get(SandboxStep, turn).run_id).kind = CONVERSATION
+    assert [item.step_id for item in world.runs.work()] == [turn, front, older]
 
 
 @pytest.mark.asyncio
