@@ -1375,7 +1375,7 @@ function ChangeRun({
         {change === 'minutes' || ofRun ? (
           <label className="grid gap-1 text-[13px]">
             {change === 'grant'
-              ? `Rounds more, one to three${rounds ? ` (it has ${rounds})` : ''}`
+              ? `Rounds more, one to five${rounds ? ` (it has ${rounds})` : ''}`
               : change === 'rounds'
               ? `Rounds${rounds ? ` (it has ${rounds})` : ''}`
               : change === 'time'

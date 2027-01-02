@@ -278,10 +278,10 @@ async def test_a_run_sent_back_goes_back_even_when_the_step_under_way_fails(worl
 def test_only_the_administrator_grants_rounds_beyond_the_ceiling() -> None:
     flow = amend.apply_one(_flow("deliver-issue"), amend.ROUNDS, None, {"rounds": 5})
     assert routing.rounds_allowed(flow, {}) == 5
-    assert routing.rounds_allowed(flow, {"rounds_granted": 3}) == 8
-    # What a run's record holds is read with care: never more than three, never fewer.
+    assert routing.rounds_allowed(flow, {"rounds_granted": 5}) == 10
+    # What a run's record holds is read with care: never more than five, never fewer.
     for odd in (9, -3, True, "2", None):
-        assert routing.rounds_allowed(flow, {"rounds_granted": odd}) == (8 if odd == 9 else 5)
+        assert routing.rounds_allowed(flow, {"rounds_granted": odd}) == (10 if odd == 9 else 5)
 
     def refused(by: str, more: Any, allowed: int, had: int) -> str:
         with pytest.raises(amend.Refused) as said:
@@ -291,10 +291,11 @@ def test_only_the_administrator_grants_rounds_beyond_the_ceiling() -> None:
 
     assert amend.granted({"more": 3}, by="administrator", allowed=5, had=0) == 3
     assert amend.granted({"more": 1}, by="administrator", allowed=7, had=2) == 3
+    assert amend.granted({"more": 1}, by="administrator", allowed=8, had=3) == 4
     assert "administrator's to grant" in refused("supervisor", 1, 5, 0)
     assert "administrator's to grant" in refused("platform", 1, 5, 0)
-    assert "at most 3" in refused("administrator", 4, 5, 0)
-    assert "at most 3" in refused("administrator", 1, 8, 3)
+    assert "at most 5" in refused("administrator", 6, 5, 0)
+    assert "at most 5" in refused("administrator", 1, 10, 5)
     assert "raise its rounds first" in refused("administrator", 1, 3, 0)
     for odd in (0, -1, True, "1", None, 1.0):
         assert "whole number" in refused("administrator", odd, 5, 0)
@@ -315,10 +316,10 @@ async def test_a_granted_run_goes_on_past_the_ceiling_and_is_read_every_time(wor
     give("administrator", kind="rounds", value={"rounds": 5})
     with pytest.raises(ProjectInvalid, match="administrator's to grant"):
         give("supervisor", kind="grant", value={"more": 1})
-    first = give("administrator", kind="grant", value={"more": 3})
-    assert first["text"] == "The run is granted 3 rounds beyond the ceiling."
-    assert world.runs.amendments(run_id)["rounds_allowed"] == 8
-    with pytest.raises(ProjectInvalid, match="at most 3"):
+    first = give("administrator", kind="grant", value={"more": 5})
+    assert first["text"] == "The run is granted 5 rounds beyond the ceiling."
+    assert world.runs.amendments(run_id)["rounds_allowed"] == 10
+    with pytest.raises(ProjectInvalid, match="at most 5"):
         give("administrator", kind="grant", value={"more": 1})
     # Taken back it is gone; one round is granted instead.
     world.runs.take_back_amendment(run_id, UUID(first["id"]))

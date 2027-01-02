@@ -41,8 +41,9 @@ BUNDLE: Final = f"{RUN_DIR}/bundle.json"
 MAX_ROUNDS: Final = 3
 # The most rounds of correction a run can be granted: the platform's ceiling.
 ROUNDS_CEILING: Final = 5
-# How many rounds beyond that ceiling the administrator can grant one run by name, in all.
-GRANTED_AT_MOST: Final = 3
+# How many rounds beyond that ceiling the administrator can grant one run by name, in all
+# (raised from three on 2 January 2027, at the administrator's word).
+GRANTED_AT_MOST: Final = 5
 # How many of the paths a change touches are kept with the run, and what a commit is.
 TOUCHED_KEPT: Final = 3000
 COMMIT: Final = re.compile(r"[0-9a-f]{40}")
