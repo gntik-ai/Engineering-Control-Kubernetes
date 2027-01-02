@@ -1865,3 +1865,12 @@ The delivery of falcone #2292 ended "over budget": 519 minutes counted against t
 GitHub checks a pull request together with the branch it is for as that branch is now. The checkout of a repair is the pull request alone. On falcone-charts #159 a test failed that main had received after the change was made; the agent answered, rightly, that the failing file was not in its checkout, and the run ended.
 
 `github.failed_check` now also reads which files the branch changed since the pull request parted from it (`GitHubApp.moved`, at most the 300 GitHub names). Where the failure names one of them, the run goes by "behind": it merges the branch in through the tasks that bring a pull request in conflict up to date, tested and scanned like any update, and GitHub checks the result. What then still fails is repaired in a checkout that has those files. This happens once in a run, counts neither as a repair nor as an update for a conflict, and needs no model where nothing conflicts. A flow that does not lead on from "behind" repairs as before.
+
+## Code that needs changes is not judged again as it stands (2 January)
+
+The run of falcone-workflow #492 ended when its review asked for changes in the last round. Taken up again, it went on "at the step that failed": the review. The second reader passed the same code, and it was merged with the fault the first one had found.
+
+A run that ended because its rounds were used up now goes back to the task its flow names for "changes", with the findings, in the next round (`SandboxRuns._back_to_its_writer`). This is decided when the run really goes on: at once, or, where it was taken up held, when it is let go on, since rounds and notes are given in between.
+
+- **With a note for the judge**, its judgement is made anew: the note says what it is to judge differently.
+- **Without a round left and without such a note**, the run is not taken up, or stays held, and the answer names both ways on.

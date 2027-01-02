@@ -37,6 +37,7 @@ from tests.test_sandbox_delivery import (  # noqa: F401 - ``world`` is a fixture
     _log,
     _prepared,
     _ran,
+    _reviewed,
     world,
 )
 
@@ -1170,6 +1171,85 @@ async def test_more_rounds_go_on_with_the_change_the_run_made(
             select(SandboxRun).where(SandboxRun.item_id == UUID(str(world.item_id)))
         ).all()
     assert [str(r.id) for r in runs] == [failed["id"]]
+    await world.github.aclose()
+
+
+ASKED_FOR = {
+    "decision": "REQUEST_CHANGES",
+    "summary": "One query reads the whole table.",
+    "findings": [
+        {"severity": "major", "file": "src/session.ts", "description": "Read by the key."}
+    ],
+}
+
+
+async def _out_of_rounds(world: Any) -> UUID:  # noqa: F811
+    world.account("ChatGPT one", "chatgpt")
+    world.account("Claude one", "claude")
+    run = world.runs.start_delivery(world.item_id, toolchain=world.toolchain)
+    await world.step("prepare", _prepared())
+    for _round in (1, 2, 3):
+        await world.step("implement", _implemented())
+        await world.step("review", _reviewed(ASKED_FOR))
+    failed = world.run(run["id"])
+    assert (failed["state"], failed["outcome"]) == ("failed", "changes_requested")
+    return UUID(run["id"])
+
+
+@pytest.mark.asyncio
+async def test_code_that_needs_changes_is_not_judged_again_as_it_stands(
+    world: Any,  # noqa: F811
+) -> None:
+    # On 2 January falcone-workflow #492 was taken up at the review that had asked for a
+    # change: the second reader passed the same code, and it was merged with its fault.
+    run_id = await _out_of_rounds(world)
+    with pytest.raises(ProjectConflict, match="no round left"):
+        world.runs.take_up(run_id, by="administrator")
+    assert world.run(str(run_id))["state"] == "failed"
+
+    taken = world.runs.take_up(run_id, by="administrator", rounds=5)
+    assert (taken["state"], taken["at"]) == ("running", "implement")
+    again = world.run(str(run_id))
+    assert "goes back to implement with what review asked for, in round 4" in again["detail"]
+    step = again["steps"][-1]
+    assert (step["name"], step["state"], step["input"]["round"]) == ("implement", "pending", 4)
+    await world.launcher.tick()
+    assert _pod(world) == "implement"
+    told = json.dumps(world.job())
+    assert "Read by the key." in told and '"codex"' in told
+    world.fake.finish(_implemented())
+    await world.launcher.tick()
+    await world.launcher.tick()
+    on = world.run(str(run_id))["steps"][-1]
+    assert (on["name"], on["input"]["round"]) == ("review", 4)
+    await world.github.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("noted", [True, False])
+async def test_a_held_run_is_judged_anew_only_where_its_judge_has_a_note(
+    world: Any,  # noqa: F811
+    noted: bool,
+) -> None:
+    run_id = await _out_of_rounds(world)
+    world.runs.take_up(run_id, by="administrator", held=True)
+    # Its rounds are still used up: let go on as it is, it would only be judged again.
+    with pytest.raises(ProjectConflict, match="Give the run more rounds"):
+        world.runs.resume(run_id, by="administrator")
+    assert pause_of(world.run(str(run_id))["data"]) is not None
+    if noted:
+        world.runs.add_note(
+            run_id,
+            text="Reading the whole table is fine here: it has ten rows.",
+            by="administrator",
+            step="review",
+        )
+    else:
+        world.runs.merge_data(run_id, {"max_rounds": 4})
+    world.runs.resume(run_id, by="administrator")
+    await world.launcher.tick()
+    assert _pod(world) == ("review" if noted else "implement")
+    assert ("it has ten rows" if noted else "Read by the key.") in json.dumps(world.job())
     await world.github.aclose()
 
 

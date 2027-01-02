@@ -2227,6 +2227,7 @@ class Runs:
                 raise ProjectConflict("The run is not paused")
             run.data = {key: value for key, value in (run.data or {}).items() if key != "pause"}
             _event(session, run, "went_on", facts={"by": by[:16]})
+            self._back_to_its_writer(session, run)
             session.flush()
             return _run_row(run)
 
@@ -2660,7 +2661,106 @@ class Runs:
                     # It has nothing else to start, and finishes again with this run.
                     queue.state, queue.finished_at = "running", None
             session.flush()
-            return {**_run_row(run), "at": stands["at"]}
+            at = stands["at"]
+            if not held:
+                at = self._back_to_its_writer(session, run) or at
+            return {**_run_row(run), "at": at}
+
+    def _back_to_its_writer(self, session: Session, run: SandboxRun) -> str | None:
+        """A run whose judge asked for changes, and which ended there because its rounds
+        were used up, goes on with the change that was asked for when it has rounds
+        again: the same code is not judged a second time (2 January: falcone-workflow
+        #492, taken up so, had its review asked once more; the second reader passed the
+        code as it stood, and it was merged with the fault the first one had found).
+        A note for the judge says that its judgement is to be made anew: then it is.
+        Without a round left, and without a note, there is nothing to go on with.
+        Returns the task the run goes back to."""
+        steps = list(
+            session.scalars(
+                select(SandboxStep)
+                .where(SandboxStep.run_id == run.id)
+                .order_by(SandboxStep.position.desc())
+                .limit(2)
+            )
+        )
+        if len(steps) < 2:
+            return None
+        step, judged = steps
+        if (step.state, step.name) != ("pending", judged.name) or (
+            judged.state,
+            judged.outcome,
+        ) != ("failed", "changes_requested"):
+            return None
+        noted = session.scalar(
+            select(RunAmendment.id)
+            .where(
+                RunAmendment.run_id == run.id,
+                RunAmendment.kind == "note",
+                RunAmendment.step == step.name,
+                RunAmendment.used_at.is_(None),
+                RunAmendment.taken_back_at.is_(None),
+            )
+            .limit(1)
+        )
+        started = self._started_with(session, run)
+        if noted is not None or started is None:
+            return None
+        document = amend.apply(
+            started, [_note_row(row) for row in self._amendments(session, run.id)]
+        )
+        node = document.node(step.name)
+        if node is None or not node.next.get("changes"):
+            return None
+        data, given = dict(run.data or {}), dict(step.input or {})
+        to = routing.follow(
+            document,
+            node,
+            "changes",
+            seen=[*(given.get("seen") or [])],
+            each=dict(given.get("each") or {}),
+            round_number=int(given.get("round") or 1),
+            known=data,
+            rounds=routing.rounds_allowed(document, data),
+            loops=dict(given.get("loops") or {}),
+        )
+        if to.kind == "last_round":
+            raise ProjectConflict(
+                f"{step.name} asked for changes, and the run has no round left to make them "
+                "in: the same code would only be judged again. Give the run more rounds, or "
+                f"write a note for {step.name} that says what it is to judge differently."
+            )
+        following = document.node(str(to.target)) if to.kind == "sandbox" else None
+        if following is None:
+            return None
+        findings = (judged.output or {}).get("findings") or []
+        step.name = following.id
+        step.provider = routing.provider_for(following, data.get("ran") or {}, again=to.again)
+        step.input = {
+            "findings": [found for found in findings if isinstance(found, dict)],
+            "round": to.round,
+            "seen": list(to.seen),
+            **({"loops": to.loops} if to.loops else {}),
+            **({"each": to.each} if to.each else {}),
+            **(
+                {"paid": str(following.params["paid"])}
+                if TASKS[following.task].account
+                and following.params.get("paid") in catalogue.PAID_BY_KEY
+                else {}
+            ),
+        }
+        run.data = {**data, "went": to.went(data.get("went"), node.id, "changes")}
+        said = f"It goes back to {following.id} with what {node.id} asked for, in round {to.round}."
+        run.detail = f"{run.detail or ''} {said}".strip()[:600]
+        _event(
+            session,
+            run,
+            "back",
+            outcome="changes_requested",
+            detail=said,
+            facts={"to": following.id},
+        )
+        session.flush()
+        return following.id
 
     def step_held(self, step_id: UUID, detail: str) -> None:
         """A step that does not begin because its run is paused: it says so, and what it
