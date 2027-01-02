@@ -588,6 +588,45 @@ async def test_a_kept_volume_is_let_go_when_its_time_is_up_and_the_run_says_so(
 
 
 @pytest.mark.asyncio
+async def test_work_that_is_nowhere_else_is_kept_before_work_that_is_in_a_pull_request(
+    world: Any,  # noqa: F811
+) -> None:
+    """2 January: three runs whose change was merged and whose image was not built pushed
+    out the three that had used their rounds and waited for the administrator's word."""
+    failed = await _failed_at_implement(world)
+    waiting = UUID(failed["id"])
+    now = datetime.now(UTC)
+    with world.sessions.begin() as session:
+        first = session.get(SandboxRun, waiting)
+        merged = [
+            SandboxRun(
+                kind=first.kind,
+                state="failed",
+                outcome="not_built",
+                project_id=first.project_id,
+                title=f"merged {number}",
+                data={"pull_request": {"number": number}},
+            )
+            for number in (1, 2)
+        ]
+        session.add_all(merged)
+        session.flush()
+        # Both failed after the one that waits: kept longer, by the clock.
+        for hours, run in zip((90, 80), merged, strict=True):
+            session.add(
+                KeptVolume(
+                    claim=pods.workspace_claim(run.id),
+                    run_id=run.id,
+                    kept_until=now + timedelta(hours=hours),
+                )
+            )
+        newer, older = (pods.workspace_claim(run.id) for run in merged)
+    assert world.runs.volumes_to_let_go(at_most=3) == []
+    assert world.runs.volumes_to_let_go(at_most=2) == [older]
+    assert world.runs.volumes_to_let_go(at_most=1) == [newer, older]
+
+
+@pytest.mark.asyncio
 async def test_what_would_end_the_same_way_is_not_taken_up_until_it_has_more_time(
     world: Any,  # noqa: F811
 ) -> None:

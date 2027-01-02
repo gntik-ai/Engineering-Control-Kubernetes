@@ -2279,13 +2279,24 @@ class Runs:
 
     def volumes_to_let_go(self, *, at_most: int) -> list[str]:
         """The kept volumes that are let go now: the ones whose time is up or whose run
-        is no longer there, and the oldest beyond ``at_most``."""
+        is no longer there, and the ones beyond ``at_most``. First of those go the runs
+        that opened a pull request, then the oldest: what such a run made is on GitHub,
+        and it can go on from there, while the other's work is nowhere else (2 January:
+        three runs whose merged change only had no image yet pushed out three that
+        waited for the administrator's word)."""
         now = datetime.now(UTC)
         go: list[str] = []
         with self.sessions.begin() as session:
             kept = 0
-            for row in session.scalars(select(KeptVolume).order_by(KeptVolume.kept_until.desc())):
-                run = session.get(SandboxRun, row.run_id)
+            rows = [
+                (row, session.get(SandboxRun, row.run_id))
+                for row in session.scalars(
+                    select(KeptVolume).order_by(KeptVolume.kept_until.desc())
+                )
+            ]
+            # Sorting keeps the order of those that are alike: the newest first.
+            rows.sort(key=lambda pair: bool(pair[1] and (pair[1].data or {}).get("pull_request")))
+            for row, run in rows:
                 if run is not None and run.state not in FINISHED:
                     # The run goes on with its volume: it is not a kept one any more.
                     session.delete(row)
