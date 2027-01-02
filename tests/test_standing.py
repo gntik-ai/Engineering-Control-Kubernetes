@@ -25,6 +25,7 @@ from engineering_control.db.models import (
     ProjectUserStory,
     SandboxRun,
     StoryDelivery,
+    SupervisorAction,
     SupervisorIncident,
     SupervisorMessage,
 )
@@ -1091,6 +1092,35 @@ async def test_the_supervisor_closes_an_issue_that_is_done_once_github_says_it_i
     assert error and "closed already" in said
     # With no GitHub App at hand nothing is closed, and nothing fails.
     assert await site.toolbox.close_asked() == 0
+
+
+@pytest.mark.asyncio
+async def test_what_waits_for_github_is_done_also_after_more_than_two_hundred_before_it(
+    site: Any,  # noqa: F811
+) -> None:
+    """Found on 2 January 2027: after 200 closings in seven days none was carried out any
+    more, because only the oldest 200 were looked at, done or not."""
+    _an_open_issue(site)
+    at = datetime.now(UTC) - timedelta(hours=1)
+
+    def record(tool: str, number: int, said: dict[str, Any]) -> SupervisorAction:
+        said = {"repository": "gntik-ai/falcone-workflow", "number": number, **said}
+        when = at + timedelta(seconds=number)
+        return SupervisorAction(
+            tool=tool, kind="operate", outcome="accepted", result=said, created_at=when
+        )
+
+    with site.sessions.begin() as db:
+        for number in range(1000, 1201):
+            db.add(record("close_issue", number, {"close": "closed"}))
+            db.add(record("rate_bug", number, {"label": "set", "severity": "low"}))
+        db.add(record("close_issue", 1300, {"close": "waits", "how": "overtaken", "why": "Old."}))
+        db.add(record("rate_bug", 1301, {"label": "waits", "severity": "high"}))
+    github = _Closing({})
+    assert await site.toolbox.close_asked(github) == 1  # type: ignore[arg-type]
+    assert [told[1] for told in github.told] == [1300]
+    assert await site.toolbox.close_asked(github) == 0  # type: ignore[arg-type]
+    assert [(number, said) for _, _, number, said in site.toolbox._rated()] == [(1301, "high")]
 
 
 @pytest.mark.asyncio

@@ -2786,6 +2786,8 @@ class Toolbox:
                 .where(
                     SupervisorAction.tool == "rate_bug",
                     SupervisorAction.outcome.in_(("applied", "accepted")),
+                    # Asked of the database: behind 200 that are done, none would be seen.
+                    SupervisorAction.result["label"].as_string() == LABEL_WAITS,
                     SupervisorAction.created_at > datetime.now(UTC) - timedelta(days=7),
                 )
                 .order_by(SupervisorAction.created_at)
@@ -2895,6 +2897,8 @@ class Toolbox:
                     SupervisorAction.tool == "close_issue",
                     SupervisorAction.outcome.in_(("applied", "accepted")),
                     SupervisorAction.created_at > datetime.now(UTC) - timedelta(days=7),
+                    # Asked of the database: behind 200 that are done, none would be seen.
+                    SupervisorAction.result["close"].as_string() == CLOSE_WAITS,
                 )
                 .order_by(SupervisorAction.created_at)
                 .limit(200)
